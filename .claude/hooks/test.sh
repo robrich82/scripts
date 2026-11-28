@@ -166,21 +166,26 @@ for input in 'not json' '{}' '{"tool_input":{"command":null}}'; do
   [ "$rc" = 2 ] || fail "want rc 2 got $rc for input: $input"
 done
 
-# fmt-on-edit: formats .go files to LF with the config above them, even run from a folder with
-# another config; leaves other files alone; refuses bad input.
+# fmt-on-edit: gofmt then gofumpt, at the Go version of the file's module whatever the current folder;
+# keeps unused imports; strips CRLF even where gofumpt skips; leaves other files; refuses bad input.
 tmp=$(mktemp -d)
-mkdir "$tmp/repo" "$tmp/elsewhere"
-cp "$dir/../../.golangci.yml" "$tmp/repo/"
-printf 'version: "2"\nformatters:\n  enable: [gofmt]\n' > "$tmp/elsewhere/.golangci.yml"
-printf 'package a\r\nfunc  X() { _ = 0644 }\r\n' > "$tmp/repo/a b.go"
-printf 'x\r\n' > "$tmp/repo/a.txt"
-for f in "$tmp/repo/a b.go" "$tmp/repo/a.txt"; do
+mkdir "$tmp/new" "$tmp/old" "$tmp/elsewhere"
+printf 'module new\n\ngo 1.27.4\n' > "$tmp/new/go.mod"
+printf 'module old\n\ngo 1.12\n' > "$tmp/old/go.mod"
+printf 'package a\r\nimport "strings"\r\nfunc  X() { _ = 0644 }\r\n' > "$tmp/new/a b.go"
+printf 'package a\r\nfunc  X() { _ = 0644 }\r\n' > "$tmp/old/a.go"
+printf '// Do not edit by hand.\r\npackage a\r\nfunc  X() {}\r\n' > "$tmp/new/g.go"
+printf 'x\r\n' > "$tmp/new/a.txt"
+for f in "$tmp/new/a b.go" "$tmp/old/a.go" "$tmp/new/g.go" "$tmp/new/a.txt"; do
   (cd "$tmp/elsewhere" && jq -n --arg f "$f" '{tool_input: {file_path: $f}}' | sh "$dir/fmt-on-edit.sh") || fail "fmt-on-edit rc $? for $f"
 done
-[ "$(cat "$tmp/repo/a b.go")" = "$(printf 'package a\n\nfunc X() { _ = 0o644 }')" ] || fail "fmt-on-edit did not format a .go file with the repo's config"
-[ "$(od -An -c "$tmp/repo/a.txt" | tr -d ' \n')" = 'x\r\n' ] || fail 'fmt-on-edit changed a non-Go file'
-printf 'package\n' > "$tmp/repo/bad.go"
-for input in '{}' "$(jq -n --arg f "$tmp/repo/bad.go" '{tool_input: {file_path: $f}}')"; do
+[ "$(cat "$tmp/new/a b.go")" = "$(printf 'package a\n\nimport "strings"\n\nfunc X() { _ = 0o644 }')" ] || fail 'fmt-on-edit did not gofumpt a .go file, or dropped its import'
+[ "$(cat "$tmp/old/a.go")" = "$(printf 'package a\n\nfunc X() { _ = 0644 }')" ] || fail "fmt-on-edit ignored the Go version of the file's module"
+od -An -c "$tmp/new/g.go" | grep -q '\r' && fail 'fmt-on-edit left CRLF in a file gofumpt skips'
+[ "$(od -An -c "$tmp/new/a.txt" | tr -d ' \n')" = 'x\r\n' ] || fail 'fmt-on-edit changed a non-Go file'
+printf 'package\n' > "$tmp/new/bad.go"
+printf 'package a\n\nfunc X() {\n' > "$tmp/new/partial.go"
+for input in '{}' "$(jq -n --arg f "$tmp/new/bad.go" '{tool_input: {file_path: $f}}')" "$(jq -n --arg f "$tmp/new/partial.go" '{tool_input: {file_path: $f}}')"; do
   printf '%s' "$input" | sh "$dir/fmt-on-edit.sh" 2>/dev/null
   rc=$?
   [ "$rc" = 2 ] || fail "fmt-on-edit want rc 2 got $rc for: $input"

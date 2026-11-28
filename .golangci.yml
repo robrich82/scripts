@@ -17,3 +17,6 @@ formatters:
   enable:
     - gofumpt
     - goimports
+  exclusions:
+    # Skip only files with a real "Code generated ... DO NOT EDIT." header, not any "do not edit" comment.
+    generated: strict

@@ -30,7 +30,7 @@ The tasks are declared in `mise.toml`. Each is a pair of scripts in `tasks/`: `<
 CI (`.github/workflows/ci.yml`) runs one job per changed module on each of `windows-2025` and `ubuntu-26.04`. Each job runs `mise run vet`, `vet-linux`, `test` and `vuln` for its module, through the `.ps1` scripts on Windows and the `.sh` ones on Linux; `vuln` only fails the weekly run. A `hooks` job runs `.claude/hooks/test.sh` on both. The `changes` job's `case` decides what each path outside a module runs, and a path it doesn't name runs everything, so add a new path that no job reads to its run-nothing list. Require `gate`, not the per-module or `hooks` jobs: those are skipped when their paths are unchanged, and a skipped check never reports. Shared job setup lives in `.github/actions/setup`.
 
 Hooks in `.claude/settings.json`, in sessions started at the repo root:
-- Run `golangci-lint fmt` (gofumpt, goimports) on every edited `.go` file, with the `.golangci.yml` above it.
+- Run `gofmt -w`, then gofumpt, on every edited `.go` file. Not goimports, which would drop an import nothing uses yet: `vet` checks imports, and `golangci-lint fmt` in the module fixes them.
 - After an edit to a `.go` file that both mkv-movie and mkv-tvshow have, name the twin copy.
 - Block direct `go build`. This is best-effort: `sh -c "go build"`, a quoted `"go" build` and `$cmd build` get through.
 - Before an `Edit`/`Write` to an existing file under `%APPDATA%\<tool>\` (or its `configs/<tool>` junction), copy it to `%LOCALAPPDATA%\claude-config-backups\<tool>\<path>.<UTC stamp>`. Per file it keeps the oldest copy and the newest 20, and skips a copy when nothing changed. Shell writes skip this.
