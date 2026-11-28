@@ -1,0 +1,5 @@
+# Formatting-only commits for git blame to skip. GitHub reads this file; locally run
+# git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: reformat with gofumpt
+a830ba9183d0d189adbe5315a915c5c0b5a1b8ea

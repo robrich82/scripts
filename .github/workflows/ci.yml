@@ -48,7 +48,7 @@ jobs:
               if [ "$m" != "$f" ] && [ -f "$m/go.mod" ]; then picked="$picked $m"; continue; fi
               case $f in
                 .claude/hooks/* | .claude/settings.json | .claude/skills/*) hooks=true ;;
-                *.md | LICENSE | .gitignore | openapi.json | renovate.json | .claude/agents/* | \
+                *.md | LICENSE | .gitignore | .git-blame-ignore-revs | openapi.json | renovate.json | .claude/agents/* | \
                   .github/ISSUE_TEMPLATE/* | .github/workflows/plex-openapi.yml | .github/workflows/renovate.yml) ;;
                 *) everything=true ;;
               esac
