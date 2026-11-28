@@ -1,6 +1,6 @@
 #!/bin/sh
 # Usage, from the repo root: sh .claude/hooks/test.sh
-dir="$(dirname "$0")"
+dir="$(cd "$(dirname "$0")" && pwd)"
 fails=0
 fail() { printf 'FAIL %s\n' "$1"; fails=$((fails + 1)); }
 
@@ -166,20 +166,24 @@ for input in 'not json' '{}' '{"tool_input":{"command":null}}'; do
   [ "$rc" = 2 ] || fail "want rc 2 got $rc for input: $input"
 done
 
-# gofmt-on-edit: rewrites .go files to LF, leaves others alone, refuses bad input.
+# fmt-on-edit: formats .go files to LF with the config above them, even run from a folder with
+# another config; leaves other files alone; refuses bad input.
 tmp=$(mktemp -d)
-printf 'package a\r\nfunc  X() {}\r\n' > "$tmp/a b.go"
-printf 'x\r\n' > "$tmp/a.txt"
-for f in "$tmp/a b.go" "$tmp/a.txt"; do
-  jq -n --arg f "$f" '{tool_input: {file_path: $f}}' | sh "$dir/gofmt-on-edit.sh" || fail "gofmt-on-edit rc $? for $f"
+mkdir "$tmp/repo" "$tmp/elsewhere"
+cp "$dir/../../.golangci.yml" "$tmp/repo/"
+printf 'version: "2"\nformatters:\n  enable: [gofmt]\n' > "$tmp/elsewhere/.golangci.yml"
+printf 'package a\r\nfunc  X() { _ = 0644 }\r\n' > "$tmp/repo/a b.go"
+printf 'x\r\n' > "$tmp/repo/a.txt"
+for f in "$tmp/repo/a b.go" "$tmp/repo/a.txt"; do
+  (cd "$tmp/elsewhere" && jq -n --arg f "$f" '{tool_input: {file_path: $f}}' | sh "$dir/fmt-on-edit.sh") || fail "fmt-on-edit rc $? for $f"
 done
-[ "$(cat "$tmp/a b.go")" = "$(printf 'package a\n\nfunc X() {}')" ] || fail 'gofmt-on-edit did not format a .go file'
-[ "$(od -An -c "$tmp/a.txt" | tr -d ' \n')" = 'x\r\n' ] || fail 'gofmt-on-edit changed a non-Go file'
-printf 'package\n' > "$tmp/bad.go"
-for input in '{}' "$(jq -n --arg f "$tmp/bad.go" '{tool_input: {file_path: $f}}')"; do
-  printf '%s' "$input" | sh "$dir/gofmt-on-edit.sh" 2>/dev/null
+[ "$(cat "$tmp/repo/a b.go")" = "$(printf 'package a\n\nfunc X() { _ = 0o644 }')" ] || fail "fmt-on-edit did not format a .go file with the repo's config"
+[ "$(od -An -c "$tmp/repo/a.txt" | tr -d ' \n')" = 'x\r\n' ] || fail 'fmt-on-edit changed a non-Go file'
+printf 'package\n' > "$tmp/repo/bad.go"
+for input in '{}' "$(jq -n --arg f "$tmp/repo/bad.go" '{tool_input: {file_path: $f}}')"; do
+  printf '%s' "$input" | sh "$dir/fmt-on-edit.sh" 2>/dev/null
   rc=$?
-  [ "$rc" = 2 ] || fail "gofmt-on-edit want rc 2 got $rc for: $input"
+  [ "$rc" = 2 ] || fail "fmt-on-edit want rc 2 got $rc for: $input"
 done
 rm -rf "$tmp"
 
@@ -242,7 +246,7 @@ for pair in 'Bash|PowerShell block-go-build.sh' 'Edit|Write backup-config.sh' 'R
     "$dir/../settings.json" >/dev/null || fail "settings.json does not run ${pair#* } on ${pair% *}"
   [ -f "$dir/${pair#* }" ] || fail "missing hook ${pair#* }"
 done
-for s in gofmt-on-edit.sh twin-reminder.sh; do
+for s in fmt-on-edit.sh twin-reminder.sh; do
   jq -e --arg s "$s" 'any(.hooks.PostToolUse[] | select(.matcher == "Edit|Write") | .hooks[].command; contains($s))' \
     "$dir/../settings.json" >/dev/null || fail "settings.json does not run $s after Edit|Write"
   [ -f "$dir/$s" ] || fail "missing hook $s"

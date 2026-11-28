@@ -18,7 +18,7 @@ In a worktree, run `mise run` and these skills from the worktree directory, and 
 The tasks are declared in `mise.toml`. Each is a pair of scripts in `tasks/`: `<name>.sh` runs under `sh` on macOS and Linux, and `<name>.ps1` under `pwsh` on Windows, whatever shell `mise run` is typed in. Make every change to both. Every task but `clean`, `openapi` and `tmdb-openapi` takes module directory names and defaults to all of them.
 
 - `mise run build [module...]` — build to `dist/<module>` (`dist/<module>.exe` on Windows).
-- `mise run vet [module...]` — `go vet`, `go mod tidy -diff`, `golangci-lint run` and `golangci-lint fmt --diff` per module, for the Windows build on every OS (fails on unformatted files or an untidy `go.mod`/`go.sum`). The linters and formatter are configured in `.golangci.yml` and pinned in `mise.toml`; `mise install` provides them. Suppress a finding with `//nolint:<linter> // reason`, not staticcheck's `//lint:ignore`.
+- `mise run vet [module...]` — `go vet`, `go mod tidy -diff`, `golangci-lint run` and `golangci-lint fmt --diff` per module, for the Windows build on every OS (fails on unformatted files or an untidy `go.mod`/`go.sum`). The linters and formatters are configured in `.golangci.yml` and pinned in `mise.toml`; `mise install` provides them. Suppress a finding with `//nolint:<linter> // reason`, not staticcheck's `//lint:ignore`.
 - `mise run vet-linux [module...]` — `GOOS=linux go vet ./...` and `GOOS=linux golangci-lint run ./...` per module, to type-check and lint the non-Windows stubs.
 - `mise run test [module...]` — `go test ./...` per module.
 - `mise run vuln [module...]` — `govulncheck` per module (needs network).
@@ -30,7 +30,7 @@ The tasks are declared in `mise.toml`. Each is a pair of scripts in `tasks/`: `<
 CI (`.github/workflows/ci.yml`) runs one job per changed module on each of `windows-2025` and `ubuntu-26.04`. Each job runs `mise run vet`, `vet-linux`, `test` and `vuln` for its module, through the `.ps1` scripts on Windows and the `.sh` ones on Linux; `vuln` only fails the weekly run. A `hooks` job runs `.claude/hooks/test.sh` on both. The `changes` job's `case` decides what each path outside a module runs, and a path it doesn't name runs everything, so add a new path that no job reads to its run-nothing list. Require `gate`, not the per-module or `hooks` jobs: those are skipped when their paths are unchanged, and a skipped check never reports. Shared job setup lives in `.github/actions/setup`.
 
 Hooks in `.claude/settings.json`, in sessions started at the repo root:
-- Run `gofmt -w` on every edited `.go` file.
+- Run `golangci-lint fmt` (gofumpt, goimports) on every edited `.go` file, with the `.golangci.yml` above it.
 - After an edit to a `.go` file that both mkv-movie and mkv-tvshow have, name the twin copy.
 - Block direct `go build`. This is best-effort: `sh -c "go build"`, a quoted `"go" build` and `$cmd build` get through.
 - Before an `Edit`/`Write` to an existing file under `%APPDATA%\<tool>\` (or its `configs/<tool>` junction), copy it to `%LOCALAPPDATA%\claude-config-backups\<tool>\<path>.<UTC stamp>`. Per file it keeps the oldest copy and the newest 20, and skips a copy when nothing changed. Shell writes skip this.

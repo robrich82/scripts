@@ -83,7 +83,7 @@ jobs:
       # Covers the actions' own pwsh too, not just the mise tasks'.
       POWERSHELL_TELEMETRY_OPTOUT: "1"
     steps:
-      # Runner defaults to CRLF checkouts, which gofmt flags on every file.
+      # Runner defaults to CRLF checkouts, which the formatters flag on every file.
       - run: git config --global core.autocrlf false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,12 +137,12 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Go for gofmt-on-edit; every go.mod has mise.toml's Go. Restores only: jq alone mustn't
-      # claim the cache key check saves.
+      # Go, which goimports runs in fmt-on-edit; every go.mod has mise.toml's Go. Restores only:
+      # these two alone mustn't claim the cache key check saves.
       - uses: ./.github/actions/setup
         with:
           go-version-file: cbz-fix/go.mod
-          install-args: --locked jq
+          install-args: --locked jq golangci-lint
           save-mise-cache: "false"
 
       - run: mise exec -- sh .claude/hooks/test.sh

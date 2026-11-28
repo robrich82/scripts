@@ -15,8 +15,5 @@ linters:
 
 formatters:
   enable:
-    - gofmt
-  settings:
-    gofmt:
-      # Plain gofmt, so the gofmt -w edit hook clears every finding.
-      simplify: false
+    - gofumpt
+    - goimports
