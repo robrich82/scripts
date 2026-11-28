@@ -100,7 +100,7 @@ func SaveConfig(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, "sw-update.json")
@@ -108,7 +108,7 @@ func SaveConfig(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(path, data, 0644)
+	return atomicWriteFile(path, data, 0o644)
 }
 
 // FindApp returns a pointer to the app with the given name, or nil.

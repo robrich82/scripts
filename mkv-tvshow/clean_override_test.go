@@ -52,7 +52,6 @@ func TestMain_Clean_SeasonOverrideIDs(t *testing.T) {
 			mustSave(t, ignores.Save())
 
 			out, err := runMain(t, t.TempDir(), cfgHome, tc.args...)
-
 			if err != nil {
 				t.Fatalf("%v = %v:\n%s", tc.args, err, out)
 			}
@@ -94,7 +93,6 @@ func TestMain_Clean_SameNameInTwoLibrariesKeepsOverrideIDs(t *testing.T) {
 	mustSave(t, ratings.Save())
 
 	out, err := runMain(t, t.TempDir(), cfgHome, "--clean")
-
 	if err != nil {
 		t.Fatalf("--clean = %v:\n%s", err, out)
 	}
@@ -120,7 +118,6 @@ func TestMain_Clean_AllIDsEmptyShowCacheWithOverrides(t *testing.T) {
 	mustSave(t, ratings.Save())
 
 	out, err := runMain(t, t.TempDir(), cfgHome, "--clean", "--all-ids")
-
 	if err != nil {
 		t.Fatalf("--clean --all-ids = %v:\n%s", err, out)
 	}

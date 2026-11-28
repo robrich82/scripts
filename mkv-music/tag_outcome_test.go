@@ -125,8 +125,10 @@ func TestRun_TagOutcome_DateHeader(t *testing.T) {
 	}{
 		{"no date header", &fakeTagger{}, &fakeFileTimer{}, 1, "", ""},
 		{"no timer", &fakeTagger{date: headerDate}, nil, 1, "", ""},
-		{"header unreadable", &fakeTagger{dateErr: errors.New("exit status 2")}, &fakeFileTimer{}, 0, "date",
-			"[ERROR] read date failed for " + outcomeVideo + ": exit status 2"},
+		{
+			"header unreadable", &fakeTagger{dateErr: errors.New("exit status 2")}, &fakeFileTimer{}, 0, "date",
+			"[ERROR] read date failed for " + outcomeVideo + ": exit status 2",
+		},
 		{"ctime only fails", &fakeTagger{date: headerDate}, &fakeFileTimer{setCreationTimeErr: errors.New("denied")}, 0, "ctime", ""},
 		{"mtime only fails", &fakeTagger{date: headerDate}, &fakeFileTimer{setTimesErr: errors.New("denied")}, 0, "mtime", ""},
 	}
@@ -255,8 +257,10 @@ func TestPrintRunSummary_IncludesTagOutcome(t *testing.T) {
 		printRunSummary(Stats{SkippedOld: 2}, []string{`C:\m\skipped.mkv`}, nil,
 			TagOutcome{Copied: 1, Failed: []string{`C:\m\b.mkv (failed: tags)`}})
 	})
-	want := []string{"--- Scan Complete ---", "--- SKIPPED MUSIC VIDEOS (1) ---", `C:\m\skipped.mkv`,
-		"Skipped (old): 2", "--- TAGGING FAILURES (1) ---", `C:\m\b.mkv (failed: tags)`, "Tags: 1 copied, 1 failed"}
+	want := []string{
+		"--- Scan Complete ---", "--- SKIPPED MUSIC VIDEOS (1) ---", `C:\m\skipped.mkv`,
+		"Skipped (old): 2", "--- TAGGING FAILURES (1) ---", `C:\m\b.mkv (failed: tags)`, "Tags: 1 copied, 1 failed",
+	}
 	for _, w := range want {
 		if !strings.Contains(out, w) {
 			t.Errorf("output missing %q:\n%s", w, out)
@@ -275,10 +279,16 @@ func TestPrintTagSummary(t *testing.T) {
 	}{
 		{"nothing tagged", TagOutcome{}, nil},
 		{"all copied", TagOutcome{Copied: 3}, []string{"Tags: 3 copied, 0 failed"}},
-		{"only failures", TagOutcome{Failed: []string{`C:\m\a.mkv (failed: date)`}},
-			[]string{"--- TAGGING FAILURES (1) ---", "Tags: 0 copied, 1 failed"}},
-		{"failures listed", TagOutcome{Copied: 1, Failed: []string{`C:\m\a.mkv (failed: tags)`, `C:\m\b.mkv (failed: mtime)`}},
-			[]string{"--- TAGGING FAILURES (2) ---", `C:\m\a.mkv (failed: tags)`, `C:\m\b.mkv (failed: mtime)`, "Tags: 1 copied, 2 failed"}},
+		{
+			"only failures",
+			TagOutcome{Failed: []string{`C:\m\a.mkv (failed: date)`}},
+			[]string{"--- TAGGING FAILURES (1) ---", "Tags: 0 copied, 1 failed"},
+		},
+		{
+			"failures listed",
+			TagOutcome{Copied: 1, Failed: []string{`C:\m\a.mkv (failed: tags)`, `C:\m\b.mkv (failed: mtime)`}},
+			[]string{"--- TAGGING FAILURES (2) ---", `C:\m\a.mkv (failed: tags)`, `C:\m\b.mkv (failed: mtime)`, "Tags: 1 copied, 2 failed"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

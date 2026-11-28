@@ -57,7 +57,7 @@ func newInstallEnv(t *testing.T, localType string, h http.HandlerFunc) {
 func runInstall(t *testing.T, answers string) (string, error) {
 	t.Helper()
 	in := filepath.Join(t.TempDir(), "stdin")
-	if err := os.WriteFile(in, []byte(answers), 0644); err != nil {
+	if err := os.WriteFile(in, []byte(answers), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stdin, err := os.Open(in)
@@ -185,7 +185,7 @@ func writeStateFile(t *testing.T, data string, perm os.FileMode) string {
 
 func TestInstallReportsStateLoadError(t *testing.T) {
 	newInstallEnv(t, "none", serveAssets(false))
-	writeStateFile(t, "{not json", 0644)
+	writeStateFile(t, "{not json", 0o644)
 
 	out, err := runInstall(t, proceedNoRun+"\n")
 	if err == nil || !strings.Contains(err.Error(), "load state") {
@@ -201,8 +201,8 @@ func TestInstallReportsStateSaveError(t *testing.T) {
 		t.Skip("relies on Windows refusing to replace a read-only file")
 	}
 	newInstallEnv(t, "none", serveAssets(false))
-	path := writeStateFile(t, "{}", 0444)
-	t.Cleanup(func() { _ = os.Chmod(path, 0644) })
+	path := writeStateFile(t, "{}", 0o444)
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
 
 	out, err := runInstall(t, proceedNoRun+"\n")
 	if err == nil || !strings.Contains(err.Error(), "save state") {

@@ -48,7 +48,7 @@ func (f *fakePrompter) Ask(_ string) (string, error) {
 
 func makeMKVFile(t *testing.T, dir, name string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -116,7 +116,7 @@ func TestRunAll_EditsApplied_CountsFixed(t *testing.T) {
 
 func TestRunAll_SkipsNonMKV(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "subtitle.srt"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "subtitle.srt"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -260,7 +260,7 @@ func TestRunAll_FailedCacheSaveErrorWarns(t *testing.T) {
 	makeMKVFile(t, dir, "bad.mkv")
 	// A file where the state directory should be makes MkdirAll fail.
 	stateDir := filepath.Join(t.TempDir(), "state")
-	if err := os.WriteFile(stateDir, nil, 0644); err != nil {
+	if err := os.WriteFile(stateDir, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -276,7 +276,7 @@ func TestRunAll_FailedCacheSaveErrorWarns(t *testing.T) {
 func TestRunAll_CorruptFailedCacheScansAll(t *testing.T) {
 	dir, stateDir := t.TempDir(), t.TempDir()
 	makeMKVFile(t, dir, "movie.mkv")
-	if err := os.WriteFile(filepath.Join(stateDir, failedCacheFile), []byte("{not json"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(stateDir, failedCacheFile), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -297,7 +297,7 @@ func TestRunAll_UnknownCodecSaveErrorWarns(t *testing.T) {
 	dir := t.TempDir()
 	makeMKVFile(t, dir, "movie.mkv")
 	stateDir := filepath.Join(t.TempDir(), "state")
-	if err := os.WriteFile(stateDir, nil, 0644); err != nil {
+	if err := os.WriteFile(stateDir, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	info := &MKVInfo{Tracks: []Track{audioTrack(0, "eng", "A_UNKNOWN_FORMAT", 2, true)}}

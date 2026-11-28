@@ -14,8 +14,10 @@ import (
 	"time"
 )
 
-const failedCacheFile = "failed_files.json"
-const unknownCodecsFile = "unknown_codecs.json"
+const (
+	failedCacheFile   = "failed_files.json"
+	unknownCodecsFile = "unknown_codecs.json"
+)
 
 // MKVIdentifier reads track metadata from an MKV file.
 type MKVIdentifier interface {
@@ -166,7 +168,7 @@ func relOutside(rel string) bool {
 // writeStateJSON writes v as indented JSON to name in stateDir, creating the
 // directory if needed.
 func writeStateJSON(stateDir, name string, v any) error {
-	if err := os.MkdirAll(stateDir, 0755); err != nil {
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(v, "", "    ")

@@ -10,11 +10,11 @@ import (
 func makeShowDir(t *testing.T, mediaDir, show, file string) string {
 	t.Helper()
 	dir := filepath.Join(mediaDir, show)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	path := filepath.Join(dir, file)
-	if err := os.WriteFile(path, []byte("x"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	return path
@@ -25,7 +25,7 @@ func TestShowFoldersWithMKV_SkipsLooseFilesAndNonMKV(t *testing.T) {
 	makeShowDir(t, mediaDir, "Show A", "Show A - S01E01.mkv")
 	makeShowDir(t, mediaDir, "Show B", "Show B - S01E01.MKV")
 	makeShowDir(t, mediaDir, "Show C", "notes.txt")
-	if err := os.WriteFile(filepath.Join(mediaDir, "loose.mkv"), []byte("x"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(mediaDir, "loose.mkv"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 

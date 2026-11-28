@@ -10,7 +10,7 @@ import (
 func writeMovieFile(t *testing.T, dir, name string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte("x"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	return path
@@ -61,7 +61,7 @@ func TestPlanSetRating_DeduplicatesFilesSharingATMDBID(t *testing.T) {
 	dir := t.TempDir()
 	writeMovieFile(t, dir, "Coco (2017).mkv")
 	sub := filepath.Join(dir, "4K")
-	if err := os.MkdirAll(sub, 0755); err != nil {
+	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	writeMovieFile(t, sub, "Coco (2017).mkv")

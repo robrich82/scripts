@@ -126,9 +126,9 @@ func writeEntry(destDir, name string, isDir bool, open func() (io.ReadCloser, er
 	destPath := filepath.Join(destDir, name)
 
 	if isDir {
-		return os.MkdirAll(destPath, 0755)
+		return os.MkdirAll(destPath, 0o755)
 	}
-	if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return err
 	}
 

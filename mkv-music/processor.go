@@ -159,7 +159,7 @@ func writeIgnoreFile(ignoreFile string, data IgnoreData) error {
 		werr = cerr
 	}
 	if werr == nil { // CreateTemp makes it 0600: keep the old file's mode
-		mode := fs.FileMode(0644)
+		mode := fs.FileMode(0o644)
 		if info, err := os.Stat(ignoreFile); err == nil {
 			mode = info.Mode().Perm()
 		}

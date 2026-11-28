@@ -109,7 +109,7 @@ func TestLoadManualData_ParsesOverridesAndMappings(t *testing.T) {
 	raw, _ := json.Marshal(input)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manual_data.json")
-	if err := os.WriteFile(path, raw, 0644); err != nil {
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -142,7 +142,7 @@ func TestLoadManualData_ParsesExtras(t *testing.T) {
 	raw, _ := json.Marshal(input)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manual_data.json")
-	if err := os.WriteFile(path, raw, 0644); err != nil {
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -178,7 +178,7 @@ func TestLoadManualData_ParsesDates(t *testing.T) {
 	raw, _ := json.Marshal(input)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manual_data.json")
-	if err := os.WriteFile(path, raw, 0644); err != nil {
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -201,7 +201,7 @@ func TestLoadManualData_ParsesDates(t *testing.T) {
 func TestLoadManualData_InvalidJSON_ReturnsError(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manual_data.json")
-	if err := os.WriteFile(path, []byte("not json"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err := LoadManualData(path)
@@ -221,7 +221,7 @@ func TestLoadManualData_ParsesExtrasWithEpisodeRef(t *testing.T) {
 	raw, _ := json.Marshal(input)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manual_data.json")
-	if err := os.WriteFile(path, raw, 0644); err != nil {
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 

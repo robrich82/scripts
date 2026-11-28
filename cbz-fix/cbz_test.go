@@ -451,7 +451,7 @@ func TestUpdateCoverCBZ_ReplacesWhenLarger(t *testing.T) {
 		{"cover.png", makePNG(100, 150)},
 		{"p001.png", makePNG(100, 150)},
 	})
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -488,7 +488,7 @@ func TestUpdateCoverCBZ_SkipsWhenSmaller(t *testing.T) {
 		{"cover.png", makePNG(200, 300)},
 		{"p001.png", makePNG(200, 300)},
 	})
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(100, 150), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(100, 150), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -530,7 +530,7 @@ func TestUpdateCoverCBZ_SkipsWhenNoCoverInCBZ(t *testing.T) {
 		{"p001.png", makePNG(100, 150)},
 		{"p002.png", makePNG(100, 150)},
 	})
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -551,7 +551,7 @@ func TestUpdateCoverCBZ_MixedDimsCallsPrompt(t *testing.T) {
 		{"cover.png", makePNG(100, 200)},
 		{"p001.png", makePNG(100, 200)},
 	})
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(150, 100), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(150, 100), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -604,7 +604,7 @@ func TestUpdateCoverCBZ_UpdatesComicInfo(t *testing.T) {
 		{"p001.png", makePNG(100, 150)},
 		{"ComicInfo.xml", []byte(ci)},
 	})
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -651,7 +651,7 @@ func TestUpdateCoverCBZ_ComicInfoAbsentFieldsNotAdded(t *testing.T) {
 		{"p001.png", makePNG(100, 150)},
 		{"ComicInfo.xml", []byte(ci)},
 	})
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1135,7 +1135,7 @@ func TestUpdateCoverCBZ_DryRun(t *testing.T) {
 		{"p001.png", makePNG(100, 150)},
 	})
 	before := readCBZNames(t, path)
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cover.jpg"), makePNG(200, 300), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

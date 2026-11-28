@@ -31,11 +31,11 @@ func tmdbStub(t *testing.T, showStatus int, showBody string, seasonStatus int, s
 func writeEpisode(t *testing.T, dir, name string) string {
 	t.Helper()
 	showDir := filepath.Join(dir, "Err Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(showDir, name)
-	if err := os.WriteFile(path, []byte{}, 0644); err != nil {
+	if err := os.WriteFile(path, []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return path

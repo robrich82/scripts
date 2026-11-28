@@ -759,21 +759,27 @@ func newMultiPlexClient(primary PlexClient, alts ...namedPlexClient) PlexClient 
 func (m *multiPlexClient) FindShowByTMDBID(tmdbID string) (string, error) {
 	return m.primary.FindShowByTMDBID(tmdbID)
 }
+
 func (m *multiPlexClient) FindShowByTitle(title string) (string, error) {
 	return m.primary.FindShowByTitle(title)
 }
+
 func (m *multiPlexClient) FindShowByFilePath(filePath string) (string, error) {
 	return m.primary.FindShowByFilePath(filePath)
 }
+
 func (m *multiPlexClient) GetSeasons(showRatingKey string) ([]PlexSeason, error) {
 	return m.primary.GetSeasons(showRatingKey)
 }
+
 func (m *multiPlexClient) GetEpisodes(seasonRatingKey string) ([]PlexEpisodeItem, error) {
 	return m.primary.GetEpisodes(seasonRatingKey)
 }
+
 func (m *multiPlexClient) GetContentRating(ratingKey string) (NZRating, error) {
 	return m.primary.GetContentRating(ratingKey)
 }
+
 func (m *multiPlexClient) SetContentRating(ratingKey string, itemType PlexItemType, rating NZRating) error {
 	return m.primary.SetContentRating(ratingKey, itemType, rating)
 }
@@ -851,6 +857,7 @@ func (m *multiPlexClient) RefreshLibraries() error { return m.primary.RefreshLib
 func (m *multiPlexClient) RefreshMetadata(ratingKey string) error {
 	return m.primary.RefreshMetadata(ratingKey)
 }
+
 func (m *multiPlexClient) SetEpisodeMetadata(ratingKey, title, originallyAvailableAt string) error {
 	return m.primary.SetEpisodeMetadata(ratingKey, title, originallyAvailableAt)
 }

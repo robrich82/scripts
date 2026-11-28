@@ -642,12 +642,15 @@ func newMultiPlexMovieClient(primary PlexMovieClient, alts ...namedPlexMovieClie
 func (m *multiPlexMovieClient) FindMovieByTMDBID(tmdbID string) (string, error) {
 	return m.primary.FindMovieByTMDBID(tmdbID)
 }
+
 func (m *multiPlexMovieClient) FindMovieByTitle(title, year string) (string, error) {
 	return m.primary.FindMovieByTitle(title, year)
 }
+
 func (m *multiPlexMovieClient) GetContentRating(ratingKey string) (NZRating, error) {
 	return m.primary.GetContentRating(ratingKey)
 }
+
 func (m *multiPlexMovieClient) SetContentRating(ratingKey string, rating NZRating) error {
 	return m.primary.SetContentRating(ratingKey, rating)
 }

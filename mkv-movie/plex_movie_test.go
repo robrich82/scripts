@@ -403,9 +403,11 @@ type fakeMultiPlexMovieClient struct {
 func (f *fakeMultiPlexMovieClient) FindMovieByTMDBID(_ string) (string, error) {
 	return "", ErrPlexMovieNotFound
 }
+
 func (f *fakeMultiPlexMovieClient) FindMovieByTitle(_, _ string) (string, error) {
 	return "", ErrPlexMovieNotFound
 }
+
 func (f *fakeMultiPlexMovieClient) GetContentRating(_ string) (NZRating, error) {
 	return RatingNone, nil
 }
@@ -600,7 +602,8 @@ func TestAppliedLangSignature(t *testing.T) {
 		{
 			// Listed even though they inherit "ja" — otherwise adding a token
 			// would leave already-applied titles skipped forever.
-			"alt accounts inheriting the default", alts, AudioLangs{Default: "ja"},
+			"alt accounts inheriting the default", alts,
+			AudioLangs{Default: "ja"},
 			"ja|alt=ja|alt2=ja",
 		},
 		{

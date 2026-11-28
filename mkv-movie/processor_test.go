@@ -65,7 +65,7 @@ func (f *fakeFileTimer) SetCreationTime(_ string, t time.Time) error {
 func makeTempMKVNamed(t *testing.T, name string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte{}, 0644); err != nil {
+	if err := os.WriteFile(path, []byte{}, 0o644); err != nil {
 		t.Fatalf("creating temp mkv %s: %v", name, err)
 	}
 	return path
@@ -428,6 +428,7 @@ func (f *fakePlexMovieClient) SetContentRating(_ string, _ NZRating) error {
 	f.ratingSets++
 	return f.setRatingErr
 }
+
 func (f *fakePlexMovieClient) SetMovieStreams(_ string, _ AudioLangs) (bool, bool, error) {
 	f.streamSets++
 	return false, false, f.setStreamsErr
@@ -491,7 +492,7 @@ func TestResolveMovieRating_InvalidInput_RePrompts(t *testing.T) {
 
 func TestWalkAndProcess_SkipsNonMKV(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "subtitle.srt"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "subtitle.srt"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -505,7 +506,7 @@ func TestWalkAndProcess_SkipsNonMKV(t *testing.T) {
 
 func TestWalkAndProcess_CountsSkipped(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "movie.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "movie.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -44,7 +44,7 @@ func copyFixture(t *testing.T, fixture, name string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -168,7 +168,7 @@ func writeZipCrypto(t *testing.T, content []byte, method uint16, flags uint16, p
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "f.zip")
-	if err := os.WriteFile(path, buf.Bytes(), 0644); err != nil {
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -213,7 +213,7 @@ func TestExtractZipCryptoWrongKeyPassingHeaderCheck(t *testing.T) {
 	}
 	want := byte(crc32.ChecksumIEEE(content) >> 24)
 	data[idx+11] = enc[11] ^ check ^ want
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -196,7 +196,7 @@ func TestDownloadAssetInterruptedKeepsEarlierCopy(t *testing.T) {
 	}))
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "a.exe")
-	if err := os.WriteFile(dest, []byte("MZ good"), 0644); err != nil {
+	if err := os.WriteFile(dest, []byte("MZ good"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

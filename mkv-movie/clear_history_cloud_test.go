@@ -137,17 +137,27 @@ func TestClearHistory_PlexTV_Skipped(t *testing.T) {
 		wantDeleted   []string
 		notice        string
 	}{
-		{"another account", "Stephanie", func(*clearHistoryRun) {}, keys("9"),
-			"This PLEX_TOKEN can clear only its owner's (QuienNZ) plex.tv history, so any Stephanie has there is left alone."},
-		{"owner not on the server", "QuienNZ", func(r *clearHistoryRun) { r.tv.username = "SomeoneElse" }, keys("1", "2"),
-			"can clear only its owner's (SomeoneElse) plex.tv history"},
+		{
+			"another account", "Stephanie", func(*clearHistoryRun) {}, keys("9"),
+			"This PLEX_TOKEN can clear only its owner's (QuienNZ) plex.tv history, so any Stephanie has there is left alone.",
+		},
+		{
+			"owner not on the server", "QuienNZ", func(r *clearHistoryRun) { r.tv.username = "SomeoneElse" }, keys("1", "2"),
+			"can clear only its owner's (SomeoneElse) plex.tv history",
+		},
 		// The account found by the name but for case may be someone else's.
-		{"owner's name but for case", "", func(r *clearHistoryRun) { r.tv.username = "quiennz" }, keys("1", "2"),
-			"The server account QuienNZ isn't named exactly as the PLEX_TOKEN owner quiennz"},
-		{"401", "QuienNZ", func(r *clearHistoryRun) { r.tv.userStatus = http.StatusUnauthorized }, keys("1", "2"),
-			"plex.tv refused this PLEX_TOKEN (401 Unauthorized)"},
-		{"403", "QuienNZ", func(r *clearHistoryRun) { r.tv.userStatus = http.StatusForbidden }, keys("1", "2"),
-			"plex.tv refused this PLEX_TOKEN (403 Forbidden)"},
+		{
+			"owner's name but for case", "", func(r *clearHistoryRun) { r.tv.username = "quiennz" }, keys("1", "2"),
+			"The server account QuienNZ isn't named exactly as the PLEX_TOKEN owner quiennz",
+		},
+		{
+			"401", "QuienNZ", func(r *clearHistoryRun) { r.tv.userStatus = http.StatusUnauthorized }, keys("1", "2"),
+			"plex.tv refused this PLEX_TOKEN (401 Unauthorized)",
+		},
+		{
+			"403", "QuienNZ", func(r *clearHistoryRun) { r.tv.userStatus = http.StatusForbidden }, keys("1", "2"),
+			"plex.tv refused this PLEX_TOKEN (403 Forbidden)",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newCloudRun(t, "y")
@@ -696,12 +706,24 @@ func TestClearHistory_PlexTV_ShortRereadUntrusted(t *testing.T) {
 		wantFailed []string
 		wantLost   string
 	}{
-		{"empty, all failed", map[string]bool{"c1": true, "c2": true, "c3": true, "c4": true},
-			func(cloudEntry) bool { return true }, []string{"c1", "c2", "c3", "c4"}, "lacks 4 play(s)"},
-		{"an untried play gone", map[string]bool{"c1": true, "c2": true, "c3": true},
-			func(e cloudEntry) bool { return e.ID == "c4" }, []string{"c1", "c2", "c3", "c4"}, "lacks 1 play(s)"},
-		{"an unmatched item gone", nil,
-			func(e cloudEntry) bool { return e.ID == "c5" }, nil, "lacks 1 play(s)"},
+		{
+			"empty, all failed",
+			map[string]bool{"c1": true, "c2": true, "c3": true, "c4": true},
+			func(cloudEntry) bool { return true },
+			[]string{"c1", "c2", "c3", "c4"},
+			"lacks 4 play(s)",
+		},
+		{
+			"an untried play gone",
+			map[string]bool{"c1": true, "c2": true, "c3": true},
+			func(e cloudEntry) bool { return e.ID == "c4" },
+			[]string{"c1", "c2", "c3", "c4"},
+			"lacks 1 play(s)",
+		},
+		{
+			"an unmatched item gone", nil,
+			func(e cloudEntry) bool { return e.ID == "c5" }, nil, "lacks 1 play(s)",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newCloudRun(t, "y")
@@ -1200,7 +1222,8 @@ func TestPlanCloud_DatedAndUndatedTargets(t *testing.T) {
 func TestPlanCloud_OtherTypesNamed(t *testing.T) {
 	clip := cloudEntry{ID: "c1", Type: "CLIP", Title: "Heat"}
 	lower := cloudEntry{ID: "c2", Type: "movie", Title: "Heat (1995)"}
-	plan := planCloudFor(t, []cloudEntry{clip, lower, clip,
+	plan := planCloudFor(t, []cloudEntry{
+		clip, lower, clip,
 		{ID: "c3", Type: "CLIP", Title: "Alien"},
 		{ID: "c4", Type: "EPISODE", Title: "Heat"},
 		{ID: "c5", Type: "SHOW", Title: "Heat"},

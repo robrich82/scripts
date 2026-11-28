@@ -20,8 +20,10 @@ func (s stubTMDB) RoundTrip(r *http.Request) (*http.Response, error) {
 	if !ok {
 		resp.code, resp.body = http.StatusInternalServerError, `{"status_message":"unexpected"}`
 	}
-	return &http.Response{StatusCode: resp.code, Status: http.StatusText(resp.code),
-		Body: io.NopCloser(strings.NewReader(resp.body)), Header: http.Header{}, Request: r}, nil
+	return &http.Response{
+		StatusCode: resp.code, Status: http.StatusText(resp.code),
+		Body: io.NopCloser(strings.NewReader(resp.body)), Header: http.Header{}, Request: r,
+	}, nil
 }
 
 func stubClient(s stubTMDB) *httpTMDBOriginClient {

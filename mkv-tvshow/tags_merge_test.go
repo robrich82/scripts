@@ -408,8 +408,10 @@ func TestApplyMKV_MergeFails_DoesNotApply(t *testing.T) {
 }
 
 func TestApplyDebandOnlyMKV_EmptiedBlock_WritesEmptyTagsDoc(t *testing.T) {
-	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml",
-		extractTagsXML: `<Tags><Tag><Targets /><Simple><Name>DEBAND</Name><String>true</String></Simple></Tag></Tags>`}
+	runner := &fakeMKVRunner{
+		avail: true, applyResult: "Done.", tagsPath: "t.xml",
+		extractTagsXML: `<Tags><Tag><Targets /><Simple><Name>DEBAND</Name><String>true</String></Simple></Tag></Tags>`,
+	}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
 	if !tagOnlyOK(p.applyDebandOnlyMKV(debandTestFile(t), false)) {
 		t.Fatal("applyDebandOnlyMKV failed")

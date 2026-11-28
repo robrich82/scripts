@@ -137,7 +137,7 @@ func siblingLibrary(t *testing.T, entry string, files ...string) (root string, p
 func addEntry(t *testing.T, root, entry string, files ...string) (paths []string) {
 	t.Helper()
 	dir := filepath.Join(root, entry)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {
@@ -149,10 +149,10 @@ func addEntry(t *testing.T, root, entry string, files ...string) (paths []string
 
 func writeSibling(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -530,16 +530,26 @@ func TestFetchOrigins_SaveFailureRetriedAnyPlatform(t *testing.T) {
 		cachePath func() string
 		saved     func(t *testing.T, root string) bool // both IDs are in the cache
 	}
-	movies := library{"movie", [2]string{"Amelie (2001)", "Coco (2017)"}, map[string]string{"Amelie": "42", "Coco": "9"}, movieRatingCachePath,
+	movies := library{
+		"movie",
+		[2]string{"Amelie (2001)", "Coco (2017)"},
+		map[string]string{"Amelie": "42", "Coco": "9"},
+		movieRatingCachePath,
 		func(t *testing.T, _ string) bool {
 			ids, _ := readMovieSections(t)
 			return ids["Amelie:2001"] == "42" && ids["Coco:2017"] == "9"
-		}}
-	shows := library{"tv", [2]string{"Show (2020)", "Other (2021)"}, map[string]string{"Show": "77", "Other": "78"}, tvShowCachePath,
+		},
+	}
+	shows := library{
+		"tv",
+		[2]string{"Show (2020)", "Other (2021)"},
+		map[string]string{"Show": "77", "Other": "78"},
+		tvShowCachePath,
 		func(t *testing.T, root string) bool {
 			saved := readSibling(t, tvShowCachePath())
 			return string(saved[filepath.Join(root, "Show (2020)")]) == `"77"` && string(saved[filepath.Join(root, "Other (2021)")]) == `"78"`
-		}}
+		},
+	}
 	for _, lib := range []library{movies, shows} {
 		for _, tc := range []struct {
 			name         string
@@ -660,7 +670,7 @@ func TestAtomicWriteFile_ReplacesFile(t *testing.T) {
 	}
 	if fi, err := os.Stat(target); err != nil {
 		t.Fatal(err)
-	} else if runtime.GOOS != "windows" && fi.Mode().Perm() != 0644 {
+	} else if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
 		t.Errorf("mode = %v; want 0644", fi.Mode().Perm())
 	}
 	assertNoTempFiles(t, dir)
@@ -671,7 +681,7 @@ func TestAtomicWriteFile_FailedRenameCleansUp(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "cache.json")
 	// A non-empty directory can't be replaced by a file on any platform.
-	if err := os.MkdirAll(filepath.Join(target, "keep"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(target, "keep"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -955,7 +965,7 @@ func TestFetchOrigins_LoadWarningSaysWhatHappens(t *testing.T) {
 func TestFetchOrigins_UnreadableCacheNotCalledCorrupt(t *testing.T) {
 	root, paths := siblingLibrary(t, "Amelie (2001)", "a.mkv")
 	keep := filepath.Join(movieRatingCachePath(), "keep")
-	if err := os.MkdirAll(keep, 0755); err != nil {
+	if err := os.MkdirAll(keep, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1028,8 +1038,10 @@ func TestFetchOrigins_CollectionUsesMostMappedID(t *testing.T) {
 			}
 			writeSibling(t, movieRatingCachePath(), mustJSON(t, tc.cache(mapped)))
 			before, _ := os.ReadFile(movieRatingCachePath())
-			tmdb := titleTMDB{ids: map[string]string{"Kill Bill Collection": "42"},
-				langs: map[string]string{"24": "en", "42": "fr", "393": "ja", "999": "de", "1000": "it"}}
+			tmdb := titleTMDB{
+				ids:   map[string]string{"Kill Bill Collection": "42"},
+				langs: map[string]string{"24": "en", "42": "fr", "393": "ja", "999": "de", "1000": "it"},
+			}
 
 			captureStdout(t, func() {
 				origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t})
@@ -1228,8 +1240,10 @@ func TestFetchOrigins_RootFilesBeatExtras(t *testing.T) {
 			return map[string]map[string]string{"tmdb_ids": {"Amelie:2001": "194"}, "files": {main: "194", extra: "5"}}
 		}, "194"},
 		{"title key breaks a tie", func(main, extra string) map[string]map[string]string {
-			return map[string]map[string]string{"tmdb_ids": {"Amelie:2001": "194"},
-				"files": {main: "5", filepath.Join(filepath.Dir(main), "b.mkv"): "194"}}
+			return map[string]map[string]string{
+				"tmdb_ids": {"Amelie:2001": "194"},
+				"files":    {main: "5", filepath.Join(filepath.Dir(main), "b.mkv"): "194"},
+			}
 		}, "194"},
 		{"title key only through an extra", func(main, extra string) map[string]map[string]string {
 			return map[string]map[string]string{"tmdb_ids": {"Amelie:2001": "194"}, "files": {main: "5", extra: "194"}}
@@ -1424,7 +1438,7 @@ func TestContentRoots(t *testing.T) {
 // mkdir makes dir and its parents, and returns it.
 func mkdir(t *testing.T, dir string) string {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -1495,7 +1509,7 @@ func TestFetchOrigins_BackfillSaveFailure(t *testing.T) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Mkdir(path, 0755); err != nil {
+			if err := os.Mkdir(path, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}, false},
@@ -1504,8 +1518,10 @@ func TestFetchOrigins_BackfillSaveFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, paths := siblingLibrary(t, "Amelie (2001)", "a.mkv")
 			writeSibling(t, movieRatingCachePath(), `{"tmdb_ids":{"Amelie:2001":"194"}}`)
-			tmdb := titleTMDB{langs: map[string]string{"194": "fr"},
-				onOrigin: func(string) { tc.breakIt(t, movieRatingCachePath()) }}
+			tmdb := titleTMDB{
+				langs:    map[string]string{"194": "fr"},
+				onOrigin: func(string) { tc.breakIt(t, movieRatingCachePath()) },
+			}
 			old := beforeFinalSiblingSave
 			beforeFinalSiblingSave = func() {}
 			t.Cleanup(func() { beforeFinalSiblingSave = old })
