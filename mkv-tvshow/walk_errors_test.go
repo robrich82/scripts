@@ -52,8 +52,7 @@ func TestWalks_UnreadableRootWarns(t *testing.T) {
 				&fakeTMDB{}, &scriptedPrompter{}, nil, newNullTitleCache(t), noopTimer{}, nil)
 			tc.Run()
 		},
-		"showFoldersWithMKV": func(t *testing.T) {
-			t.Helper()
+		"showFoldersWithMKV": func(t *testing.T) { //nolint:thelper // reports its own assertion line
 			if got := showFoldersWithMKV(root); len(got) != 0 {
 				t.Errorf("showFoldersWithMKV = %v, want none", got)
 			}
