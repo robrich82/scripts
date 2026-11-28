@@ -375,18 +375,18 @@ func buildTMDBPresentSet(showID string, localPresent map[string]bool, entry Manu
 }
 
 // parseRange parses a single token that is either a plain number ("3") or a
-// range ("1-5") and returns (lo, hi, true) when valid and within [1, max].
-func parseRange(s string, max int) (lo, hi int, ok bool) {
+// range ("1-5") and returns (lo, hi, true) when valid and within [1, upper].
+func parseRange(s string, upper int) (lo, hi int, ok bool) {
 	if idx := strings.Index(s, "-"); idx > 0 {
 		l, err1 := strconv.Atoi(s[:idx])
 		h, err2 := strconv.Atoi(s[idx+1:])
-		if err1 != nil || err2 != nil || l < 1 || h > max || l > h {
+		if err1 != nil || err2 != nil || l < 1 || h > upper || l > h {
 			return 0, 0, false
 		}
 		return l, h, true
 	}
 	n, err := strconv.Atoi(s)
-	if err != nil || n < 1 || n > max {
+	if err != nil || n < 1 || n > upper {
 		return 0, 0, false
 	}
 	return n, n, true

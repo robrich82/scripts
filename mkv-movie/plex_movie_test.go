@@ -546,9 +546,9 @@ func TestMultiPlexMovieClient_SetMovieStreams_AltErrClearedOnSuccess(t *testing.
 	alt := &fakeMultiPlexMovieClient{}
 	mc := newMultiPlexMovieClient(primary, namedPlexMovieClient{name: altAccount, client: alt})
 	alt.setStreamsErr = errors.New("alt failed")
-	mc.SetMovieStreams("rk1", AudioLangs{Default: "ja"}) //nolint
+	_, _, _ = mc.SetMovieStreams("rk1", AudioLangs{Default: "ja"})
 	alt.setStreamsErr = nil
-	mc.SetMovieStreams("rk1", AudioLangs{Default: "ja"}) //nolint
+	_, _, _ = mc.SetMovieStreams("rk1", AudioLangs{Default: "ja"})
 	r := mc.(multiAccountReporter)
 	if got := r.altErrSuffix(); got != "" {
 		t.Errorf("altErrSuffix() should be empty after successful alt call, got %q", got)
