@@ -27,7 +27,7 @@ The tasks are declared in `mise.toml`. Each is a pair of scripts in `tasks/`: `<
 - `mise run tmdb-openapi` — fetch the gitignored `tmdb-openapi.json` for the `tmdb-api` skill (needs network).
 - Single test while iterating: `cd <tool> && go test -run TestName ./...` — still run `mise run test` before committing.
 
-CI (`.github/workflows/ci.yml`) runs one job per changed module (every module on the weekly run or a `ci.yml`, `mise.toml`, `mise.lock`, `tasks/` or `.golangci.yml` change) on each of `windows-2025` and `ubuntu-26.04`. Each job runs `mise run vet`, `vet-linux`, `test` and `vuln` for its module, through the `.ps1` scripts on Windows and the `.sh` ones on Linux; `vuln` only fails the weekly run.
+CI (`.github/workflows/ci.yml`) runs one job per changed module on each of `windows-2025` and `ubuntu-26.04`. Each job runs `mise run vet`, `vet-linux`, `test` and `vuln` for its module, through the `.ps1` scripts on Windows and the `.sh` ones on Linux; `vuln` only fails the weekly run. A `.claude/hooks/` or `.claude/settings.json` change runs `.claude/hooks/test.sh` on both. Docs and the files only skills or other workflows read run nothing. Any path the `changes` job's `case` doesn't name runs everything, as does the weekly run, so add a new non-code path to that list. `gate` is the one required check.
 
 Hooks in `.claude/settings.json`, in sessions started at the repo root:
 - Run `gofmt -w` on every edited `.go` file.

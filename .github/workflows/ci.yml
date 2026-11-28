@@ -20,32 +20,42 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       modules: ${{ steps.pick.outputs.modules }}
+      hooks: ${{ steps.pick.outputs.hooks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      # Every module on a schedule, a ci.yml, mise.toml, mise.lock, tasks/ or .golangci.yml
-      # change, or an unknown base (new branch, force push); otherwise only modules with
-      # changed files.
+      # A file in a module runs that module; .claude/hooks/ and .claude/settings.json run the
+      # hook tests; the docs and files only skills or other workflows read run nothing. Any
+      # other path (ci.yml, mise.*, tasks/, .golangci.yml, one no case names) runs everything,
+      # as do the weekly run and an unknown base (new branch, force push).
       - id: pick
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          all=$(dirname */go.mod)
+          everything=false hooks=false picked=
           if [ "$EVENT" = schedule ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            picked=$all
+            everything=true
           else
             files=$(git diff --name-only "$BASE...$HEAD")
-            if grep -qxE '\.github/workflows/ci\.yml|mise\.(toml|lock)|tasks/.*|\.golangci\.yml' <<<"$files"; then
-              picked=$all
-            else
-              picked=$(for m in $all; do grep -q "^$m/" <<<"$files" && echo "$m"; done || true)
-            fi
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              m=${f%%/*}
+              if [ "$m" != "$f" ] && [ -f "$m/go.mod" ]; then picked="$picked $m"; continue; fi
+              case $f in
+                *.md | LICENSE | .gitignore | openapi.json | renovate.json | .claude/agents/* | .claude/skills/* | \
+                  .github/ISSUE_TEMPLATE/* | .github/workflows/plex-openapi.yml | .github/workflows/renovate.yml) ;;
+                .claude/hooks/* | .claude/settings.json) hooks=true ;;
+                *) everything=true ;;
+              esac
+            done <<<"$files"
           fi
-          echo "modules=$(printf '%s\n' $picked | jq -Rnc '[inputs | select(length > 0)]')" >> "$GITHUB_OUTPUT"
+          if $everything; then picked=$(dirname */go.mod) hooks=true; fi
+          echo "modules=$(printf '%s\n' $picked | sort -u | jq -Rnc '[inputs | select(length > 0)]')" >> "$GITHUB_OUTPUT"
+          echo "hooks=$hooks" >> "$GITHUB_OUTPUT"
 
   check:
     needs: changes
@@ -120,3 +130,58 @@ jobs:
       - name: govulncheck
         run: mise run vuln "$MODULE"
         continue-on-error: ${{ github.event_name != 'schedule' }}
+
+  # The Claude Code hooks in .claude/settings.json; Claude runs them under Git Bash on Windows.
+  hooks:
+    needs: changes
+    if: needs.changes.outputs.hooks == 'true'
+    name: hooks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-26.04]
+    defaults:
+      run:
+        shell: bash
+    env:
+      MISE_DISABLE_TOOLS: go
+      MISE_EXEC_AUTO_INSTALL: "false"
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # gofmt, for gofmt-on-edit.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cbz-fix/go.mod
+          cache: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mise-cache/downloads-cas
+          key: mise-downloads-${{ runner.os }}-${{ hashFiles('mise.lock') }}
+
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        env:
+          MISE_CACHE_DIR: ${{ runner.temp }}/mise-cache
+        with:
+          version: 2026.11.14
+          cache: false
+          install_args: --locked jq
+
+      - run: mise exec -- sh .claude/hooks/test.sh
+
+  # The one required check. A job the filter skipped reports skipped, which passes.
+  gate:
+    needs: [changes, check, hooks]
+    if: always()
+    runs-on: ubuntu-26.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
