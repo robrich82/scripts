@@ -273,7 +273,7 @@ else
 fi
 backup() { # backup <want rc> <file_path>
   out=$(jq -n --arg f "$2" '{tool_input: {file_path: $f}}' |
-    APPDATA="$roam" LOCALAPPDATA="$tmp/local" CLAUDE_PROJECT_DIR="$tmp/proj" sh "$dir/backup-config.sh" 2>&1)
+    APPDATA="$roam" LOCALAPPDATA="$tmp/local" XDG_CONFIG_HOME="$roam" XDG_STATE_HOME="$tmp/local" CLAUDE_PROJECT_DIR="$tmp/proj" sh "$dir/backup-config.sh" 2>&1)
   rc=$?
   [ "$rc" = "$1" ] || fail "backup-config want rc $1 got $rc for $2: $out"
 }
@@ -360,7 +360,7 @@ printf 'k' > "$roam/mkv-movie/k.json"
 rm "$tmp/bin/cp"
 printf 'x' > "$tmp/notadir"
 out=$(jq -n --arg f "$roam/mkv-movie/k.json" '{tool_input: {file_path: $f}}' |
-  APPDATA="$roam" LOCALAPPDATA="$tmp/notadir" CLAUDE_PROJECT_DIR="$tmp/proj" sh "$dir/backup-config.sh" 2>&1)
+  APPDATA="$roam" LOCALAPPDATA="$tmp/notadir" XDG_CONFIG_HOME="$roam" XDG_STATE_HOME="$tmp/notadir" CLAUDE_PROJECT_DIR="$tmp/proj" sh "$dir/backup-config.sh" 2>&1)
 [ $? = 2 ] || fail "backup-config did not refuse when the store can't be created: $out"
 
 # Unreadable input refuses the edit; a missing APPDATA falls back to the shell folder.

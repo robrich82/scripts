@@ -1,0 +1,48 @@
+name: Setup
+description: Go from setup-go, and the mise tools named, at the versions mise.lock pins. Check out first.
+
+inputs:
+  go-version-file:
+    description: The go.mod whose go line picks the Go version
+    required: true
+  go-cache-dependency-path:
+    description: The go.sum files that key setup-go's module and build cache; empty for no Go cache
+    default: ""
+  install-args:
+    description: Arguments to mise install
+    required: true
+  save-mise-cache:
+    description: >-
+      Save mise's download cache. The first job to save a key wins, so only jobs that download
+      every tool the cache holds should; the others restore it.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ inputs.go-version-file }}
+        cache: ${{ inputs.go-cache-dependency-path != '' }}
+        cache-dependency-path: ${{ inputs.go-cache-dependency-path }}
+
+    # Caches only downloads, which mise checks against mise.lock's checksums. The
+    # action's own cache restores installed tools without checking them.
+    - if: inputs.save-mise-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/mise-cache/downloads-cas
+        key: mise-downloads-${{ runner.os }}-${{ hashFiles('mise.lock') }}
+    - if: inputs.save-mise-cache != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/mise-cache/downloads-cas
+        key: mise-downloads-${{ runner.os }}-${{ hashFiles('mise.lock') }}
+
+    - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      env:
+        MISE_CACHE_DIR: ${{ runner.temp }}/mise-cache
+      with:
+        version: 2026.11.14
+        cache: false
+        install_args: ${{ inputs.install-args }}

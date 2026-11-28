@@ -26,10 +26,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      # A file in a module runs that module; .claude/hooks/ and .claude/settings.json run the
-      # hook tests; the docs and files only skills or other workflows read run nothing. Any
-      # other path (ci.yml, mise.*, tasks/, .golangci.yml, one no case names) runs everything,
-      # as do the weekly run and an unknown base (new branch, force push).
+      # A file in a module runs that module. Outside modules: docs, agents, issue templates and
+      # config no job reads run nothing; .claude/hooks/, settings.json and skills/ (block-openapi-read
+      # checks for its skills) run the hook tests; any other path (ci.yml, .github/actions/, mise.*,
+      # tasks/, .golangci.yml, one no case names) runs everything, as do the weekly run and an
+      # unknown base (new branch, force push). --no-renames lists a move's source path too.
       - id: pick
         env:
           EVENT: ${{ github.event_name }}
@@ -40,15 +41,15 @@ jobs:
           if [ "$EVENT" = schedule ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             everything=true
           else
-            files=$(git diff --name-only "$BASE...$HEAD")
+            files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE...$HEAD")
             while IFS= read -r f; do
               [ -n "$f" ] || continue
               m=${f%%/*}
               if [ "$m" != "$f" ] && [ -f "$m/go.mod" ]; then picked="$picked $m"; continue; fi
               case $f in
-                *.md | LICENSE | .gitignore | openapi.json | renovate.json | .claude/agents/* | .claude/skills/* | \
+                .claude/hooks/* | .claude/settings.json | .claude/skills/*) hooks=true ;;
+                *.md | LICENSE | .gitignore | openapi.json | renovate.json | .claude/agents/* | \
                   .github/ISSUE_TEMPLATE/* | .github/workflows/plex-openapi.yml | .github/workflows/renovate.yml) ;;
-                .claude/hooks/* | .claude/settings.json) hooks=true ;;
                 *) everything=true ;;
               esac
             done <<<"$files"
@@ -87,29 +88,11 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup
         with:
           go-version-file: ${{ matrix.module }}/go.mod
-          cache-dependency-path: ${{ matrix.module }}/go.*
-
-      # Caches only downloads, which mise checks against mise.lock's checksums. The
-      # action's own cache restores installed tools without checking them.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/mise-cache/downloads-cas
-          key: mise-downloads-${{ runner.os }}-${{ hashFiles('mise.lock') }}
-
-      # Linters at the versions mise.lock pins.
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        env:
-          MISE_CACHE_DIR: ${{ runner.temp }}/mise-cache
-        with:
-          version: 2026.11.14
-          cache: false
-          install_args: >-
-            --locked
-            golangci-lint
-            go:golang.org/x/vuln/cmd/govulncheck
+          go-cache-dependency-path: ${{ matrix.module }}/go.*
+          install-args: --locked golangci-lint go:golang.org/x/vuln/cmd/govulncheck
 
       # The install above checks only the tools it installs; re-enable go so this covers every pin.
       - name: mise.lock covers mise.toml
@@ -145,6 +128,7 @@ jobs:
       run:
         shell: bash
     env:
+      # As in check: Go from setup-go, and mise exec doesn't install the pins setup skipped.
       MISE_DISABLE_TOOLS: go
       MISE_EXEC_AUTO_INSTALL: "false"
       POWERSHELL_TELEMETRY_OPTOUT: "1"
@@ -153,28 +137,18 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # gofmt, for gofmt-on-edit.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # Go for gofmt-on-edit; every go.mod has mise.toml's Go. Restores only: jq alone mustn't
+      # claim the cache key check saves.
+      - uses: ./.github/actions/setup
         with:
           go-version-file: cbz-fix/go.mod
-          cache: false
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/mise-cache/downloads-cas
-          key: mise-downloads-${{ runner.os }}-${{ hashFiles('mise.lock') }}
-
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        env:
-          MISE_CACHE_DIR: ${{ runner.temp }}/mise-cache
-        with:
-          version: 2026.11.14
-          cache: false
-          install_args: --locked jq
+          install-args: --locked jq
+          save-mise-cache: "false"
 
       - run: mise exec -- sh .claude/hooks/test.sh
 
-  # The one required check. A job the filter skipped reports skipped, which passes.
+  # The one check to require. always() keeps it running after an upstream failure, since a
+  # skipped required check passes; a job the filter skipped reports skipped, which passes too.
   gate:
     needs: [changes, check, hooks]
     if: always()
