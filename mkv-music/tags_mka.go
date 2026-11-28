@@ -192,7 +192,7 @@ func readAudioTagsFromMKA(path, mkvextractPath, mkvmergePath string) (AudioTags,
 	xmlTmp.Close()
 	defer os.Remove(xmlTmp.Name())
 
-	// mkvextract exits non-zero when the file has no tags — tolerated.
+	// A failed extract leaves the XML empty, which parseMKVTagsXML reads as no tags.
 	cmd := exec.Command(mkvextractPath, path, "tags", xmlTmp.Name())
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
@@ -252,7 +252,7 @@ func extractReplayGainTags(mkvextractPath, mkvPath string) (extra50, extra30 map
 	cmd := exec.Command(mkvextractPath, mkvPath, "tags", tmp.Name())
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
-	_ = cmd.Run() // mkvextract exits non-zero when the file has no tags
+	_ = cmd.Run() // a failed extract leaves the XML empty, which parseMKVTagsXML reads as no tags
 
 	lvl50, lvl30 := parseMKVTagsXML(tmp.Name())
 	for _, k := range replayGainKeys50 {

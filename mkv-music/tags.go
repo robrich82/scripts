@@ -285,7 +285,7 @@ func (t *realMusicVideoTagger) TagsMatchMKV(audioPath, mkvPath, titleSuffix stri
 	cmd := exec.Command(t.mkvextractPath, mkvPath, "tags", xmlTmp.Name())
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
-	_ = cmd.Run() // mkvextract exits non-zero when the file has no tags
+	_ = cmd.Run() // a failed extract leaves the XML empty, which parseMKVTagsXML reads as no tags
 
 	lvl50, lvl30 := parseMKVTagsXML(xmlTmp.Name())
 
