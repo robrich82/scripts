@@ -951,10 +951,10 @@ func TestMultiPlexClient_SetAudioLanguage_AltErrClearedOnSuccess(t *testing.T) {
 	mc := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
 	// First call with alt error.
 	alt.setLangErr = errors.New("alt failed")
-	mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"}) //nolint
+	_ = mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"})
 	// Second call with alt success — the stored error should be cleared.
 	alt.setLangErr = nil
-	mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"}) //nolint
+	_ = mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"})
 	r := mc.(multiAccountReporter)
 	if got := r.altErrSuffix(); got != "" {
 		t.Errorf("altErrSuffix() should be empty after successful alt call, got %q", got)

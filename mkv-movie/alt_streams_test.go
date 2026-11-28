@@ -229,7 +229,7 @@ func TestMultiPlexMovieClient_SetStreamsPending_RecordMatchesSignature(t *testin
 	if want := mc.appliedSignature(langs); record != want {
 		t.Errorf("record = %q; want %q", record, want)
 	}
-	mc.setStreamsPending("rk1", langs, record) //nolint:errcheck // only the call counts matter
+	_, _, _, _ = mc.setStreamsPending("rk1", langs, record) // only the call counts matter
 	if primary.setStreamsCalls != 1 || alt.setStreamsCalls != 1 || alt2.setStreamsCalls != 1 {
 		t.Errorf("calls primary %d, alt %d, alt2 %d; want 1 each", primary.setStreamsCalls, alt.setStreamsCalls, alt2.setStreamsCalls)
 	}

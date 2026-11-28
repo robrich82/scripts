@@ -7,11 +7,36 @@ run:
 linters:
   default: standard
   enable:
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - copyloopvar
+    - durationcheck
+    - fatcontext
+    - gocheckcompilerdirectives
+    - makezero
+    - misspell
+    - nilnesserr
+    - nolintlint
+    - predeclared
+    - reassign
     - unparam
+    - usetesting
+    - wastedassign
+  settings:
+    nolintlint:
+      # Every suppression names its linter and says why: //nolint:<linter> // reason.
+      require-explanation: true
+      require-specific: true
   exclusions:
     # Unchecked Close, os.Remove, fmt.Print and the like.
     presets:
       - std-error-handling
+
+issues:
+  # Report every finding; the defaults hide all but the first few of a kind.
+  max-issues-per-linter: 0
+  max-same-issues: 0
 
 formatters:
   enable:

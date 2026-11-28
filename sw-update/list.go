@@ -57,9 +57,9 @@ func cmdList(_ []string) error {
 	return nil
 }
 
-func truncate(s string, max int) string {
-	if len(s) <= max {
+func truncate(s string, width int) string {
+	if len(s) <= width {
 		return s
 	}
-	return s[:max-1] + "~"
+	return s[:width-1] + "~"
 }

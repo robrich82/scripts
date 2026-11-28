@@ -285,7 +285,7 @@ func (t *realMusicVideoTagger) TagsMatchMKV(audioPath, mkvPath, titleSuffix stri
 	cmd := exec.Command(t.mkvextractPath, mkvPath, "tags", xmlTmp.Name())
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
-	cmd.Run() //nolint:errcheck
+	_ = cmd.Run() // a failed extract leaves the XML empty, which parseMKVTagsXML reads as no tags
 
 	lvl50, lvl30 := parseMKVTagsXML(xmlTmp.Name())
 
@@ -385,7 +385,7 @@ func (t *realMusicVideoTagger) CopyTagsToMKV(audioPath, mkvPath, titleSuffix str
 			cmd := exec.Command(t.mkvpropeditPath, mkvPath, "--delete-attachment", "name:"+name)
 			cmd.Stdout = io.Discard
 			cmd.Stderr = io.Discard
-			cmd.Run() //nolint:errcheck
+			_ = cmd.Run()
 		}
 		deleteAttachment("cover.jpg")
 		deleteAttachment("cover.png")
