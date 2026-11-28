@@ -124,8 +124,7 @@ func TestDownloadAssetRejectsHTMLPageWithoutRefresh(t *testing.T) {
 
 	dir := t.TempDir()
 	_, err := downloadAsset(Asset{Name: "a.zip", URL: srv.URL}, dir, "")
-	var page *htmlPageError
-	if !errors.As(err, &page) {
+	if _, ok := errors.AsType[*htmlPageError](err); !ok {
 		t.Fatalf("err = %v, want an htmlPageError", err)
 	}
 	if calls != 1 {

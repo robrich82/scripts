@@ -675,8 +675,7 @@ func deleteEach[E any](out io.Writer, where string, entries []E, id func(E) stri
 			continue
 		}
 		res.failed = append(res.failed, id(e))
-		var u *unconfirmedError
-		if errors.As(err, &u) {
+		if u, ok := errors.AsType[*unconfirmedError](err); ok {
 			res.unconfirmed[id(e)] = true
 			if !u.cut {
 				fmt.Fprintf(out, "  unconfirmed: %s: %v\n", describe(e), err)
@@ -730,12 +729,10 @@ func historyRecordPath(dir string, now time.Time) string {
 // withoutPaths drops the file names a failed write's error carries: the
 // message names the record already.
 func withoutPaths(err error) error {
-	var linkErr *os.LinkError
-	if errors.As(err, &linkErr) {
+	if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
 		return linkErr.Err
 	}
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		return pathErr.Err
 	}
 	return err

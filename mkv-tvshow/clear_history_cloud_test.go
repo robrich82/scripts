@@ -726,7 +726,7 @@ func TestHistoryRecord_Keys(t *testing.T) {
 			t.Errorf("record JSON lacks %q: %s", k, data)
 		}
 	}
-	for _, name := range strings.Split(failedFields(rec), " and ") {
+	for name := range strings.SplitSeq(failedFields(rec), " and ") {
 		if _, ok := keys[strings.Trim(name, `"`)]; !ok {
 			t.Errorf("failedFields names %s, which the record JSON lacks", name)
 		}

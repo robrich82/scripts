@@ -100,10 +100,10 @@ func effectiveIETFTag(norm string, opts AnalyzeOptions) string {
 // If no keyword matches, baseIETF is returned unchanged.
 func applyRegionKeyword(baseIETF, trackName string) string {
 	lower := strings.ToLower(trackName)
-	baseLang := strings.SplitN(baseIETF, "-", 2)[0]
+	baseLang, _, _ := strings.Cut(baseIETF, "-")
 	for keyword, override := range trackRegionKeywords {
 		if strings.Contains(lower, keyword) {
-			overrideLang := strings.SplitN(override, "-", 2)[0]
+			overrideLang, _, _ := strings.Cut(override, "-")
 			if baseLang == overrideLang {
 				return override
 			}

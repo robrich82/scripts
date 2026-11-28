@@ -67,7 +67,7 @@ func ratingsOnlyRun(t *testing.T, dir string, tmdb TMDBMovieClient, tagger MKVTa
 // title lookup), and a second run calls nothing.
 func TestRatingsOnly_CachedMovie_WritesRatingOnce(t *testing.T) {
 	dir, path, cache := ratingsOnlyLibrary(t)
-	tmdb := &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{details: testDetails()}}
+	tmdb := &countingTMDB{details: testDetails()}
 	tagger := &fakeMKVTagger{available: true, extractedXML: existingTags}
 	timer := &fakeFileTimer{}
 	plex := &fakePlexMovieClient{tmdbRatingKey: "10"}
@@ -160,7 +160,7 @@ func TestRatingsOnly_ChangedRating_Rewritten(t *testing.T) {
 func TestRatingsOnly_OverwriteRatings_RewritesApplied(t *testing.T) {
 	dir, path, cache := ratingsOnlyLibrary(t)
 	cache.MarkApplied(path, RatingR16)
-	tmdb := &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{details: testDetails()}}
+	tmdb := &countingTMDB{details: testDetails()}
 	tagger := &fakeMKVTagger{available: true, extractedXML: existingTags}
 	src := &fakeRatingSource{name: "fake", rating: RatingR16}
 	rr := newMovieRatingResolver([]RatingSource{src}, cache, true, false, nil, answerPrompter())
@@ -179,7 +179,7 @@ func TestRatingsOnly_OverwriteRatings_RewritesApplied(t *testing.T) {
 func TestRatingsOnly_UncachedMovie_SearchesTMDB(t *testing.T) {
 	path := makeTempMKVNamed(t, "Avengers.Endgame.2019.mkv")
 	cache := makeCache(t)
-	tmdb := &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}}
+	tmdb := &countingTMDB{tmdbID: "12345", details: testDetails()}
 	tagger := &fakeMKVTagger{available: true}
 	var prompts []string
 	prompter := func(p string) (string, error) { prompts = append(prompts, p); return "M", nil }
@@ -204,7 +204,7 @@ func TestRatingsOnly_UncachedMovie_SearchesTMDB(t *testing.T) {
 func TestRatingsOnly_NoRating_Skipped(t *testing.T) {
 	dir, _, cache := ratingsOnlyLibrary(t)
 	cache.Set("12345", RatingNone)
-	tmdb := &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{details: testDetails()}}
+	tmdb := &countingTMDB{details: testDetails()}
 	tagger := &fakeMKVTagger{available: true}
 	plex := &fakePlexMovieClient{tmdbRatingKey: "10"}
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, answerPrompter(""))
@@ -342,7 +342,7 @@ func TestRatingsOnly_PlexTitleLookup_UsesTMDBTitle(t *testing.T) {
 			plex := &fakePlexMovieClient{titleRatingKey: "77"}
 			rr := newMovieRatingResolver(nil, cache, false, false, plex, answerPrompter())
 
-			stats, _ := ratingsOnlyRun(t, dir, &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{details: d}}, &fakeMKVTagger{available: true}, &fakeFileTimer{}, rr, cache)
+			stats, _ := ratingsOnlyRun(t, dir, &countingTMDB{details: d}, &fakeMKVTagger{available: true}, &fakeFileTimer{}, rr, cache)
 			if stats.Updated != 1 || plex.ratingSets != 1 {
 				t.Errorf("stats %+v, Plex sets %d", stats, plex.ratingSets)
 			}
@@ -362,7 +362,7 @@ func TestRatingsOnly_NoYear_NoTitleLookup(t *testing.T) {
 	cache.Set("438631", RatingM)
 	plex := &fakePlexMovieClient{titleRatingKey: "77"}
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, answerPrompter())
-	tmdb := &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{details: MovieDetails{Title: "Dune"}}}
+	tmdb := &countingTMDB{details: MovieDetails{Title: "Dune"}}
 
 	stats, out := ratingsOnlyRun(t, filepath.Dir(path), tmdb, &fakeMKVTagger{available: true}, &fakeFileTimer{}, rr, cache)
 	if len(plex.titleLookups) != 0 || plex.ratingSets != 0 {
@@ -382,7 +382,7 @@ func TestRatingsOnly_TagsWritten_RetriesPlex(t *testing.T) {
 	plex := &fakePlexMovieClient{tmdbRatingKey: "10"}
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, answerPrompter())
 
-	stats, out := ratingsOnlyRun(t, dir, &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{details: testDetails()}}, tagger, &fakeFileTimer{}, rr, cache)
+	stats, out := ratingsOnlyRun(t, dir, &countingTMDB{details: testDetails()}, tagger, &fakeFileTimer{}, rr, cache)
 	if stats.Updated != 1 || len(tagger.appliedPaths) != 0 || plex.ratingSets != 1 {
 		t.Errorf("stats %+v, tag writes %d, Plex sets %d", stats, len(tagger.appliedPaths), plex.ratingSets)
 	}
@@ -404,7 +404,7 @@ func TestRatingsOnly_TwoFilesOneMovie(t *testing.T) {
 		}
 	}
 	cache := makeCache(t)
-	tmdb := &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}}
+	tmdb := &countingTMDB{tmdbID: "12345", details: testDetails()}
 	tagger := &fakeMKVTagger{available: true}
 	plex := &fakePlexMovieClient{tmdbRatingKey: "10"}
 	prompts := 0
@@ -426,7 +426,7 @@ func TestRatingsOnly_TMDBDetailsFail(t *testing.T) {
 	t.Run("rating not cached", func(t *testing.T) {
 		dir, path, cache := ratingsOnlyLibrary(t)
 		cache.Set("12345", RatingNone)
-		tmdb := &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{err: errors.New("tmdb: 503")}}
+		tmdb := &countingTMDB{err: errors.New("tmdb: 503")}
 		tagger := &fakeMKVTagger{available: true}
 		rr := newMovieRatingResolver(nil, cache, false, false, nil, answerPrompter("R16"))
 		stats, out := ratingsOnlyRun(t, dir, tmdb, tagger, &fakeFileTimer{}, rr, cache)
@@ -439,7 +439,7 @@ func TestRatingsOnly_TMDBDetailsFail(t *testing.T) {
 	})
 	t.Run("Plex push", func(t *testing.T) {
 		dir, path, cache := ratingsOnlyLibrary(t)
-		tmdb := &countingTMDB{fakeTMDBMovieClient: fakeTMDBMovieClient{err: errors.New("tmdb: 503")}}
+		tmdb := &countingTMDB{err: errors.New("tmdb: 503")}
 		plex := &fakePlexMovieClient{tmdbRatingKey: "10"}
 		rr := newMovieRatingResolver(nil, cache, false, false, plex, answerPrompter())
 		stats, out := ratingsOnlyRun(t, dir, tmdb, &fakeMKVTagger{available: true}, &fakeFileTimer{}, rr, cache)

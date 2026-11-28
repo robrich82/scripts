@@ -38,8 +38,7 @@ func TestCheckerRefusesRedirectToHTTP(t *testing.T) {
 	})
 
 	_, err := NewChecker(srv.Client()).Check(htmlApp(srv.URL + "/downloads"))
-	var insecure *insecureURLError
-	if !errors.As(err, &insecure) {
+	if _, ok := errors.AsType[*insecureURLError](err); !ok {
 		t.Errorf("err = %v, want an insecureURLError", err)
 	}
 	if calls != 0 {
@@ -106,8 +105,7 @@ func TestCheckerRefusesHTTPCheckerPage(t *testing.T) {
 	for name, app := range map[string]App{"url": pageApp, "asset_page": assetPageApp, "http-header": headerApp} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewChecker(srv.Client()).Check(app)
-			var insecure *insecureURLError
-			if !errors.As(err, &insecure) {
+			if _, ok := errors.AsType[*insecureURLError](err); !ok {
 				t.Errorf("err = %v, want an insecureURLError", err)
 			}
 		})
@@ -126,8 +124,7 @@ func TestHeaderCheckerRefusesRedirectToHTTP(t *testing.T) {
 
 	app := App{Name: "testapp", Checker: CheckerConfig{Type: "http-header", URL: srv.URL + "/app.exe"}}
 	_, err := NewChecker(srv.Client()).Check(app)
-	var insecure *insecureURLError
-	if !errors.As(err, &insecure) {
+	if _, ok := errors.AsType[*insecureURLError](err); !ok {
 		t.Errorf("err = %v, want an insecureURLError", err)
 	}
 	if calls != 0 {
@@ -237,8 +234,7 @@ func TestCheckerRejectsHTTPTemplatedAsset(t *testing.T) {
 	app.Checker.AssetURL = "http://dl.example.com/app-{version}.exe"
 
 	_, err := NewChecker(srv.Client()).Check(app)
-	var insecure *insecureURLError
-	if !errors.As(err, &insecure) {
+	if _, ok := errors.AsType[*insecureURLError](err); !ok {
 		t.Errorf("err = %v, want an insecureURLError", err)
 	}
 }

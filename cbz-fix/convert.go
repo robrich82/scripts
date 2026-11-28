@@ -92,10 +92,7 @@ func imageCoder(b []byte) string {
 // heifCoder returns the coder for an ISO-BMFF file whose ftyp box (at the start
 // of b) names an AVIF or HEIF brand, as its major or a compatible brand.
 func heifCoder(b []byte) string {
-	end := int(binary.BigEndian.Uint32(b))
-	if end > len(b) {
-		end = len(b)
-	}
+	end := min(int(binary.BigEndian.Uint32(b)), len(b))
 	brands := []string{string(b[8:12])}
 	for i := 16; i+4 <= end; i += 4 {
 		brands = append(brands, string(b[i:i+4]))
