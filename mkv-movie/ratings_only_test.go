@@ -396,10 +396,10 @@ func TestRatingsOnly_TagsWritten_RetriesPlex(t *testing.T) {
 func TestRatingsOnly_TwoFilesOneMovie(t *testing.T) {
 	dir := t.TempDir()
 	for _, sub := range []string{"a", "b"} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, sub, "Avengers.Endgame.2019.mkv"), nil, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, sub, "Avengers.Endgame.2019.mkv"), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

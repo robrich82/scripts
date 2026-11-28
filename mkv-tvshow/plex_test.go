@@ -987,7 +987,8 @@ func TestAppliedLangSignature(t *testing.T) {
 		{
 			// Listed even though they inherit "ja-JP" — otherwise adding a token
 			// would leave already-applied titles skipped forever.
-			"alt accounts inheriting the default", alts, AudioLangs{Default: "ja"},
+			"alt accounts inheriting the default", alts,
+			AudioLangs{Default: "ja"},
 			"ja-JP|alt=ja-JP|alt2=ja-JP",
 		},
 		{

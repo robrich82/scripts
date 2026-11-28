@@ -54,7 +54,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error resolving config dir: %v\n", err)
 		os.Exit(1)
 	}
-	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "Error creating config dir: %v\n", err)
 		os.Exit(1)
 	}

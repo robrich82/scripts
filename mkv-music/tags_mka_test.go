@@ -31,7 +31,7 @@ const mkvExtractXML = `<?xml version="1.0" encoding="UTF-8"?>
 func TestParseMKVTagsXML_TwoLevels(t *testing.T) {
 	dir := t.TempDir()
 	xmlPath := filepath.Join(dir, "tags.xml")
-	if err := os.WriteFile(xmlPath, []byte(mkvExtractXML), 0644); err != nil {
+	if err := os.WriteFile(xmlPath, []byte(mkvExtractXML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -71,7 +71,7 @@ func TestParseMKVTagsXML_DefaultsToLevel50(t *testing.T) {
     <Simple><Name>TITLE</Name><String>Some Album</String></Simple>
   </Tag>
 </Tags>`
-	if err := os.WriteFile(xmlPath, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(xmlPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,7 +91,7 @@ func TestParseMKVTagsXML_MissingFile(t *testing.T) {
 func TestParseMKVTagsXML_EmptyFile(t *testing.T) {
 	dir := t.TempDir()
 	xmlPath := filepath.Join(dir, "empty.xml")
-	if err := os.WriteFile(xmlPath, []byte{}, 0644); err != nil {
+	if err := os.WriteFile(xmlPath, []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -201,7 +201,7 @@ func TestParseMKVTagsXML_ReplayGainRoundTrip(t *testing.T) {
     <Simple><Name>R128_TRACK_GAIN</Name><String>-720</String></Simple>
   </Tag>
 </Tags>`
-	if err := os.WriteFile(xmlPath, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(xmlPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -232,7 +232,7 @@ func TestBuildTagsXML_PreservesUnqualifiedReplayGain(t *testing.T) {
 
 	dir := t.TempDir()
 	xmlPath := filepath.Join(dir, "tags.xml")
-	if err := os.WriteFile(xmlPath, []byte(xml), 0644); err != nil {
+	if err := os.WriteFile(xmlPath, []byte(xml), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	lvl50, lvl30 := parseMKVTagsXML(xmlPath)
@@ -265,7 +265,7 @@ func TestParseMKVTagsXML_FirstValueWins(t *testing.T) {
     <Simple><Name>TITLE</Name><String>Second</String></Simple>
   </Tag>
 </Tags>`
-	if err := os.WriteFile(xmlPath, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(xmlPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

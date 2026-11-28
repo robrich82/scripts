@@ -45,7 +45,7 @@ func TestTMDBMovieSource_ErrorStatus_ReturnsError(t *testing.T) {
 // it as "no release date" or "not found on TMDB".
 func TestWalkAndProcess_TMDBRateLimited_CountsError(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Inception.2010.mkv"), nil, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Inception.2010.mkv"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cache := makeCache(t)

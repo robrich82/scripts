@@ -1,6 +1,6 @@
 #!/bin/sh
 # Usage, from the repo root: sh .claude/hooks/test.sh
-dir="$(dirname "$0")"
+dir="$(cd "$(dirname "$0")" && pwd)"
 fails=0
 fail() { printf 'FAIL %s\n' "$1"; fails=$((fails + 1)); }
 
@@ -166,20 +166,29 @@ for input in 'not json' '{}' '{"tool_input":{"command":null}}'; do
   [ "$rc" = 2 ] || fail "want rc 2 got $rc for input: $input"
 done
 
-# gofmt-on-edit: rewrites .go files to LF, leaves others alone, refuses bad input.
+# fmt-on-edit: gofmt then gofumpt, at the Go version of the file's module whatever the current folder;
+# keeps unused imports; strips CRLF even where gofumpt skips; leaves other files; refuses bad input.
 tmp=$(mktemp -d)
-printf 'package a\r\nfunc  X() {}\r\n' > "$tmp/a b.go"
-printf 'x\r\n' > "$tmp/a.txt"
-for f in "$tmp/a b.go" "$tmp/a.txt"; do
-  jq -n --arg f "$f" '{tool_input: {file_path: $f}}' | sh "$dir/gofmt-on-edit.sh" || fail "gofmt-on-edit rc $? for $f"
+mkdir "$tmp/new" "$tmp/old" "$tmp/elsewhere"
+printf 'module new\n\ngo 1.27.4\n' > "$tmp/new/go.mod"
+printf 'module old\n\ngo 1.12\n' > "$tmp/old/go.mod"
+printf 'package a\r\nimport "strings"\r\nfunc  X() { _ = 0644 }\r\n' > "$tmp/new/a b.go"
+printf 'package a\r\nfunc  X() { _ = 0644 }\r\n' > "$tmp/old/a.go"
+printf '// Do not edit by hand.\r\npackage a\r\nfunc  X() {}\r\n' > "$tmp/new/g.go"
+printf 'x\r\n' > "$tmp/new/a.txt"
+for f in "$tmp/new/a b.go" "$tmp/old/a.go" "$tmp/new/g.go" "$tmp/new/a.txt"; do
+  (cd "$tmp/elsewhere" && jq -n --arg f "$f" '{tool_input: {file_path: $f}}' | sh "$dir/fmt-on-edit.sh") || fail "fmt-on-edit rc $? for $f"
 done
-[ "$(cat "$tmp/a b.go")" = "$(printf 'package a\n\nfunc X() {}')" ] || fail 'gofmt-on-edit did not format a .go file'
-[ "$(od -An -c "$tmp/a.txt" | tr -d ' \n')" = 'x\r\n' ] || fail 'gofmt-on-edit changed a non-Go file'
-printf 'package\n' > "$tmp/bad.go"
-for input in '{}' "$(jq -n --arg f "$tmp/bad.go" '{tool_input: {file_path: $f}}')"; do
-  printf '%s' "$input" | sh "$dir/gofmt-on-edit.sh" 2>/dev/null
+[ "$(cat "$tmp/new/a b.go")" = "$(printf 'package a\n\nimport "strings"\n\nfunc X() { _ = 0o644 }')" ] || fail 'fmt-on-edit did not gofumpt a .go file, or dropped its import'
+[ "$(cat "$tmp/old/a.go")" = "$(printf 'package a\n\nfunc X() { _ = 0644 }')" ] || fail "fmt-on-edit ignored the Go version of the file's module"
+od -An -c "$tmp/new/g.go" | grep -q '\r' && fail 'fmt-on-edit left CRLF in a file gofumpt skips'
+[ "$(od -An -c "$tmp/new/a.txt" | tr -d ' \n')" = 'x\r\n' ] || fail 'fmt-on-edit changed a non-Go file'
+printf 'package\n' > "$tmp/new/bad.go"
+printf 'package a\n\nfunc X() {\n' > "$tmp/new/partial.go"
+for input in '{}' "$(jq -n --arg f "$tmp/new/bad.go" '{tool_input: {file_path: $f}}')" "$(jq -n --arg f "$tmp/new/partial.go" '{tool_input: {file_path: $f}}')"; do
+  printf '%s' "$input" | sh "$dir/fmt-on-edit.sh" 2>/dev/null
   rc=$?
-  [ "$rc" = 2 ] || fail "gofmt-on-edit want rc 2 got $rc for: $input"
+  [ "$rc" = 2 ] || fail "fmt-on-edit want rc 2 got $rc for: $input"
 done
 rm -rf "$tmp"
 
@@ -242,7 +251,7 @@ for pair in 'Bash|PowerShell block-go-build.sh' 'Edit|Write backup-config.sh' 'R
     "$dir/../settings.json" >/dev/null || fail "settings.json does not run ${pair#* } on ${pair% *}"
   [ -f "$dir/${pair#* }" ] || fail "missing hook ${pair#* }"
 done
-for s in gofmt-on-edit.sh twin-reminder.sh; do
+for s in fmt-on-edit.sh twin-reminder.sh; do
   jq -e --arg s "$s" 'any(.hooks.PostToolUse[] | select(.matcher == "Edit|Write") | .hooks[].command; contains($s))' \
     "$dir/../settings.json" >/dev/null || fail "settings.json does not run $s after Edit|Write"
   [ -f "$dir/$s" ] || fail "missing hook $s"

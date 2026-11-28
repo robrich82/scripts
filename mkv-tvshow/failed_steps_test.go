@@ -22,11 +22,11 @@ func (f failingTimer) SetCreationTime(string, time.Time) error { return f.ctimeE
 func showLibrary(t *testing.T, show string, files ...string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, show), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, show), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		if err := os.WriteFile(filepath.Join(dir, show, f), []byte("fake"), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, show, f), []byte("fake"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -192,26 +192,40 @@ func TestApplyPlexRatings_CountsFailures(t *testing.T) {
 		tmdb *fakeTMDB
 		want int
 	}{
-		{"all fine", &fakePlexClient{showRatingKey: "k", seasons: []PlexSeason{{RatingKey: "s1", SeasonNumber: 1}},
-			episodesByKey: map[string][]PlexEpisodeItem{"s1": {{RatingKey: "e1", SeasonNumber: 1, EpisodeNumber: 1}}}},
-			&fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "en"}}, 0},
+		{
+			"all fine", &fakePlexClient{
+				showRatingKey: "k", seasons: []PlexSeason{{RatingKey: "s1", SeasonNumber: 1}},
+				episodesByKey: map[string][]PlexEpisodeItem{"s1": {{RatingKey: "e1", SeasonNumber: 1, EpisodeNumber: 1}}},
+			},
+			&fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "en"}}, 0,
+		},
 		{"find by TMDB ID", &fakePlexClient{findErr: plexErr}, &fakeTMDB{}, 1},
 		{"seasons", &fakePlexClient{showRatingKey: "k", seasonsErr: plexErr}, &fakeTMDB{}, 1},
 		// Episode, season and show ratings each fail; the language push is the fourth.
-		{"rating pushes and language", &fakePlexClient{showRatingKey: "k", seasons: []PlexSeason{{RatingKey: "s1", SeasonNumber: 1}},
-			episodesByKey: map[string][]PlexEpisodeItem{"s1": {{RatingKey: "e1", SeasonNumber: 1, EpisodeNumber: 1}}},
-			setRatingErr:  plexErr, setLangErr: plexErr},
-			&fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "en"}}, 4},
+		{
+			"rating pushes and language", &fakePlexClient{
+				showRatingKey: "k", seasons: []PlexSeason{{RatingKey: "s1", SeasonNumber: 1}},
+				episodesByKey: map[string][]PlexEpisodeItem{"s1": {{RatingKey: "e1", SeasonNumber: 1, EpisodeNumber: 1}}},
+				setRatingErr:  plexErr, setLangErr: plexErr,
+			},
+			&fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "en"}}, 4,
+		},
 		{"TMDB language lookup", &fakePlexClient{showRatingKey: "k"}, &fakeTMDB{showErr: errors.New("TMDB down")}, 1},
 		{"not in Plex", &fakePlexClient{findErr: ErrPlexNotFound, findTitleErr: ErrPlexNotFound}, &fakeTMDB{}, 0},
 		{"title fallback", &fakePlexClient{findErr: ErrPlexNotFound, findTitleErr: plexErr}, &fakeTMDB{}, 1},
-		{"episodes", &fakePlexClient{showRatingKey: "k", seasons: []PlexSeason{{RatingKey: "s1", SeasonNumber: 1}}, episodesErr: plexErr},
-			&fakeTMDB{}, 1},
+		{
+			"episodes", &fakePlexClient{showRatingKey: "k", seasons: []PlexSeason{{RatingKey: "s1", SeasonNumber: 1}}, episodesErr: plexErr},
+			&fakeTMDB{}, 1,
+		},
 		{"metadata refresh", &fakePlexClient{showRatingKey: "k", refreshMetaErr: plexErr}, &fakeTMDB{}, 1},
-		{"episode metadata", &fakePlexClient{showRatingKey: "k", seasons: []PlexSeason{{RatingKey: "s1", SeasonNumber: 1}},
-			episodesByKey: map[string][]PlexEpisodeItem{"s1": {{RatingKey: "e1", SeasonNumber: 1, EpisodeNumber: 1}}},
-			setEpMetaErr:  plexErr},
-			&fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "en"}}, 1},
+		{
+			"episode metadata", &fakePlexClient{
+				showRatingKey: "k", seasons: []PlexSeason{{RatingKey: "s1", SeasonNumber: 1}},
+				episodesByKey: map[string][]PlexEpisodeItem{"s1": {{RatingKey: "e1", SeasonNumber: 1, EpisodeNumber: 1}}},
+				setEpMetaErr:  plexErr,
+			},
+			&fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "en"}}, 1,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rc := emptyRatingCache(t)
@@ -535,7 +549,7 @@ func TestRun_TagWriteFailureRetried(t *testing.T) {
 // The retry list reads the older array form and keeps each entry's count.
 func TestRetryList_Formats(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pending_dates.json")
-	if err := os.WriteFile(path, []byte(`["C:\\tv\\a.mkv", "C:\\tv\\b.mkv"]`), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(`["C:\\tv\\a.mkv", "C:\\tv\\b.mkv"]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	r, err := LoadRetryList(path)
@@ -567,7 +581,7 @@ func TestRetryList_Formats(t *testing.T) {
 // error is about that format rather than the other one.
 func TestRetryList_CorruptArrayErrorNamesArray(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pending_dates.json")
-	if err := os.WriteFile(path, []byte(` ["C:\\tv\\a.mkv", 3]`), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(` ["C:\\tv\\a.mkv", 3]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err := LoadRetryList(path)
@@ -597,11 +611,18 @@ func TestRun_UndatedExtraRetry(t *testing.T) {
 	}{
 		{"no date source, done", ExtraEntry{Season: 1}, &fakeTMDB{}, ok(), false, 0},
 		{"no date source or season, done", ExtraEntry{}, &fakeTMDB{}, ok(), false, 0},
-		{"no date source, poster failed", ExtraEntry{Season: 1}, &fakeTMDB{seasonResult: SeasonResult{PosterPath: "/p.jpg"}},
-			&fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml", posterErr: errors.New("HTTP 503")}, true, 1},
+		{
+			"no date source, poster failed",
+			ExtraEntry{Season: 1},
+			&fakeTMDB{seasonResult: SeasonResult{PosterPath: "/p.jpg"}},
+			&fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml", posterErr: errors.New("HTTP 503")}, true, 1,
+		},
 		{"no date source, tags failed", ExtraEntry{}, &fakeTMDB{}, &fakeMKVRunner{avail: true, applyRC: 2, tagsPath: "t.xml"}, true, 1},
-		{"episode without an air date", ExtraEntry{Episode: "S01E03"},
-			&fakeTMDB{seasonResult: SeasonResult{Episodes: []Episode{{EpisodeNumber: 3}}}}, ok(), true, 0},
+		{
+			"episode without an air date",
+			ExtraEntry{Episode: "S01E03"},
+			&fakeTMDB{seasonResult: SeasonResult{Episodes: []Episode{{EpisodeNumber: 3}}}}, ok(), true, 0,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := showLibrary(t, "My Show", "My Show - Drama CD.mkv")

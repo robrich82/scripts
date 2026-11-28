@@ -15,8 +15,8 @@ linters:
 
 formatters:
   enable:
-    - gofmt
-  settings:
-    gofmt:
-      # Plain gofmt, so the gofmt -w edit hook clears every finding.
-      simplify: false
+    - gofumpt
+    - goimports
+  exclusions:
+    # Skip only files with a real "Code generated ... DO NOT EDIT." header, not any "do not edit" comment.
+    generated: strict

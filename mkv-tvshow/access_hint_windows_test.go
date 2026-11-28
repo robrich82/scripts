@@ -25,8 +25,10 @@ func TestAccessHint(t *testing.T) {
 		{"lock violation", rename(windows.ERROR_LOCK_VIOLATION), true, "Another program has it open"},
 		{"save denied", rename(windows.ERROR_ACCESS_DENIED), true, "read-only, another program"},
 		{"save denied names the folder", rename(windows.ERROR_ACCESS_DENIED), true, "permission to the file or its folder"},
-		{"load denied", &os.PathError{Op: "open", Path: "cache.json", Err: windows.ERROR_ACCESS_DENIED}, false,
-			"you don't have permission to read the file"},
+		{
+			"load denied", &os.PathError{Op: "open", Path: "cache.json", Err: windows.ERROR_ACCESS_DENIED}, false,
+			"you don't have permission to read the file",
+		},
 		{"not found", &os.PathError{Op: "open", Path: "cache.json", Err: syscall.ENOENT}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

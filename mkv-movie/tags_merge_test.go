@@ -173,8 +173,10 @@ func TestMergeMovieTags_PreservesTrackTagsReplacesMovieBlock(t *testing.T) {
 }
 
 func TestApplyDebandOnlyFile_EmptiedBlock_WritesEmptyTagsDoc(t *testing.T) {
-	tagger := &fakeMKVTagger{available: true,
-		extractedXML: `<Tags><Tag><Targets /><Simple><Name>DEBAND</Name><String>true</String></Simple></Tag></Tags>`}
+	tagger := &fakeMKVTagger{
+		available:    true,
+		extractedXML: `<Tags><Tag><Targets /><Simple><Name>DEBAND</Name><String>true</String></Simple></Tag></Tags>`,
+	}
 	if _, ok := applyDebandOnlyFile(makeTempMKVNamed(t, "Movie.2020.mkv"), false, tagger, &fakeFileTimer{}); !ok {
 		t.Fatal("applyDebandOnlyFile failed")
 	}

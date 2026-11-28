@@ -20,7 +20,7 @@ func TestLoadRatingCache_ValidJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rating_cache.json")
 	content := `{"shows":{"123":"R16"},"episodes":{"123/S01E03":"M"}}`
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -43,7 +43,7 @@ func TestLoadRatingCache_ValidJSON(t *testing.T) {
 func TestLoadRatingCache_MalformedJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rating_cache.json")
-	if err := os.WriteFile(path, []byte("{invalid"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("{invalid"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

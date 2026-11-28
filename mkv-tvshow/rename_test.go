@@ -10,7 +10,7 @@ import (
 func writeFiles(t *testing.T, dir string, names ...string) {
 	t.Helper()
 	for _, n := range names {
-		if err := os.WriteFile(filepath.Join(dir, n), []byte(n), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(n), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

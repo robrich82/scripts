@@ -478,7 +478,6 @@ func TestMain_Clean_EmptyShowCacheKeepsShowIDs(t *testing.T) {
 			mustSave(t, ignores.Save())
 
 			out, err := runMain(t, t.TempDir(), cfgHome, tc.args...)
-
 			if err != nil {
 				t.Errorf("--clean = %v:\n%s", err, out)
 			}
@@ -538,7 +537,6 @@ func TestMain_Clean_OnlyGoneShowsLoseRatings(t *testing.T) {
 			mustSave(t, ignores.Save())
 
 			out, err := runMain(t, t.TempDir(), cfgHome, tc.args...)
-
 			if err != nil {
 				t.Fatalf("--clean = %v:\n%s", err, out)
 			}
@@ -571,7 +569,6 @@ func TestMain_Clean_AllFoldersGoneWithAllIDs(t *testing.T) {
 	mustSave(t, ratings.Save())
 
 	out, err := runMain(t, t.TempDir(), cfgHome, "--clean", "--all-ids")
-
 	if err != nil {
 		t.Fatalf("--clean --all-ids = %v:\n%s", err, out)
 	}

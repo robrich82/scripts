@@ -172,7 +172,7 @@ func TestProcessVideo_AlreadyCorrect_NoAction(t *testing.T) {
 
 func TestProcessVideo_RenameChosen_RenamesFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song-video.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song-video.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -230,7 +230,7 @@ func TestProcessVideo_IgnoreChosen_SavesPattern(t *testing.T) {
 func TestProcessVideo_PostSuffix_PromptsAndIgnores(t *testing.T) {
 	dir := t.TempDir()
 	mkvFile := "08 - Rise & Shine - Rise & Shine-video (Second Version).mkv"
-	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -252,7 +252,7 @@ func TestProcessVideo_PostSuffix_PromptsAndIgnores(t *testing.T) {
 func TestProcessVideo_PostSuffix_AlreadyIgnored_NoPrompt(t *testing.T) {
 	dir := t.TempDir()
 	mkvFile := "08 - Rise & Shine - Rise & Shine-video (Second Version).mkv"
-	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -281,10 +281,10 @@ func TestProcessVideo_DefaultSuffix_WhenNoKnownSuffix(t *testing.T) {
 
 func TestRun_AlreadyCorrect_NoStats(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song - Song-video.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song - Song-video.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -297,10 +297,10 @@ func TestRun_AlreadyCorrect_NoStats(t *testing.T) {
 
 func TestRun_SkipsNonVideoFiles(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "readme.txt"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "readme.txt"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -313,11 +313,11 @@ func TestRun_SkipsNonVideoFiles(t *testing.T) {
 
 func TestRun_CountsUnmatched(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// "Nemure.mkv" has no Latin/Japanese character overlap with audio files.
-	if err := os.WriteFile(filepath.Join(dir, "Nemure.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Nemure.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -333,11 +333,11 @@ func TestRun_CountsUnmatched(t *testing.T) {
 
 func TestRun_CountsSkipped(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Video name doesn't match the target name.
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song-video.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song-video.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -355,13 +355,13 @@ func TestRun_SuffixedVideoPromptedBeforeUnsuffixed(t *testing.T) {
 	// Both videos target "01 - foo - foo-video". The "-video" file sorts after
 	// the " (Special Music Video)" one but must get the first rename prompt.
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "01 - foo.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "01 - foo.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob-video.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob-video.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob (Special Music Video).mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob (Special Music Video).mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -378,13 +378,13 @@ func TestRun_TakenNameKeepsExtraText(t *testing.T) {
 	// Once the "-video" file has the standard name, the special video is
 	// offered the new title with its "(Special Music Video)" kept, plus "-video".
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "01 - foo.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "01 - foo.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob-video.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob-video.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob (Special Music Video).mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob (Special Music Video).mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -414,7 +414,7 @@ func TestRun_PlainSuffixedVideoPromptedBeforeVersioned(t *testing.T) {
 	// "-video (Second Version)" sorts before "-video" but must not take its name.
 	dir := t.TempDir()
 	for _, n := range []string{"01 - New.flac", "01 - Old - Old-video.mkv", "01 - Old - Old-video (Second Version).mkv"} {
-		if err := os.WriteFile(filepath.Join(dir, n), []byte{}, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte{}, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -430,7 +430,7 @@ func musicDir(t *testing.T, names ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, n := range names {
-		if err := os.WriteFile(filepath.Join(dir, n), nil, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -439,7 +439,7 @@ func musicDir(t *testing.T, names ...string) string {
 
 func musicFile(t *testing.T, dir, name string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), nil, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -562,7 +562,7 @@ func TestRun_TakenNameOtherExtension(t *testing.T) {
 	// An .mp4 holding the standard name counts as taken for an .mkv.
 	dir := t.TempDir()
 	for _, n := range []string{"01 - foo.flac", "01 - foo - foo-video.mp4", "01 - bob - bob (Special Music Video).mkv"} {
-		if err := os.WriteFile(filepath.Join(dir, n), []byte{}, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte{}, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -576,7 +576,7 @@ func TestRun_TakenNameExtraAlreadyInTitle(t *testing.T) {
 	// The new title already ends in "(Live)": don't offer "… (Live) (Live)".
 	dir := t.TempDir()
 	for _, n := range []string{"01 - foo (Live).flac", "01 - foo (Live) - foo (Live)-video.mkv", "01 - foo - foo (live).mkv"} {
-		if err := os.WriteFile(filepath.Join(dir, n), []byte{}, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte{}, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -589,7 +589,7 @@ func TestRun_TakenNameIgnoredTextSettles(t *testing.T) {
 	// Ignoring " [HD]" lets the alternative name match, and it stays matched.
 	dir := t.TempDir()
 	for _, n := range []string{"01 - New.flac", "01 - New - New-video.mkv", "01 - New [HD] - New [HD] (Live)-video.mkv"} {
-		if err := os.WriteFile(filepath.Join(dir, n), []byte{}, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte{}, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -944,7 +944,7 @@ func TestProcessVideo_IgnoreWithKeptTextMatchesNow(t *testing.T) {
 func TestWriteIgnoreFile_FailureKeepsTarget(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "ignore.json")
-	if err := os.Mkdir(target, 0755); err != nil { // a directory can't be replaced by a file
+	if err := os.Mkdir(target, 0o755); err != nil { // a directory can't be replaced by a file
 		t.Fatal(err)
 	}
 	if err := writeIgnoreFile(target, IgnoreData{Global: []string{"x"}}); err == nil {
@@ -969,10 +969,10 @@ func TestIsTrackNumber(t *testing.T) {
 func TestRun_FreeNameStillGetsStandardName(t *testing.T) {
 	// With no "-video" file, the special video is offered the standard name.
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "01 - foo.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "01 - foo.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob (Special Music Video).mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "01 - bob - bob (Special Music Video).mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1004,17 +1004,17 @@ func TestRun_CaseOnlyRename(t *testing.T) {
 	// On a case-insensitive filesystem the target "exists" (it is this file);
 	// that must not block the rename.
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "probe"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "probe"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "PROBE")); err != nil {
 		t.Skip("filesystem is case-sensitive")
 	}
 	os.Remove(filepath.Join(dir, "probe"))
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "artist - song - song-video.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "artist - song - song-video.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1035,13 +1035,13 @@ func TestRun_CaseOnlyRename(t *testing.T) {
 func TestRun_DifferentFileWithSameNameStillProtected(t *testing.T) {
 	// Two videos competing for one name: the second must not clobber the first.
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song - Song-video.mkv"), []byte("keep"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song - Song-video.mkv"), []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Sonng - Sonng-video.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Sonng - Sonng-video.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1059,10 +1059,10 @@ func TestRun_SymlinkToTargetNotRenamedOverIt(t *testing.T) {
 	// the same file, but renaming the link over it would destroy the data.
 	dir := t.TempDir()
 	target := filepath.Join(dir, "Artist - Song - Song-video.mkv")
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(target, []byte("keep"), 0644); err != nil {
+	if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, filepath.Join(dir, "Artist - Sonng - Sonng-video.mkv")); err != nil {
@@ -1089,13 +1089,13 @@ const kelvinVideo = "Artist - Kick - Kick-video.mkv"
 func TestRun_FoldEqualDifferentFileProtected(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "Artist - Kick - Kick-video.mkv")
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Kick.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Kick.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(target, []byte("keep"), 0644); err != nil {
+	if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, kelvinVideo), []byte("video"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, kelvinVideo), []byte("video"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(target); string(b) != "keep" {
@@ -1114,10 +1114,10 @@ func TestRun_FoldEqualDifferentFileProtected(t *testing.T) {
 func TestRun_FoldEqualSymlinkNotRenamedOverTarget(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "Artist - Kick - Kick-video.mkv")
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Kick.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Kick.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(target, []byte("keep"), 0644); err != nil {
+	if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, filepath.Join(dir, kelvinVideo)); err != nil {
@@ -1141,7 +1141,7 @@ func writeIgnoreJSON(t *testing.T, path string, data IgnoreData) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, b, 0644); err != nil {
+	if err := os.WriteFile(path, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1201,10 +1201,10 @@ func TestLoadIgnorePatterns_EmptyIgnoreFile_NoOp(t *testing.T) {
 func TestProcessVideo_AlreadyCorrect_CopiesTags(t *testing.T) {
 	dir := t.TempDir()
 	mkvFile := "Artist - Song - Song-video.mkv"
-	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1232,10 +1232,10 @@ func TestProcessVideo_AlreadyCorrect_CopiesTags(t *testing.T) {
 
 func TestProcessVideo_Renamed_CopiesTagsToNewPath(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song-video.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song-video.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1322,10 +1322,10 @@ func TestFindIgnoredPatterns_FileSpecific(t *testing.T) {
 func TestProcessVideo_AlreadyCorrect_TagsUpToDate_SkipsCopy(t *testing.T) {
 	dir := t.TempDir()
 	mkvFile := "Artist - Song - Song-video.mkv"
-	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1348,10 +1348,10 @@ func TestProcessVideo_Ignore_MatchesAfterPattern_CopiesTags(t *testing.T) {
 	// Video name = matchedBase ("Artist - Song - Song") + " OFFICIAL" + "-video"
 	// After ignoring " OFFICIAL", reChecked == matchedBase → tags should be copied.
 	mkvFile := "Artist - Song - Song OFFICIAL-video.mkv"
-	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Artist - Song.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1377,10 +1377,10 @@ func TestProcessVideo_IgnorePatternInFilename_PassesTitleSuffix(t *testing.T) {
 	dir := t.TempDir()
 	// Video already matches after stripping " (Alternate Version)".
 	mkvFile := "09 - On My Way - On My Way (Alternate Version).mkv"
-	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, mkvFile), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "09 - On My Way.flac"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "09 - On My Way.flac"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1502,7 +1502,7 @@ func TestDefaultPatternAppender_CreatesMissingFile(t *testing.T) {
 func TestDefaultPatternAppender_CorruptFileLeftAlone(t *testing.T) {
 	ignoreFile := filepath.Join(t.TempDir(), "ignore.json")
 	corrupt := []byte(`{"file_patterns": {"a.mkv": ["x"]`)
-	if err := os.WriteFile(ignoreFile, corrupt, 0644); err != nil {
+	if err := os.WriteFile(ignoreFile, corrupt, 0o644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -48,21 +48,26 @@ type fakeTMDB struct {
 func (f *fakeTMDB) SearchTV(_ string) ([]ShowResult, error) {
 	return f.searchResults, f.searchErr
 }
+
 func (f *fakeTMDB) GetShow(_ string) (ShowDetails, error) {
 	return f.showDetails, f.showErr
 }
+
 func (f *fakeTMDB) GetSeason(_ string, _ int) (SeasonResult, error) {
 	return f.seasonResult, f.seasonErr
 }
+
 func (f *fakeTMDB) GetContentRatings(_ string) (NZRating, error) {
 	return f.contentRating, f.contentRatingErr
 }
 
 // fakeTMDB also implements RatingSource so it can be used in ratingSources slices.
 func (f *fakeTMDB) Name() string { return "fakeTMDB" }
+
 func (f *fakeTMDB) FetchShowRating(_ string, _ string) (NZRating, error) {
 	return f.contentRating, f.contentRatingErr
 }
+
 func (f *fakeTMDB) FetchEpisodeRating(_, _ string, _, _ int) (NZRating, error) {
 	return RatingNone, nil
 }
@@ -77,6 +82,7 @@ func (f *fakeRatingSource) Name() string { return "fakeSource" }
 func (f *fakeRatingSource) FetchShowRating(_, _ string) (NZRating, error) {
 	return f.showRating, nil
 }
+
 func (f *fakeRatingSource) FetchEpisodeRating(_, _ string, _, _ int) (NZRating, error) {
 	return f.episodeRating, nil
 }
@@ -272,7 +278,7 @@ func TestResolveEpisode_PantyStocking_SeasonOverride(t *testing.T) {
 func TestNormalizeFilename_TwoEpisodes_NoRename(t *testing.T) {
 	dir := t.TempDir()
 	name := "Show - S01E01E02.mkv"
-	if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -287,7 +293,7 @@ func TestNormalizeFilename_TwoEpisodes_NoRename(t *testing.T) {
 func TestNormalizeFilename_RenameMovesRetryEntry(t *testing.T) {
 	dir := t.TempDir()
 	name := "Show - S01E01E02E03.mkv"
-	if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	retry := newRetryList(filepath.Join(t.TempDir(), "pending_dates.json"))
@@ -308,7 +314,7 @@ func TestNormalizeFilename_RenameMovesRetryEntry(t *testing.T) {
 func TestNormalizeFilename_ThreeEpisodes_Renamed(t *testing.T) {
 	dir := t.TempDir()
 	name := "Show - S01E01E02E03.mkv"
-	if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -504,7 +510,7 @@ func TestApplyDebandOnlyMKV_MkvpropeditNotFound(t *testing.T) {
 func debandTestFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "ep.mkv")
-	if err := os.WriteFile(path, []byte("fake"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("fake"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -547,7 +553,7 @@ func TestApplyDebandOnlyMKV_StatError_DoesNotTag(t *testing.T) {
 func TestApplyDebandOnlyMKV_Success_RestoresTimestamps(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "ep.mkv")
-	if err := os.WriteFile(filePath, []byte("fake"), 0644); err != nil {
+	if err := os.WriteFile(filePath, []byte("fake"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	want := time.Date(2021, 6, 1, 0, 0, 0, 0, time.Local)
@@ -598,7 +604,7 @@ func TestApplyDebandOnlyMKV_PassesUpdatedXMLToApply(t *testing.T) {
 func TestApplyRatingOnlyMKV_RestoresTimestamps(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "ep.mkv")
-	if err := os.WriteFile(filePath, []byte("fake"), 0644); err != nil {
+	if err := os.WriteFile(filePath, []byte("fake"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Set a specific mtime so we can verify it gets restored.
@@ -873,7 +879,7 @@ func TestResolveEpisodeRating_SourceFoundRating_CanBeOverridden(t *testing.T) {
 func TestApplyRatingOnlyMKV_AlreadyApplied_SkipsWrite(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "ep.mkv")
-	if err := os.WriteFile(filePath, []byte("fake"), 0644); err != nil {
+	if err := os.WriteFile(filePath, []byte("fake"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -899,12 +905,12 @@ func TestApplyRatingOnlyMKV_AlreadyApplied_SkipsWrite(t *testing.T) {
 func TestProcessorRun_SkipsOldFiles(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Test Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	mkvPath := filepath.Join(showDir, "Test Show - S01E01.mkv")
-	if err := os.WriteFile(mkvPath, []byte{}, 0644); err != nil {
+	if err := os.WriteFile(mkvPath, []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	oldTime := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -933,10 +939,10 @@ func TestProcessorRun_SkipsOldFiles(t *testing.T) {
 func TestProcessorRun_SkipsNonMKV(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Test Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "subtitle.srt"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "subtitle.srt"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -957,10 +963,10 @@ func TestProcessorRun_SkipsNonMKV(t *testing.T) {
 func TestProcessorRun_SkipsShowOnSKIP(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Skip Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "Skip Show - S01E01.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "Skip Show - S01E01.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -982,12 +988,12 @@ func TestProcessorRun_SkipsShowOnSKIP(t *testing.T) {
 func TestProcessorRun_SuccessPath(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Good Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	mkvPath := filepath.Join(showDir, "Good Show - S01E01.mkv")
-	if err := os.WriteFile(mkvPath, []byte{}, 0644); err != nil {
+	if err := os.WriteFile(mkvPath, []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1037,10 +1043,10 @@ func TestProcessorRun_SuccessPath(t *testing.T) {
 func TestProcessorRun_NoEpisodeDate_FallsBackToPreviousEpisode(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Fallback Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "Fallback Show - S01E02.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "Fallback Show - S01E02.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1071,10 +1077,10 @@ func TestProcessorRun_NoEpisodeDate_FallsBackToPreviousEpisode(t *testing.T) {
 func TestProcessorRun_NoEpisodeDate_NoPrevious_FallsBackToSeasonDate(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Season Date Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "Season Date Show - S01E01.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "Season Date Show - S01E01.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1104,10 +1110,10 @@ func TestProcessorRun_NoEpisodeDate_NoPrevious_FallsBackToSeasonDate(t *testing.
 func TestProcessorRun_NoEpisodeDate_NoSeasonDate_FallsBackToShowDate(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Show Date Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "Show Date Show - S01E01.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "Show Date Show - S01E01.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1139,11 +1145,11 @@ func TestProcessorRun_NoEpisodeDate_NoSeasonDate_FallsBackToShowDate(t *testing.
 func TestProcessorRun_FallbackDate_AddsToRetryList(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Retry Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	mkvPath := filepath.Join(showDir, "Retry Show - S01E01.mkv")
-	if err := os.WriteFile(mkvPath, []byte{}, 0644); err != nil {
+	if err := os.WriteFile(mkvPath, []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1166,11 +1172,11 @@ func TestProcessorRun_FallbackDate_AddsToRetryList(t *testing.T) {
 func TestProcessorRun_RealDate_RemovesFromRetryList(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Real Date Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	mkvPath := filepath.Join(showDir, "Real Date Show - S01E01.mkv")
-	if err := os.WriteFile(mkvPath, []byte{}, 0644); err != nil {
+	if err := os.WriteFile(mkvPath, []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1195,11 +1201,11 @@ func TestProcessorRun_RealDate_RemovesFromRetryList(t *testing.T) {
 func TestProcessorRun_RetryList_BypassesCutoff(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Old Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	mkvPath := filepath.Join(showDir, "Old Show - S01E01.mkv")
-	if err := os.WriteFile(mkvPath, []byte{}, 0644); err != nil {
+	if err := os.WriteFile(mkvPath, []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1232,10 +1238,10 @@ func TestProcessorRun_RetryList_BypassesCutoff(t *testing.T) {
 func TestProcessorRun_ManualExtra_Processed(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S02 - Drama CD.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S02 - Drama CD.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1276,10 +1282,10 @@ func TestProcessorRun_ManualExtra_Processed(t *testing.T) {
 func TestProcessorRun_ManualExtra_EpisodeRef_UsesEpisodeData(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01 NCOP.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01 NCOP.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1335,10 +1341,10 @@ func TestProcessorRun_ManualExtra_OpEdSuffix_FilenameTitle(t *testing.T) {
 	// Extra with manual date (no episode ref) but OP/ED suffix in filename.
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S02 ED.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S02 ED.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1382,10 +1388,10 @@ func TestProcessorRun_ManualExtra_EpisodePatternInName_TreatedAsExtra(t *testing
 	// NCOP suffix and the referenced episode's TMDB data.
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01E03 - A Friend-NCOP.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01E03 - A Friend-NCOP.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1438,10 +1444,10 @@ func TestProcessorRun_ManualExtra_EpisodeRef_NoSeason_DerivesSeasonFromEpisode(t
 	// the episode data can be fetched and the timestamp is set correctly.
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S02 - Promo.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S02 - Promo.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1486,10 +1492,10 @@ func TestProcessorRun_ManualExtra_EpisodeRef_DateOverridesEpisodeDate(t *testing
 	// When both date and episode are specified, date wins for the timestamp.
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01 - Bonus.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01 - Bonus.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1540,10 +1546,10 @@ func TestProcessorRun_ManualExtra_EpisodeRef_DateOverridesEpisodeDate(t *testing
 func TestProcessorRun_ManualExtra_NoEntry_Skipped(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S02 - Drama CD.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S02 - Drama CD.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1570,10 +1576,10 @@ func TestProcessorRun_ManualDate_NoTMDBDate_SetsTimestamp(t *testing.T) {
 	// as a real date (stampDate is set, so filesystem timestamps are written).
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01E03.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01E03.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1612,10 +1618,10 @@ func TestProcessorRun_ManualDate_NoTMDBDate_SetsTimestamp(t *testing.T) {
 func TestProcessorRun_ManualDate_OverridesTMDBDate(t *testing.T) {
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "My Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01E01.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(showDir, "My Show - S01E01.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 

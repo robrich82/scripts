@@ -3,12 +3,10 @@
     "allow": [
       "Bash(go vet ./...)",
       "Bash(golangci-lint fmt --diff ./...)",
-      "Bash(gofmt -l .)",
       "Bash(git fetch origin -q)",
       "Bash(git fetch -q origin)",
       "PowerShell(go vet ./...)",
       "PowerShell(golangci-lint fmt --diff ./...)",
-      "PowerShell(gofmt -l .)",
       "PowerShell(git fetch origin -q)",
       "PowerShell(git fetch -q origin)",
       "Skill(build)",
@@ -51,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/gofmt-on-edit.sh\""
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/fmt-on-edit.sh\""
           },
           {
             "type": "command",

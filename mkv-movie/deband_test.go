@@ -105,7 +105,7 @@ func TestLoadMovieManualData_ParsesDeband(t *testing.T) {
 	}
 	b, _ := json.Marshal(data)
 	path := filepath.Join(t.TempDir(), "manual_data.json")
-	if err := os.WriteFile(path, b, 0644); err != nil {
+	if err := os.WriteFile(path, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -139,6 +139,7 @@ func (f *fakeMKVTagger) Available() bool { return f.available }
 func (f *fakeMKVTagger) ExtractTags(_ string) (string, error) {
 	return f.extractedXML, f.extractErr
 }
+
 func (f *fakeMKVTagger) WriteTempTags(xml string) (string, error) {
 	f.writtenXML = xml
 	if f.writeErr != nil {
@@ -146,10 +147,12 @@ func (f *fakeMKVTagger) WriteTempTags(xml string) (string, error) {
 	}
 	return filepath.Join(os.TempDir(), "fake-tags.xml"), nil
 }
+
 func (f *fakeMKVTagger) ApplyTags(filePath, _ string) error {
 	f.appliedPaths = append(f.appliedPaths, filePath)
 	return f.applyErr
 }
+
 func (f *fakeMKVTagger) Cleanup(paths ...string) {
 	f.cleanedPaths = append(f.cleanedPaths, paths...)
 }
@@ -240,7 +243,7 @@ func TestApplyDebandOnlyFile_TimestampRestoreFails_NamesSteps(t *testing.T) {
 
 func TestRunDebandOnly_TimestampRestoreFails_CountsAsError(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Coco (2017).mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Coco (2017).mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	debandTrue := true
@@ -267,7 +270,7 @@ func TestRunDebandOnly_TimestampRestoreFails_CountsAsError(t *testing.T) {
 
 func TestRunDebandOnly_SkipsFilesNotInManualData(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Coco.2017.mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Coco.2017.mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -285,7 +288,7 @@ func TestRunDebandOnly_SkipsFilesNotInManualData(t *testing.T) {
 
 func TestRunDebandOnly_SkipsFilesWithNilDeband(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Coco (2017).mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Coco (2017).mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -304,7 +307,7 @@ func TestRunDebandOnly_SkipsFilesWithNilDeband(t *testing.T) {
 
 func TestRunDebandOnly_UpdatesConfiguredFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Coco (2017).mkv"), []byte{}, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Coco (2017).mkv"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
 

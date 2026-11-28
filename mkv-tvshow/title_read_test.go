@@ -132,8 +132,10 @@ func TestTitleFromIdentify(t *testing.T) {
 		{"no title", `{"container":{"recognized":true,"properties":{}},"errors":[]}`, 0, "", ""},
 		{"error exit", titled, 2, "", "exit code 2"},
 		{"killed", titled, -1, "", "exit code -1"},
-		{"unopenable", `{"errors":["The file 'x.mkv' could not be opened for reading: open file error.\n","Second.\n"],"warnings":[]}`, 2,
-			"", "mkvmerge: The file 'x.mkv' could not be opened for reading: open file error.; Second."},
+		{
+			"unopenable", `{"errors":["The file 'x.mkv' could not be opened for reading: open file error.\n","Second.\n"],"warnings":[]}`, 2,
+			"", "mkvmerge: The file 'x.mkv' could not be opened for reading: open file error.; Second.",
+		},
 		{"unrecognised", `{"container":{"recognized":false,"supported":false},"errors":[]}`, 0, "", "didn't recognise"},
 		{"not JSON", `mkvmerge v90`, 2, "", "mkvmerge -J (exit code 2) output"},
 	} {

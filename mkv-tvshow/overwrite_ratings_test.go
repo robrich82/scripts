@@ -14,11 +14,11 @@ func runOverwrite(t *testing.T, sources []RatingSource, prompter *scriptedPrompt
 	t.Helper()
 	dir := t.TempDir()
 	showDir := filepath.Join(dir, "Rated Show")
-	if err := os.MkdirAll(showDir, 0755); err != nil {
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"Rated Show - S01E01.mkv", "Rated Show - S01E02.mkv"} {
-		if err := os.WriteFile(filepath.Join(showDir, name), []byte{}, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(showDir, name), []byte{}, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -206,11 +206,11 @@ func TestRun_RecordsAppliedRating(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			showDir := filepath.Join(dir, "Rated Show")
-			if err := os.MkdirAll(showDir, 0755); err != nil {
+			if err := os.MkdirAll(showDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join(showDir, "Rated Show - S01E01.mkv")
-			if err := os.WriteFile(path, []byte{}, 0644); err != nil {
+			if err := os.WriteFile(path, []byte{}, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			rc := emptyRatingCache(t)

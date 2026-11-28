@@ -26,8 +26,12 @@ func main() {
 	flag.Parse()
 
 	if names := conflictingModes([]oneShotMode{
-		{"--clean", *cleanFlag}, {"--reset-rating", *resetRatingQuery != ""}, {"--set-rating", *setRating != ""},
-		{"--deband-only", *debandOnlyMode}, {"--ratings-only", *ratingsOnly}, {"--language-only", *languageOnly},
+		{"--clean", *cleanFlag},
+		{"--reset-rating", *resetRatingQuery != ""},
+		{"--set-rating", *setRating != ""},
+		{"--deband-only", *debandOnlyMode},
+		{"--ratings-only", *ratingsOnly},
+		{"--language-only", *languageOnly},
 		{"--clear-history", len(clearHistoryMovies) > 0},
 	}); names != nil {
 		fmt.Fprintf(os.Stderr, "Error: %s can't be combined; run them one at a time.\n", joinNames(names))
@@ -94,7 +98,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error resolving config dir: %v\n", err)
 		os.Exit(1)
 	}
-	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "Error creating config dir: %v\n", err)
 		os.Exit(1)
 	}

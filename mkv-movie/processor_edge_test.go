@@ -268,7 +268,7 @@ func TestWalkAndProcess_MultipleFiles_CountsAll(t *testing.T) {
 		"2019.mkv", // year-only filename → skipped
 	}
 	for _, name := range names {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte{}, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

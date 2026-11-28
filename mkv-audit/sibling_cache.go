@@ -241,7 +241,7 @@ func writeSiblingJSON(path string, m map[string]json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	return atomicWriteFile(path, b)
@@ -290,8 +290,10 @@ func loadSiblingCaches(libType string) *siblingTMDBCaches {
 	sc := &siblingTMDBCaches{}
 	switch libType {
 	case "tv":
-		sc.tv = &siblingSaver[tvEntry]{cache: tvShowSibling, save: saveTVShowCacheEntries,
-			describe: func(e tvEntry) string { return fmt.Sprintf("%s (id %s)", e.dir, e.id) }}
+		sc.tv = &siblingSaver[tvEntry]{
+			cache: tvShowSibling, save: saveTVShowCacheEntries,
+			describe: func(e tvEntry) string { return fmt.Sprintf("%s (id %s)", e.dir, e.id) },
+		}
 		sc.tv.open(func(path string) (err error) {
 			if sc.tvShowIDs, err = loadTVShowCache(path); err != nil {
 				return err
@@ -305,9 +307,11 @@ func loadSiblingCaches(libType string) *siblingTMDBCaches {
 			return nil
 		})
 	case "movie":
-		sc.movie = &siblingSaver[movieEntry]{cache: movieSibling, save: saveMovieTMDBIDEntries,
+		sc.movie = &siblingSaver[movieEntry]{
+			cache: movieSibling, save: saveMovieTMDBIDEntries,
 			describe: func(e movieEntry) string { return fmt.Sprintf("%s (id %s)", e.dir, e.id) },
-			refound:  func(e movieEntry) bool { return e.backfill }}
+			refound:  func(e movieEntry) bool { return e.backfill },
+		}
 		sc.movie.open(func(path string) error {
 			// A type error still fills the other sections; none is used, as
 			// the load warning says.

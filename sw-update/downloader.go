@@ -44,7 +44,7 @@ func downloadAsset(asset Asset, destDir, referer string) (string, error) {
 	if err := checkAssetName(asset.Name); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(destDir, 0755); err != nil {
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return "", err
 	}
 	destPath := filepath.Join(destDir, asset.Name)

@@ -12,7 +12,7 @@ import (
 func TestWin32FileTimer_SetTimes_UpdatesMtime(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.mkv")
-	if err := os.WriteFile(path, []byte("data"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
@@ -35,7 +35,7 @@ func TestWin32FileTimer_SetTimes_UpdatesMtime(t *testing.T) {
 func TestWin32FileTimer_SetCreationTime_DoesNotError(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.mkv")
-	if err := os.WriteFile(path, []byte("data"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 

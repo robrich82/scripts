@@ -30,9 +30,15 @@ func main() {
 	flag.Parse()
 
 	if names := conflictingModes([]oneShotMode{
-		{"--clean", *cleanFlag}, {"--reset-rating", *resetRatingQuery != ""}, {"--set-rating", *setRating != ""},
-		{"--deband-only", *debandOnlyMode}, {"--missing", *missingMode}, {"--language-only", *languageOnly},
-		{"--title-check", *titleCheckMode}, {"--ratings-only", *ratingsOnly}, {"--clear-history", len(clearHistoryShows) > 0},
+		{"--clean", *cleanFlag},
+		{"--reset-rating", *resetRatingQuery != ""},
+		{"--set-rating", *setRating != ""},
+		{"--deband-only", *debandOnlyMode},
+		{"--missing", *missingMode},
+		{"--language-only", *languageOnly},
+		{"--title-check", *titleCheckMode},
+		{"--ratings-only", *ratingsOnly},
+		{"--clear-history", len(clearHistoryShows) > 0},
 	}); names != nil {
 		fmt.Fprintf(os.Stderr, "Error: %s can't be combined; run them one at a time.\n", joinNames(names))
 		os.Exit(1)
@@ -93,7 +99,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error resolving config dir: %v\n", err)
 		os.Exit(1)
 	}
-	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "Error creating config dir: %v\n", err)
 		os.Exit(1)
 	}
