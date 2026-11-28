@@ -20,32 +20,43 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       modules: ${{ steps.pick.outputs.modules }}
+      hooks: ${{ steps.pick.outputs.hooks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      # Every module on a schedule, a ci.yml, mise.toml, mise.lock, tasks/ or .golangci.yml
-      # change, or an unknown base (new branch, force push); otherwise only modules with
-      # changed files.
+      # A file in a module runs that module. Outside modules: docs, agents, issue templates and
+      # config no job reads run nothing; .claude/hooks/, settings.json and skills/ (block-openapi-read
+      # checks for its skills) run the hook tests; any other path (ci.yml, .github/actions/, mise.*,
+      # tasks/, .golangci.yml, one no case names) runs everything, as do the weekly run and an
+      # unknown base (new branch, force push). --no-renames lists a move's source path too.
       - id: pick
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          all=$(dirname */go.mod)
+          everything=false hooks=false picked=
           if [ "$EVENT" = schedule ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            picked=$all
+            everything=true
           else
-            files=$(git diff --name-only "$BASE...$HEAD")
-            if grep -qxE '\.github/workflows/ci\.yml|mise\.(toml|lock)|tasks/.*|\.golangci\.yml' <<<"$files"; then
-              picked=$all
-            else
-              picked=$(for m in $all; do grep -q "^$m/" <<<"$files" && echo "$m"; done || true)
-            fi
+            files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE...$HEAD")
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              m=${f%%/*}
+              if [ "$m" != "$f" ] && [ -f "$m/go.mod" ]; then picked="$picked $m"; continue; fi
+              case $f in
+                .claude/hooks/* | .claude/settings.json | .claude/skills/*) hooks=true ;;
+                *.md | LICENSE | .gitignore | openapi.json | renovate.json | .claude/agents/* | \
+                  .github/ISSUE_TEMPLATE/* | .github/workflows/plex-openapi.yml | .github/workflows/renovate.yml) ;;
+                *) everything=true ;;
+              esac
+            done <<<"$files"
           fi
-          echo "modules=$(printf '%s\n' $picked | jq -Rnc '[inputs | select(length > 0)]')" >> "$GITHUB_OUTPUT"
+          if $everything; then picked=$(dirname */go.mod) hooks=true; fi
+          echo "modules=$(printf '%s\n' $picked | sort -u | jq -Rnc '[inputs | select(length > 0)]')" >> "$GITHUB_OUTPUT"
+          echo "hooks=$hooks" >> "$GITHUB_OUTPUT"
 
   check:
     needs: changes
@@ -77,29 +88,11 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup
         with:
           go-version-file: ${{ matrix.module }}/go.mod
-          cache-dependency-path: ${{ matrix.module }}/go.*
-
-      # Caches only downloads, which mise checks against mise.lock's checksums. The
-      # action's own cache restores installed tools without checking them.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/mise-cache/downloads-cas
-          key: mise-downloads-${{ runner.os }}-${{ hashFiles('mise.lock') }}
-
-      # Linters at the versions mise.lock pins.
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        env:
-          MISE_CACHE_DIR: ${{ runner.temp }}/mise-cache
-        with:
-          version: 2026.11.14
-          cache: false
-          install_args: >-
-            --locked
-            golangci-lint
-            go:golang.org/x/vuln/cmd/govulncheck
+          go-cache-dependency-path: ${{ matrix.module }}/go.*
+          install-args: --locked golangci-lint go:golang.org/x/vuln/cmd/govulncheck
 
       # The install above checks only the tools it installs; re-enable go so this covers every pin.
       - name: mise.lock covers mise.toml
@@ -120,3 +113,49 @@ jobs:
       - name: govulncheck
         run: mise run vuln "$MODULE"
         continue-on-error: ${{ github.event_name != 'schedule' }}
+
+  # The Claude Code hooks in .claude/settings.json; Claude runs them under Git Bash on Windows.
+  hooks:
+    needs: changes
+    if: needs.changes.outputs.hooks == 'true'
+    name: hooks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-26.04]
+    defaults:
+      run:
+        shell: bash
+    env:
+      # As in check: Go from setup-go, and mise exec doesn't install the pins setup skipped.
+      MISE_DISABLE_TOOLS: go
+      MISE_EXEC_AUTO_INSTALL: "false"
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Go for gofmt-on-edit; every go.mod has mise.toml's Go. Restores only: jq alone mustn't
+      # claim the cache key check saves.
+      - uses: ./.github/actions/setup
+        with:
+          go-version-file: cbz-fix/go.mod
+          install-args: --locked jq
+          save-mise-cache: "false"
+
+      - run: mise exec -- sh .claude/hooks/test.sh
+
+  # The one check to require. always() keeps it running after an upstream failure, since a
+  # skipped required check passes; a job the filter skipped reports skipped, which passes too.
+  gate:
+    needs: [changes, check, hooks]
+    if: always()
+    runs-on: ubuntu-26.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
