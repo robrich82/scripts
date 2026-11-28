@@ -37,7 +37,7 @@ func (s *sfChecker) check(app App) (*CheckResult, error) {
 		rssURL += "?path=" + app.Checker.SFPath
 	}
 
-	req, err := http.NewRequest("GET", rssURL, nil)
+	req, err := http.NewRequest(http.MethodGet, rssURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func (s *sfChecker) check(app App) (*CheckResult, error) {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("SourceForge RSS %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}

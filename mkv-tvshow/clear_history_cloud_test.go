@@ -18,6 +18,7 @@ import (
 // (2018) as episodes, a season and the show; Bluey (1992); Peppa Pig with no
 // year; and a movie titled Bluey.
 func newCloudRun(t *testing.T, answers ...string) *clearHistoryRun {
+	t.Helper()
 	r := newClearHistoryRun(t, answers...)
 	r.tv.history = []cloudEntry{
 		cloudEpisode("c1", "Bluey", 2018, 1, 1, "Magic Xylophone", "2026-11-21T10:00:00.000Z"),

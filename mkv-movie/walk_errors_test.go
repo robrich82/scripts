@@ -33,12 +33,15 @@ func TestWalks_UnreadableRootWarns(t *testing.T) {
 	want := "[!] Skipping unreadable " + root
 	walks := map[string]func(t *testing.T){
 		"walkAndProcess": func(t *testing.T) {
+			t.Helper()
 			walkAndProcess(root, &fakeTMDBMovieClient{}, nil, &fakeFileTimer{}, nil, makeCache(t), nil, time.Time{})
 		},
 		"runDebandOnly": func(t *testing.T) {
+			t.Helper()
 			runDebandOnly(root, map[string]MovieManualEntry{}, &fakeMKVTagger{available: true}, &fakeFileTimer{})
 		},
 		"planSetRating": func(t *testing.T) {
+			t.Helper()
 			if plans, unknown := planSetRating(root, makeCache(t)); len(plans)+len(unknown) != 0 {
 				t.Errorf("planSetRating = %v, %v; want nothing", plans, unknown)
 			}

@@ -132,7 +132,7 @@ func needsPNGConversion(f *zip.File) (bool, error) {
 	defer rc.Close()
 	buf := make([]byte, 256) // room for an ftyp box's compatible brands
 	n, err := io.ReadFull(rc, buf)
-	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return false, err
 	}
 	head := buf[:n]

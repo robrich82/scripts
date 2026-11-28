@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -99,7 +100,7 @@ func (p *Processor) refreshPlexArtists() {
 	for artist := range p.touchedArtists {
 		ratingKey, err := p.plex.FindArtistByTitle(artist)
 		if err != nil {
-			if err == ErrArtistNotFound {
+			if errors.Is(err, ErrArtistNotFound) {
 				fmt.Printf("  [Plex] Artist not found in library: %q\n", artist)
 			} else {
 				fmt.Printf("  [Plex] Error finding artist %q: %v\n", artist, err)

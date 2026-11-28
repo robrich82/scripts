@@ -977,6 +977,7 @@ func TestClearHistory_RecordUpdateRetried(t *testing.T) {
 
 // stubWriteAndClose replaces writeAndClose for one test.
 func stubWriteAndClose(t *testing.T, f func(*os.File, []byte) error) {
+	t.Helper()
 	old := writeAndClose
 	t.Cleanup(func() { writeAndClose = old })
 	writeAndClose = f

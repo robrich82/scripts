@@ -33,18 +33,27 @@ func TestWalks_UnreadableRootWarns(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "offline")
 	want := "[!] Skipping unreadable " + root
 	newProcessor := func(t *testing.T) *Processor {
+		t.Helper()
 		return newTestProcessor(t, root, Config{MediaDir: root, ProcessAll: true},
 			cacheWith(t, map[string]string{}), &fakeTMDB{}, &fakeMKVRunner{avail: true}, &scriptedPrompter{})
 	}
 	walks := map[string]func(t *testing.T){
-		"Run":           func(t *testing.T) { newProcessor(t).Run() },
-		"RunDebandOnly": func(t *testing.T) { newProcessor(t).RunDebandOnly() },
+		"Run": func(t *testing.T) {
+			t.Helper()
+			newProcessor(t).Run()
+		},
+		"RunDebandOnly": func(t *testing.T) {
+			t.Helper()
+			newProcessor(t).RunDebandOnly()
+		},
 		"TitleChecker.Run": func(t *testing.T) {
+			t.Helper()
 			tc := NewTitleChecker(Config{MediaDir: root}, cacheWith(t, map[string]string{}), nil,
 				&fakeTMDB{}, &scriptedPrompter{}, nil, newNullTitleCache(t), noopTimer{}, nil)
 			tc.Run()
 		},
 		"showFoldersWithMKV": func(t *testing.T) {
+			t.Helper()
 			if got := showFoldersWithMKV(root); len(got) != 0 {
 				t.Errorf("showFoldersWithMKV = %v, want none", got)
 			}

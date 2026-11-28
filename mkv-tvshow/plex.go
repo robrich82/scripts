@@ -613,7 +613,7 @@ func (c *httpPlexClient) SetAudioLanguage(ratingKey string, langs AudioLangs) er
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == 404 {
+	if resp.StatusCode == http.StatusNotFound {
 		return ErrPlexNotFound
 	}
 	if resp.StatusCode >= 300 {

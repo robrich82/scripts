@@ -51,6 +51,7 @@ type fakePlexTV struct {
 }
 
 func newFakePlexTV(t *testing.T) *fakePlexTV {
+	t.Helper()
 	return &fakePlexTV{t: t, username: "QuienNZ", uuid: "u-1", userStatus: http.StatusOK, retryAfter: 60, removeResult: true}
 }
 

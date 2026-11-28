@@ -260,7 +260,7 @@ func (tc *TitleChecker) checkMismatch(path, file, stem, dir, ext string, fileTit
 	}
 
 	fmt.Printf("\n  [!] Title mismatch: %s\n", file)
-	for i := 0; i < max(len(fileTitles), len(expectedTitles)); i++ {
+	for i := range max(len(fileTitles), len(expectedTitles)) {
 		ft, et := "", ""
 		if i < len(fileTitles) {
 			ft = fileTitles[i]
@@ -601,7 +601,7 @@ func truncateTitleToBytes(s string, maxBytes int) string {
 	}
 	// Trim to a valid UTF-8 boundary.
 	limit := maxBytes
-	for limit > 0 && !utf8.Valid([]byte(s[:limit])) {
+	for limit > 0 && !utf8.ValidString(s[:limit]) {
 		limit--
 	}
 	// Walk back to the nearest space for a clean word boundary.

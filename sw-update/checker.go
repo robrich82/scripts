@@ -189,13 +189,13 @@ func (a ghAsset) asset() Asset {
 
 func (g *githubChecker) check(app App) (*CheckResult, error) {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/releases", app.Checker.Repo)
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("X-Github-Api-Version", "2022-11-28")
 	if token := os.Getenv("GITHUB_PERSONAL_ACCESS_TOKEN"); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -206,7 +206,7 @@ func (g *githubChecker) check(app App) (*CheckResult, error) {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 120))
 		msg := strings.TrimSpace(string(body))
 		if i := strings.IndexAny(msg, "\r\n"); i >= 0 {
@@ -399,7 +399,7 @@ func (h *headerChecker) check(app App) (*CheckResult, error) {
 		return nil, fmt.Errorf("http-header checker requires url")
 	}
 
-	req, err := http.NewRequest("HEAD", app.Checker.URL, nil)
+	req, err := http.NewRequest(http.MethodHead, app.Checker.URL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func (h *headerChecker) check(app App) (*CheckResult, error) {
 	}
 	resp.Body.Close()
 
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("http-header HEAD request returned %d", resp.StatusCode)
 	}
 
@@ -494,7 +494,7 @@ func (h *htmlChecker) check(app App) (*CheckResult, error) {
 
 // fetch GETs pageURL and returns its body.
 func (h *htmlChecker) fetch(pageURL string) ([]byte, error) {
-	req, err := http.NewRequest("GET", pageURL, nil)
+	req, err := http.NewRequest(http.MethodGet, pageURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +509,7 @@ func (h *htmlChecker) fetch(pageURL string) ([]byte, error) {
 	// Without this, an error page (e.g. a Cloudflare 5xx while the site is
 	// down) is read as if it were the real page and surfaces as a misleading
 	// "version_regex did not match page content".
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("html checker: %s returned HTTP %d", pageURL, resp.StatusCode)
 	}
 

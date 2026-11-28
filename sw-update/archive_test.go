@@ -200,7 +200,7 @@ func TestExtractZipCryptoWrongKeyPassingHeaderCheck(t *testing.T) {
 	enc := zipCryptoEncrypt(content, "other", 0)
 	z := newZipCryptoKeys("secret")
 	var check byte
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		check = enc[i] ^ z.keystream()
 		z.update(check)
 	}

@@ -295,6 +295,7 @@ func (stubTMDB) GetMovieDetails(string) (MovieDetails, error) {
 
 // setBeforeFinalSave replaces walkAndProcess's pre-retry pause for one test.
 func setBeforeFinalSave(t *testing.T, f func()) {
+	t.Helper()
 	old := beforeFinalSave
 	beforeFinalSave = f
 	t.Cleanup(func() { beforeFinalSave = old })

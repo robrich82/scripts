@@ -11,6 +11,7 @@ import (
 
 // setTempDir points os.CreateTemp at a fresh dir so tests can check for leaks.
 func setTempDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("TMP", dir)
 	t.Setenv("TEMP", dir)

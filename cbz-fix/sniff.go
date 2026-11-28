@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 )
@@ -63,7 +64,7 @@ func sniffArchive(path string) (*mismatchedArchive, error) {
 	// 262 bytes is enough for every signature we test (tar's is at 257).
 	buf := make([]byte, 262)
 	n, err := io.ReadFull(f, buf)
-	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	buf = buf[:n]
