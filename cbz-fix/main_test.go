@@ -1,15 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // cbzDir puts a.cbz and b.cbz, each holding pages, into one directory,
@@ -91,9 +95,13 @@ func TestRun_InterruptStopsBetweenPages(t *testing.T) {
 }
 
 // An interrupt during a file's last conversion lets that file finish, then
-// stops the walk before the next one.
+// stops the walk before the next one. The next one needs no conversion, so
+// only the walk's own check can stop it.
 func TestRun_InterruptStopsBeforeNextFile(t *testing.T) {
 	dir, first, second := cbzDir(t, onePage)
+	if err := os.Rename(makeCBZ(t, []zipEntry{{"001.png", portrait}, {"002.png", portrait}}), second); err != nil {
+		t.Fatal(err)
+	}
 	firstBefore, secondBefore := readFile(t, first), readFile(t, second)
 	ctx, _ := cancelOnConvert(t, portrait, nil)
 
@@ -206,8 +214,8 @@ func TestRun_ProcessesEveryFile(t *testing.T) {
 	}
 }
 
-// A .cbz that is really a RAR is renamed to .cbr, counted as renamed even in
-// --check (which then exits 1), and left alone when the .cbr already exists.
+// A .cbz that is really a RAR is renamed to .cbr. --check counts it as renamed
+// but leaves it, and an existing .cbr leaves it in place, counted as an error.
 func TestRun_RenamesMisnamedArchive(t *testing.T) {
 	rar := []byte("Rar!\x1a\x07\x00rest")
 	cases := []struct {
@@ -267,14 +275,166 @@ func TestPrintSummary(t *testing.T) {
 	}
 }
 
-// magickToPNG lets magick finish under a cancelled context, since a killed
-// magick leaves its spooled input behind; run stops between pages instead.
-func TestMagickToPNG_FinishesAfterCancel(t *testing.T) {
+// An interrupt at --update-cover's prompt leaves that comic as it was and
+// prompts for no later one.
+func TestRun_InterruptAtCoverPrompt(t *testing.T) {
+	// Each comic's cover is 100×200 and cover.jpg is 150×100, so both prompt.
+	dir, first, second := cbzDir(t, []zipEntry{{"cover.png", makePNG(100, 200)}, {"p001.png", makePNG(100, 200)}})
+	if err := os.WriteFile(filepath.Join(dir, "cover.jpg"), makePNG(150, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	firstBefore, secondBefore := readFile(t, first), readFile(t, second)
+	prompts := 0
+	prompt := func(string) (bool, error) {
+		prompts++
+		return false, context.Canceled
+	}
+
+	got, err := run(t.Context(), dir, options{updateCover: true}, prompt)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("run error = %v, want context.Canceled", err)
+	}
+	if got != (tally{}) {
+		t.Errorf("tally = %+v, want zero", got)
+	}
+	if prompts != 1 {
+		t.Errorf("prompted %d times, want 1", prompts)
+	}
+	if !bytes.Equal(readFile(t, first), firstBefore) || !bytes.Equal(readFile(t, second), secondBefore) {
+		t.Error("a comic was rewritten after the interrupt")
+	}
+}
+
+func TestFinish(t *testing.T) {
+	walkErr := errors.New("boom")
+	cases := []struct {
+		name      string
+		o         options
+		t         tally
+		err       error
+		wantCode  int
+		wantLabel string
+	}{
+		{"done", options{}, tally{needsFix: 1, errCount: 1}, nil, 0, "Done"},
+		{"check clean", options{check: true}, tally{}, nil, 0, "Done"},
+		{"check needs fixing", options{check: true}, tally{needsFix: 1}, nil, 1, "Done"},
+		{"check renamed", options{check: true}, tally{renamed: 1}, nil, 1, "Done"},
+		{"check errors", options{check: true}, tally{errCount: 1}, nil, 1, "Done"},
+		{"interrupted", options{}, tally{}, fmt.Errorf("walk: %w", context.Canceled), 130, "Interrupted"},
+		{"walk error", options{}, tally{needsFix: 1}, walkErr, 1, "Stopped"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			if code := finish(&stdout, &stderr, tc.o, tc.t, tc.err); code != tc.wantCode {
+				t.Errorf("exit code = %d, want %d", code, tc.wantCode)
+			}
+			if !strings.HasPrefix(stdout.String(), "\n"+tc.wantLabel+" — ") {
+				t.Errorf("summary = %q, want it headed %q", stdout.String(), tc.wantLabel)
+			}
+			if strings.Contains(stderr.String(), "walk error: boom") != (tc.wantLabel == "Stopped") {
+				t.Errorf("stderr = %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestNewPrompt_Answers(t *testing.T) {
+	cases := []struct {
+		input string
+		want  bool
+	}{{"y\n", true}, {" YES \r\n", true}, {"n\n", false}, {"\n", false}, {"maybe\n", false}}
+	for _, tc := range cases {
+		var w strings.Builder
+		got, err := newPrompt(t.Context(), strings.NewReader(tc.input), &w)("replace? ")
+		if err != nil || got != tc.want {
+			t.Errorf("answer %q = %v, %v; want %v", tc.input, got, err, tc.want)
+		}
+		if w.String() != "replace? " {
+			t.Errorf("question written as %q", w.String())
+		}
+	}
+}
+
+// EOF with no interrupt is a read error, wrapped so the message says what failed.
+func TestNewPrompt_EOF(t *testing.T) {
+	_, err := newPrompt(t.Context(), strings.NewReader(""), io.Discard)("q")
+	if !errors.Is(err, io.EOF) || !strings.Contains(err.Error(), "read answer from stdin") {
+		t.Errorf("error = %v, want a wrapped io.EOF", err)
+	}
+}
+
+// An interrupt stops a prompt that is waiting for an answer.
+func TestNewPrompt_InterruptWhileWaiting(t *testing.T) {
+	r, w := io.Pipe()
+	t.Cleanup(func() { w.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+
+	if _, err := newPrompt(ctx, r, io.Discard)("q"); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+}
+
+// An EOF that beats the interrupt it came from (Windows' Ctrl+C) is still
+// reported as the interrupt.
+func TestNewPrompt_EOFBeforeInterrupt(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(eofGrace/5, cancel)
+
+	if _, err := newPrompt(ctx, strings.NewReader(""), io.Discard)("q"); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+}
+
+// An answer that arrives after the interrupt is not acted on.
+func TestNewPrompt_AnswerAfterInterrupt(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if yes, err := newPrompt(ctx, strings.NewReader("y\n"), io.Discard)("q"); yes || !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, %v; want false, context.Canceled", yes, err)
+	}
+}
+
+// The first interrupt cancels ctx but not its children; the second kills them.
+func TestNewInterruptContext(t *testing.T) {
+	var w strings.Builder
+	ctx, interrupt := newInterruptContext(&w)
+	child := childContext(ctx)
+
+	interrupt()
+	if ctx.Err() == nil || child.Err() != nil {
+		t.Fatalf("after one interrupt: ctx %v, child %v; want ctx cancelled only", ctx.Err(), child.Err())
+	}
+	if !strings.Contains(w.String(), "stopping after the current page") {
+		t.Errorf("first notice = %q", w.String())
+	}
+	interrupt()
+	if child.Err() == nil {
+		t.Fatal("second interrupt left the child context running")
+	}
+	if !strings.Contains(w.String(), "killing the conversion in progress") {
+		t.Errorf("second notice = %q", w.String())
+	}
+}
+
+// Without an interrupt context, children are never cancelled.
+func TestChildContext_DefaultNeverCancels(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := childContext(ctx).Err(); err != nil {
+		t.Errorf("childContext of a cancelled plain context: %v", err)
+	}
+}
+
+// magickToPNG lets magick finish after one interrupt, since a killed magick
+// leaves its spooled input behind; run stops between pages instead.
+func TestMagickToPNG_FinishesAfterInterrupt(t *testing.T) {
 	if _, err := exec.LookPath(magickBin); err != nil {
 		t.Skip("ImageMagick not installed")
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
+	ctx, interrupt := newInterruptContext(io.Discard)
+	interrupt()
 	gif := []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
 	out, err := magickToPNG(ctx, gif)
 	if err != nil {
@@ -285,10 +445,49 @@ func TestMagickToPNG_FinishesAfterCancel(t *testing.T) {
 	}
 }
 
-// command puts the child in its own process group, so the console's Ctrl+C
-// reaches only cbz-fix.
-func TestCommand_OwnProcessGroup(t *testing.T) {
-	if command(t.Context(), "magick").SysProcAttr == nil {
-		t.Error("command left SysProcAttr unset")
+// TestHelperProcess is the child for the command tests, not a test: it says
+// it is ready, then sleeps until killed.
+func TestHelperProcess(*testing.T) {
+	if os.Getenv("CBZFIX_TEST_HELPER") != "sleep" {
+		return
+	}
+	fmt.Println("ready")
+	time.Sleep(time.Minute)
+	os.Exit(0)
+}
+
+// A child outlives the first interrupt and is killed by the second, which
+// runCommand reports as the interrupt.
+func TestRunCommand_SecondInterruptKillsChild(t *testing.T) {
+	ctx, interrupt := newInterruptContext(io.Discard)
+	cmd := command(ctx, os.Args[0], "-test.run=^TestHelperProcess$")
+	cmd.Env = append(os.Environ(), "CBZFIX_TEST_HELPER=sleep")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	cmd.Stdout = w
+	done := make(chan error, 1)
+	go func() { done <- runCommand(ctx, cmd) }()
+	if line, err := bufio.NewReader(r).ReadString('\n'); err != nil || strings.TrimSpace(line) != "ready" {
+		t.Fatalf("helper said %q, %v", line, err)
+	}
+	w.Close()
+
+	interrupt()
+	select {
+	case err := <-done:
+		t.Fatalf("child ended after the first interrupt: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	interrupt()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("runCommand = %v, want context.Canceled", err)
+		}
+	case <-time.After(childWaitDelay + 5*time.Second):
+		t.Fatal("child still running after the second interrupt")
 	}
 }

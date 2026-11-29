@@ -43,7 +43,7 @@ func magickToPNG(ctx context.Context, src []byte) ([]byte, error) {
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := runCommand(ctx, cmd); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("magick: %w: %s", err, msg)
 		}

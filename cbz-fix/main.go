@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // options are the command-line switches run acts on.
@@ -40,36 +41,73 @@ func main() {
 	}
 
 	ctx := interruptContext()
+	t, err := run(ctx, dir, o, newPrompt(ctx, os.Stdin, os.Stdout))
+	os.Exit(finish(os.Stdout, os.Stderr, o, t, err))
+}
 
-	// Build a prompt function once; used only in --update-cover mode.
-	stdinReader := bufio.NewReader(os.Stdin)
-	prompt := func(q string) (bool, error) {
-		fmt.Print(q)
-		line, err := stdinReader.ReadString('\n')
-		if err != nil {
-			// On Windows a Ctrl+C at the prompt ends the read with EOF.
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return false, ctxErr
-			}
-			return false, err
-		}
-		s := strings.ToLower(strings.TrimSpace(line))
-		return s == "y" || s == "yes", nil
+// finish prints run's closing summary and returns the exit code.
+func finish(stdout, stderr io.Writer, o options, t tally, err error) int {
+	switch {
+	case errors.Is(err, context.Canceled):
+		printSummary(stdout, "Interrupted", o, t)
+		return 130
+	case err != nil:
+		fmt.Fprintf(stderr, "walk error: %v\n", err)
+		printSummary(stdout, "Stopped", o, t)
+		return 1
 	}
-
-	t, err := run(ctx, dir, o, prompt)
-	if errors.Is(err, context.Canceled) {
-		printSummary(os.Stdout, "Interrupted", o, t)
-		os.Exit(130)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "walk error: %v\n", err)
-		os.Exit(1)
-	}
-
-	printSummary(os.Stdout, "Done", o, t)
+	printSummary(stdout, "Done", o, t)
 	if o.check && (t.needsFix > 0 || t.renamed > 0 || t.errCount > 0) {
-		os.Exit(1)
+		return 1
+	}
+	return 0
+}
+
+// eofGrace is how long a prompt that read EOF waits for the interrupt that
+// may have caused it.
+const eofGrace = 250 * time.Millisecond
+
+// newPrompt returns --update-cover's y/n prompt, writing questions to w and
+// reading answers from r. Once ctx is cancelled it returns ctx's error without
+// waiting for an answer.
+func newPrompt(ctx context.Context, r io.Reader, w io.Writer) func(q string) (bool, error) {
+	br := bufio.NewReader(r)
+	type answer struct {
+		line string
+		err  error
+	}
+	return func(q string) (bool, error) {
+		fmt.Fprint(w, q)
+		// The read can't be cancelled, so it runs on its own; after an
+		// interrupt it is left blocked, and nothing reads stdin again.
+		c := make(chan answer, 1)
+		go func() {
+			line, err := br.ReadString('\n')
+			c <- answer{line, err}
+		}()
+		var a answer
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case a = <-c:
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+		if a.err != nil {
+			// On Windows a Ctrl+C at the prompt ends the read with EOF, which
+			// can arrive before the signal does. Waiting for it is best-effort.
+			if errors.Is(a.err, io.EOF) {
+				select {
+				case <-ctx.Done():
+					return false, ctx.Err()
+				case <-time.After(eofGrace):
+				}
+			}
+			return false, fmt.Errorf("read answer from stdin: %w", a.err)
+		}
+		s := strings.ToLower(strings.TrimSpace(a.line))
+		return s == "y" || s == "yes", nil
 	}
 }
 
@@ -85,19 +123,46 @@ func printSummary(w io.Writer, label string, o options, t tally) {
 	}
 }
 
-// interruptContext lasts the life of the process. The first Ctrl+C cancels it,
-// and run stops at the next page or file; a second Ctrl+C kills the process.
+// interruptContext returns a context the first Ctrl+C cancels, so run stops
+// at the next page or file. The second also kills the conversion in progress
+// (see command), and the third quits at once.
 func interruptContext() context.Context {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	context.AfterFunc(ctx, func() {
-		stop()
-		fmt.Fprintln(os.Stderr, "\ninterrupted: stopping (Ctrl+C again to quit now)")
-	})
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	ctx, interrupt := newInterruptContext(os.Stderr)
+	go func() {
+		<-sig
+		interrupt()
+		<-sig
+		signal.Stop(sig)
+		interrupt()
+	}()
 	return ctx
 }
 
-// run processes every .cbz under dir. If ctx is cancelled it stops at the next
-// walk entry or page, and returns ctx's error even when nothing was left.
+// newInterruptContext returns ctx and interrupt. interrupt's first call
+// cancels ctx, and its second cancels ctx's child context, telling w each time.
+// It is not safe for concurrent use.
+func newInterruptContext(w io.Writer) (ctx context.Context, interrupt func()) {
+	child, kill := context.WithCancel(context.Background())
+	ctx, stop := context.WithCancel(withChildContext(context.Background(), child))
+	calls := 0
+	return ctx, func() {
+		calls++
+		switch calls {
+		case 1:
+			fmt.Fprintln(w, "\ninterrupted: stopping after the current page (Ctrl+C again to stop sooner)")
+			stop()
+		case 2:
+			fmt.Fprintln(w, "\ninterrupted: killing the conversion in progress (Ctrl+C again to quit at once)")
+			kill()
+		}
+	}
+}
+
+// run processes every .cbz under dir. Once ctx is cancelled it stops at the
+// next page or walk entry and returns ctx's error, also when the cancel came
+// during the last file.
 func run(ctx context.Context, dir string, o options, prompt func(q string) (bool, error)) (tally, error) {
 	// --check implies dry-run
 	impliedDryRun := o.dryRun || o.check
@@ -166,6 +231,9 @@ func run(ctx context.Context, dir string, o options, prompt func(q string) (bool
 		if processErr != nil {
 			// A file the interrupt stopped part-way has not failed: it is left as it was.
 			if errors.Is(processErr, context.Canceled) {
+				if !o.check {
+					fmt.Println("  interrupted; left unchanged")
+				}
 				return processErr
 			}
 			if o.check {
