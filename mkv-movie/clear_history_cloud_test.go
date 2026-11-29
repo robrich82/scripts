@@ -18,6 +18,7 @@ import (
 // plays of Heat (1995), one of Heat (1986), The Thing with no year, and an
 // episode titled Heat.
 func newCloudRun(t *testing.T, answers ...string) *clearHistoryRun {
+	t.Helper()
 	r := newClearHistoryRun(t, answers...)
 	r.tv.history = []cloudEntry{
 		cloudPlay("c1", "Heat", 1995, "2026-11-21T10:00:00.000Z"),

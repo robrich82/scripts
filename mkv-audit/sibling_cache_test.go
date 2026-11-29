@@ -536,6 +536,7 @@ func TestFetchOrigins_SaveFailureRetriedAnyPlatform(t *testing.T) {
 		map[string]string{"Amelie": "42", "Coco": "9"},
 		movieRatingCachePath,
 		func(t *testing.T, _ string) bool {
+			t.Helper()
 			ids, _ := readMovieSections(t)
 			return ids["Amelie:2001"] == "42" && ids["Coco:2017"] == "9"
 		},
@@ -546,6 +547,7 @@ func TestFetchOrigins_SaveFailureRetriedAnyPlatform(t *testing.T) {
 		map[string]string{"Show": "77", "Other": "78"},
 		tvShowCachePath,
 		func(t *testing.T, root string) bool {
+			t.Helper()
 			saved := readSibling(t, tvShowCachePath())
 			return string(saved[filepath.Join(root, "Show (2020)")]) == `"77"` && string(saved[filepath.Join(root, "Other (2021)")]) == `"78"`
 		},
@@ -1505,6 +1507,7 @@ func TestFetchOrigins_BackfillSaveFailure(t *testing.T) {
 		wantLost bool
 	}{
 		{"cache unreadable", func(t *testing.T, path string) {
+			t.Helper()
 			// A directory where the cache was: reading it fails, but not as corrupt.
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
@@ -1513,7 +1516,10 @@ func TestFetchOrigins_BackfillSaveFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, false},
-		{"cache corrupt", func(t *testing.T, path string) { writeSibling(t, path, `{"tmdb_ids":`) }, true},
+		{"cache corrupt", func(t *testing.T, path string) {
+			t.Helper()
+			writeSibling(t, path, `{"tmdb_ids":`)
+		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, paths := siblingLibrary(t, "Amelie (2001)", "a.mkv")
@@ -1548,6 +1554,7 @@ func TestFetchOrigins_AnswerForSeveralMoviesNotSaved(t *testing.T) {
 		wantSaved bool
 	}{
 		{"mapped files disagree", func(t *testing.T, root string) []string {
+			t.Helper()
 			p := addEntry(t, root, filepath.Join("A-M", "Amelie"), "a.mkv")
 			p = append(p, addEntry(t, root, filepath.Join("A-M", "Brave"), "b.mkv")...)
 			return append(p, addEntry(t, root, filepath.Join("A-M", "Coco"), "c.mkv")...)
@@ -1555,6 +1562,7 @@ func TestFetchOrigins_AnswerForSeveralMoviesNotSaved(t *testing.T) {
 			return `{"files":{` + strings.Join([]string{jsonPair(p[0], "194"), jsonPair(p[2], "9")}, ",") + `}}`
 		}, false},
 		{"loose file beside mapped movie folders", func(t *testing.T, root string) []string {
+			t.Helper()
 			p := addEntry(t, root, "A-M", "loose.mkv")
 			p = append(p, addEntry(t, root, filepath.Join("A-M", "Amelie (2001)"), "a.mkv")...)
 			return append(p, addEntry(t, root, filepath.Join("A-M", "Coco (2017)"), "c.mkv")...)
@@ -1562,14 +1570,17 @@ func TestFetchOrigins_AnswerForSeveralMoviesNotSaved(t *testing.T) {
 			return `{"files":{` + strings.Join([]string{jsonPair(p[1], "194"), jsonPair(p[2], "9")}, ",") + `}}`
 		}, false},
 		{"unprocessed movie folders", func(t *testing.T, root string) []string {
+			t.Helper()
 			p := addEntry(t, root, filepath.Join("A-M", "Amelie"), "a.mkv")
 			return append(p, addEntry(t, root, filepath.Join("A-M", "Brave"), "b.mkv")...)
 		}, func([]string) string { return `{"movies":{"9":"M"}}` }, false},
 		{"discs", func(t *testing.T, root string) []string {
+			t.Helper()
 			p := addEntry(t, root, filepath.Join("A-M", "Disc1"), "a.mkv")
 			return append(p, addEntry(t, root, filepath.Join("A-M", "Disc2"), "b.mkv")...)
 		}, func([]string) string { return `{"movies":{"9":"M"}}` }, false},
 		{"movie with extras", func(t *testing.T, root string) []string {
+			t.Helper()
 			p := addEntry(t, root, "A-M", "movie.mkv")
 			return append(p, addEntry(t, root, filepath.Join("A-M", "Extras"), "trailer.mkv")...)
 		}, func([]string) string { return `{"movies":{"9":"M"}}` }, true},

@@ -1058,14 +1058,14 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 		var err error
 		showKey, err = p.plex.FindShowByTMDBID(tmdbID)
 		if err != nil {
-			if err != ErrPlexNotFound {
+			if !errors.Is(err, ErrPlexNotFound) {
 				fmt.Printf("  [!] Plex: FindShowByTMDBID(%s): %v\n", tmdbID, err)
 				errs++
 			} else {
 				// Title fallback for shows using non-TMDB agents (e.g. HAMA).
 				var titleErr error
 				showKey, titleErr = p.plex.FindShowByTitle(showName)
-				if titleErr != nil && titleErr != ErrPlexNotFound {
+				if titleErr != nil && !errors.Is(titleErr, ErrPlexNotFound) {
 					fmt.Printf("  [!] Plex: FindShowByTitle(%q): %v\n", showName, titleErr)
 					errs++
 				}

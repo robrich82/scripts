@@ -777,7 +777,7 @@ func TestWithoutPaths(t *testing.T) {
 		{"other", inner, inner},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := withoutPaths(tc.err); got != tc.want {
+			if got := withoutPaths(tc.err); got != tc.want { //nolint:errorlint // identity: the inner error itself, not one wrapping it
 				t.Errorf("withoutPaths = %v; want %v", got, tc.want)
 			}
 		})

@@ -33,7 +33,7 @@ func leadingInt(s string) (int, string) {
 		i++
 	}
 	n := 0
-	for j := 0; j < i; j++ {
+	for j := range i {
 		n = n*10 + int(s[j]-'0')
 	}
 	return n, s[i:]

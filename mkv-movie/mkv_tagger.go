@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -50,7 +51,8 @@ func (r *realMKVTagger) ExtractTags(filePath string) (string, error) {
 	out, err := exec.Command(r.mkvextract, filePath, "tags", name).CombinedOutput()
 	if err != nil {
 		// Exit code 1 means warnings only.
-		if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() > 1 {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() > 1 {
 			return "", fmt.Errorf("mkvextract: %w: %s", err, out)
 		}
 	}

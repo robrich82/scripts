@@ -98,7 +98,8 @@ func (r *realMKVRunner) Apply(filePath string, extraArgs []string) (string, int,
 	// exec.Command returns an *exec.ExitError for non-zero exits; that is not an
 	// "exec error" for our purposes — the caller inspects rc and combined.
 	if err != nil {
-		if _, isExit := err.(*exec.ExitError); !isExit {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
 			return combined, rc, err
 		}
 	}
@@ -187,7 +188,8 @@ func (r *realMKVRunner) ExtractTags(filePath string) (string, error) {
 	out, err := exec.Command(r.mkvextract, filePath, "tags", name).CombinedOutput()
 	if err != nil {
 		// Exit code 1 means warnings only — check output for actual errors.
-		if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() > 1 {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() > 1 {
 			return "", fmt.Errorf("mkvextract: %w: %s", err, out)
 		}
 	}

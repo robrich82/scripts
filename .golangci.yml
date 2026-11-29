@@ -10,20 +10,30 @@ linters:
     - asciicheck
     - bidichk
     - bodyclose
+    - canonicalheader
     - copyloopvar
     - durationcheck
+    - errorlint
     - fatcontext
     - gocheckcompilerdirectives
+    - intrange
     - makezero
+    - mirror
     - misspell
     - nilnesserr
     - nolintlint
     - predeclared
     - reassign
+    - thelper
+    - unconvert
     - unparam
+    - usestdlibvars
     - usetesting
     - wastedassign
   settings:
+    errorlint:
+      # %v of an error is deliberate here (e.g. withoutPaths); check comparisons and assertions only.
+      errorf: false
     nolintlint:
       # Every suppression names its linter and says why: //nolint:<linter> // reason.
       require-explanation: true

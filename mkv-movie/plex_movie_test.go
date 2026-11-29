@@ -56,7 +56,7 @@ func TestHTTPPlexMovieClient_FindMovieByTMDBID_NotFound(t *testing.T) {
 
 	c := newHTTPPlexMovieClient(srv.URL, "token")
 	_, err := c.FindMovieByTMDBID("12345")
-	if err != ErrPlexMovieNotFound {
+	if !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Errorf("expected ErrPlexMovieNotFound, got %v", err)
 	}
 }
@@ -76,7 +76,7 @@ func TestHTTPPlexMovieClient_FindMovieByTMDBID_SkipsShowSections(t *testing.T) {
 
 	c := newHTTPPlexMovieClient(srv.URL, "token")
 	_, err := c.FindMovieByTMDBID("12345")
-	if err != ErrPlexMovieNotFound {
+	if !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Errorf("expected ErrPlexMovieNotFound, got %v", err)
 	}
 }
@@ -773,7 +773,7 @@ func TestHTTPPlexMovieClient_FindMovieByTitle_NotFound(t *testing.T) {
 
 	c := newHTTPPlexMovieClient(srv.URL, "token")
 	_, err := c.FindMovieByTitle("The Matrix", "1999")
-	if err != ErrPlexMovieNotFound {
+	if !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Errorf("expected ErrPlexMovieNotFound, got %v", err)
 	}
 }
@@ -792,16 +792,16 @@ func TestHTTPPlexMovieClient_FindMovieByTitle_NonASCIITitle(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexMovieClient(srv.URL, "token")
-	if key, err := c.FindMovieByTitle("千と千尋の神隠し", "2001"); err != ErrPlexMovieNotFound {
+	if key, err := c.FindMovieByTitle("千と千尋の神隠し", "2001"); !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Errorf("other title: got key %q, err %v; want ErrPlexMovieNotFound", key, err)
 	}
 	if key, err := c.FindMovieByTitle("もののけ姫", "2001"); err != nil || key != "77" {
 		t.Errorf("exact title: got key %q, err %v; want 77", key, err)
 	}
-	if key, err := c.FindMovieByTitle("もののけ姫", "1997"); err != ErrPlexMovieNotFound {
+	if key, err := c.FindMovieByTitle("もののけ姫", "1997"); !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Errorf("exact title, other year: got key %q, err %v; want ErrPlexMovieNotFound", key, err)
 	}
-	if key, err := c.FindMovieByTitle(" ", ""); err != ErrPlexMovieNotFound {
+	if key, err := c.FindMovieByTitle(" ", ""); !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Errorf("blank title: got key %q, err %v; want ErrPlexMovieNotFound", key, err)
 	}
 }

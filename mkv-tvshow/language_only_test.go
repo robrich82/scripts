@@ -466,6 +466,7 @@ func TestRunLanguageOnly_FailedSave_RecoversMidRun(t *testing.T) {
 
 // setBeforeFinalSave replaces cacheSaver.finish's pre-retry pause for one test.
 func setBeforeFinalSave(t *testing.T, f func()) {
+	t.Helper()
 	old := beforeFinalSave
 	beforeFinalSave = f
 	t.Cleanup(func() { beforeFinalSave = old })

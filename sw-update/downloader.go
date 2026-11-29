@@ -144,7 +144,7 @@ func fetchToFile(client *http.Client, rawURL, referer, destPath, wantSHA256 stri
 // getDownload issues a GET with the download headers; on a 200 the caller
 // closes the body, any other status is an httpStatusError.
 func getDownload(client *http.Client, rawURL, referer string) (*http.Response, error) {
-	req, err := http.NewRequest("GET", rawURL, nil)
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +161,7 @@ func getDownload(client *http.Client, rawURL, referer string) (*http.Response, e
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		return nil, &httpStatusError{StatusCode: resp.StatusCode, URL: rawURL}
 	}

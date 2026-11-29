@@ -171,7 +171,7 @@ func TestHTTPPlexClient_FindShowByTMDBID_NotFound(t *testing.T) {
 
 	c := newHTTPPlexClient(srv.URL, "token")
 	_, err := c.FindShowByTMDBID("12345")
-	if err != ErrPlexNotFound {
+	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
 }
@@ -191,7 +191,7 @@ func TestHTTPPlexClient_FindShowByTMDBID_SkipsMovieSections(t *testing.T) {
 
 	c := newHTTPPlexClient(srv.URL, "token")
 	_, err := c.FindShowByTMDBID("12345")
-	if err != ErrPlexNotFound {
+	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
 }
@@ -546,7 +546,7 @@ func TestHTTPPlexClient_FindShowByTitle_NotFound(t *testing.T) {
 
 	c := newHTTPPlexClient(srv.URL, "token")
 	_, err := c.FindShowByTitle("AIKa")
-	if err != ErrPlexNotFound {
+	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
 }
@@ -565,7 +565,7 @@ func TestHTTPPlexClient_FindShowByTitle_NonASCIITitle(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	if key, err := c.FindShowByTitle("進撃の巨人"); err != ErrPlexNotFound {
+	if key, err := c.FindShowByTitle("進撃の巨人"); !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("other title: got key %q, err %v; want ErrPlexNotFound", key, err)
 	}
 	if key, err := c.FindShowByTitle("鬼滅の刃"); err != nil || key != "99" {
@@ -575,7 +575,7 @@ func TestHTTPPlexClient_FindShowByTitle_NonASCIITitle(t *testing.T) {
 	if key, err := c.FindShowByTitle(cleanSearchQuery("【推しの子】")); err != nil || key != "98" {
 		t.Errorf("cleaned title: got key %q, err %v; want 98", key, err)
 	}
-	if key, err := c.FindShowByTitle(" "); err != ErrPlexNotFound {
+	if key, err := c.FindShowByTitle(" "); !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("blank title: got key %q, err %v; want ErrPlexNotFound", key, err)
 	}
 }
@@ -594,7 +594,7 @@ func TestHTTPPlexClient_FindShowByTitle_SkipsMovieSections(t *testing.T) {
 
 	c := newHTTPPlexClient(srv.URL, "token")
 	_, err := c.FindShowByTitle("AIKa")
-	if err != ErrPlexNotFound {
+	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
 }
@@ -640,7 +640,7 @@ func TestHTTPPlexClient_FindShowByFilePath_NotFound(t *testing.T) {
 
 	c := newHTTPPlexClient(srv.URL, "token")
 	_, err := c.FindShowByFilePath(`G:\TV\Unknown\S01E01.mkv`)
-	if err != ErrPlexNotFound {
+	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
 }
@@ -659,7 +659,7 @@ func TestHTTPPlexClient_FindShowByFilePath_SkipsMovieSections(t *testing.T) {
 
 	c := newHTTPPlexClient(srv.URL, "token")
 	_, err := c.FindShowByFilePath(`G:\TV\Something\S01E01.mkv`)
-	if err != ErrPlexNotFound {
+	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
 }

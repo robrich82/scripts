@@ -23,7 +23,7 @@ func (w *win32FileTimer) CreationTimeNeedsUpdate(path string, targetUnix int64) 
 	if err := syscall.GetFileAttributesEx(p, syscall.GetFileExInfoStandard, (*byte)(unsafe.Pointer(&data))); err != nil {
 		return false
 	}
-	ctUnix := int64(data.CreationTime.Nanoseconds()) / 1e9
+	ctUnix := data.CreationTime.Nanoseconds() / 1e9
 	return math.Abs(float64(ctUnix-targetUnix)) > 1
 }
 
