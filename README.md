@@ -141,10 +141,10 @@ cbz-fix --update-cover  # replace in-archive cover with a higher-res cover.jpg s
   Batman_002_p002.jpg → p003.jpg
   ...
 
-Done — processed: 2  errors: 0
+Done — processed: 2  renamed: 0  errors: 0
 ```
 
-Ctrl+C stops the run before the next file, prints the summary so far and exits 130. A file whose page conversion it interrupts is left as it was. A second Ctrl+C quits at once, which can leave a `cbzfix-*.tmp` beside the comic being written.
+Ctrl+C stops at the next page or file, prints the summary headed `Interrupted` and exits 130. A comic it stops part-way is left as it was. A second Ctrl+C quits at once, which can leave a `cbzfix-*.tmp` (or a truncated `.bak` with `--backup`) beside the comic being written.
 
 ---
 

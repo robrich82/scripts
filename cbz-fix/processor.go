@@ -162,6 +162,11 @@ func processCBZ(ctx context.Context, path string, dryRun, verbose, noBlank, noBa
 		if dryRun {
 			continue
 		}
+		// An interrupt stops between pages; magick finishes the page it is on.
+		if err := ctx.Err(); err != nil {
+			zr.Close()
+			return false, err
+		}
 		data, err := readZipEntry(f)
 		if err != nil {
 			zr.Close()

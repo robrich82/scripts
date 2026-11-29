@@ -38,13 +38,11 @@ func TestIsJPEGorPNG(t *testing.T) {
 // other than JPEG/PNG are converted to PNG (via the stubbed converter),
 // renamed with a .png extension, and that the originals are dropped.
 func TestProcessCBZ_ConvertsNonJPEGPNG(t *testing.T) {
-	restore := convertImage
 	var calls int
-	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
+	stubConvert(t, func(context.Context, []byte) ([]byte, error) {
 		calls++
 		return portrait, nil // 100x200 PNG
-	}
-	defer func() { convertImage = restore }()
+	})
 
 	path := makeCBZ(t, []zipEntry{
 		{"001.webp", fakeNonImage()}, // cover, needs conversion
@@ -89,13 +87,11 @@ func TestProcessCBZ_ConvertsNonJPEGPNG(t *testing.T) {
 // TestProcessCBZ_ConvertDryRunSkipsMagick verifies that --dry-run detects pages
 // needing conversion but never invokes the converter and leaves the file alone.
 func TestProcessCBZ_ConvertDryRunSkipsMagick(t *testing.T) {
-	restore := convertImage
 	var calls int
-	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
+	stubConvert(t, func(context.Context, []byte) ([]byte, error) {
 		calls++
 		return portrait, nil
-	}
-	defer func() { convertImage = restore }()
+	})
 
 	path := makeCBZ(t, []zipEntry{
 		{"001.webp", fakeNonImage()},
@@ -123,13 +119,11 @@ func TestProcessCBZ_ConvertDryRunSkipsMagick(t *testing.T) {
 // run). --force reprocesses it, converting the leftover page to PNG without
 // adding a second blank.
 func TestProcessCBZ_ForceConvertsLeftoverNonPNG(t *testing.T) {
-	restore := convertImage
 	var calls int
-	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
+	stubConvert(t, func(context.Context, []byte) ([]byte, error) {
 		calls++
 		return portrait, nil
-	}
-	defer func() { convertImage = restore }()
+	})
 
 	path := makeCBZ(t, []zipEntry{
 		{"cover.png", portrait},
@@ -178,11 +172,9 @@ func TestProcessCBZ_ForceConvertsLeftoverNonPNG(t *testing.T) {
 // TestProcessCBZ_ConvertError propagates a converter failure as a fatal error
 // so the file is left untouched.
 func TestProcessCBZ_ConvertError(t *testing.T) {
-	restore := convertImage
-	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
+	stubConvert(t, func(context.Context, []byte) ([]byte, error) {
 		return nil, errConvert
-	}
-	defer func() { convertImage = restore }()
+	})
 
 	path := makeCBZ(t, []zipEntry{
 		{"001.webp", fakeNonImage()},

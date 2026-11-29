@@ -121,12 +121,10 @@ func TestMagickArgsNameCoder(t *testing.T) {
 // A dry run rejects an unconvertible page too, rather than previewing it as
 // converted to PNG.
 func TestProcessCBZ_DryRunRejectsSVG(t *testing.T) {
-	restore := convertImage
-	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
+	stubConvert(t, func(context.Context, []byte) ([]byte, error) {
 		t.Error("convertImage called in dry-run")
 		return portrait, nil
-	}
-	defer func() { convertImage = restore }()
+	})
 
 	path := makeCBZ(t, []zipEntry{
 		{"001.webp", []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},

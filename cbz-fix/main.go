@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -46,6 +47,10 @@ func main() {
 		fmt.Print(q)
 		line, err := stdinReader.ReadString('\n')
 		if err != nil {
+			// On Windows a Ctrl+C at the prompt ends the read with EOF.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return false, ctxErr
+			}
 			return false, err
 		}
 		s := strings.ToLower(strings.TrimSpace(line))
@@ -54,7 +59,7 @@ func main() {
 
 	t, err := run(ctx, dir, o, prompt)
 	if errors.Is(err, context.Canceled) {
-		printSummary("Interrupted", o, t)
+		printSummary(os.Stdout, "Interrupted", o, t)
 		os.Exit(130)
 	}
 	if err != nil {
@@ -62,26 +67,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	printSummary("Done", o, t)
+	printSummary(os.Stdout, "Done", o, t)
 	if o.check && (t.needsFix > 0 || t.renamed > 0 || t.errCount > 0) {
 		os.Exit(1)
 	}
 }
 
-func printSummary(label string, o options, t tally) {
+// printSummary writes the closing counts, headed by label.
+func printSummary(w io.Writer, label string, o options, t tally) {
 	switch {
 	case o.check:
-		fmt.Printf("\n%s — needs fixing: %d  renamed: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
+		fmt.Fprintf(w, "\n%s — needs fixing: %d  renamed: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
 	case o.dryRun:
-		fmt.Printf("\n%s — would process: %d  would rename: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
+		fmt.Fprintf(w, "\n%s — would process: %d  would rename: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
 	default:
-		fmt.Printf("\n%s — processed: %d  renamed: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
+		fmt.Fprintf(w, "\n%s — processed: %d  renamed: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
 	}
 }
 
 // interruptContext lasts the life of the process. The first Ctrl+C cancels it,
-// which abandons a conversion in progress and stops run before the next file;
-// a second Ctrl+C then kills the process.
+// and run stops at the next page or file; a second Ctrl+C kills the process.
 func interruptContext() context.Context {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	context.AfterFunc(ctx, func() {
@@ -91,14 +96,17 @@ func interruptContext() context.Context {
 	return ctx
 }
 
-// run processes every .cbz under dir. ctx is checked before each .cbz and
-// during page conversion; once it is cancelled, run returns ctx's error.
+// run processes every .cbz under dir. If ctx is cancelled it stops at the next
+// walk entry or page, and returns ctx's error even when nothing was left.
 func run(ctx context.Context, dir string, o options, prompt func(q string) (bool, error)) (tally, error) {
 	// --check implies dry-run
 	impliedDryRun := o.dryRun || o.check
 
 	var t tally
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if err != nil {
 			return err
 		}
@@ -110,9 +118,6 @@ func run(ctx context.Context, dir string, o options, prompt func(q string) (bool
 		}
 		if !strings.EqualFold(filepath.Ext(path), ".cbz") {
 			return nil
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
 		}
 
 		// A .cbz that is really a RAR/7z/ACE/tar archive can't be processed as
@@ -159,9 +164,9 @@ func run(ctx context.Context, dir string, o options, prompt func(q string) (bool
 			skipped, processErr = processCBZ(ctx, path, impliedDryRun, o.verbose, o.noBlank, !o.backup, o.force)
 		}
 		if processErr != nil {
-			// A file the interrupt cut short has not failed: it is left as it was.
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
+			// A file the interrupt stopped part-way has not failed: it is left as it was.
+			if errors.Is(processErr, context.Canceled) {
+				return processErr
 			}
 			if o.check {
 				fmt.Printf("%s\n", path)
@@ -176,5 +181,8 @@ func run(ctx context.Context, dir string, o options, prompt func(q string) (bool
 		}
 		return nil
 	})
+	if err == nil {
+		err = ctx.Err()
+	}
 	return t, err
 }
