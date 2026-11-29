@@ -54,7 +54,7 @@ func main() {
 
 	t, err := run(ctx, dir, o, prompt)
 	if errors.Is(err, context.Canceled) {
-		fmt.Fprintln(os.Stderr, "interrupted")
+		printSummary("Interrupted", o, t)
 		os.Exit(130)
 	}
 	if err != nil {
@@ -62,41 +62,43 @@ func main() {
 		os.Exit(1)
 	}
 
+	printSummary("Done", o, t)
+	if o.check && (t.needsFix > 0 || t.renamed > 0 || t.errCount > 0) {
+		os.Exit(1)
+	}
+}
+
+func printSummary(label string, o options, t tally) {
 	switch {
 	case o.check:
-		fmt.Printf("\nDone — needs fixing: %d  renamed: %d  errors: %d\n", t.needsFix, t.renamed, t.errCount)
-		if t.needsFix > 0 || t.renamed > 0 || t.errCount > 0 {
-			os.Exit(1)
-		}
+		fmt.Printf("\n%s — needs fixing: %d  renamed: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
 	case o.dryRun:
-		fmt.Printf("\nDone — would process: %d  would rename: %d  errors: %d\n", t.needsFix, t.renamed, t.errCount)
+		fmt.Printf("\n%s — would process: %d  would rename: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
 	default:
-		fmt.Printf("\nDone — processed: %d  renamed: %d  errors: %d\n", t.needsFix, t.renamed, t.errCount)
+		fmt.Printf("\n%s — processed: %d  renamed: %d  errors: %d\n", label, t.needsFix, t.renamed, t.errCount)
 	}
 }
 
 // interruptContext lasts the life of the process. The first Ctrl+C cancels it,
-// so run stops after the file it is on; a second kills the process as usual.
+// which abandons a conversion in progress and stops run before the next file;
+// a second Ctrl+C then kills the process.
 func interruptContext() context.Context {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	context.AfterFunc(ctx, func() {
 		stop()
-		fmt.Fprintln(os.Stderr, "\ninterrupted: stopping after the current file (Ctrl+C again to quit now)")
+		fmt.Fprintln(os.Stderr, "\ninterrupted: stopping (Ctrl+C again to quit now)")
 	})
 	return ctx
 }
 
-// run processes every .cbz under dir. Once ctx is cancelled it processes no
-// further files and returns ctx's error.
+// run processes every .cbz under dir. ctx is checked before each .cbz and
+// during page conversion; once it is cancelled, run returns ctx's error.
 func run(ctx context.Context, dir string, o options, prompt func(q string) (bool, error)) (tally, error) {
 	// --check implies dry-run
 	impliedDryRun := o.dryRun || o.check
 
 	var t tally
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
 		if err != nil {
 			return err
 		}
@@ -108,6 +110,9 @@ func run(ctx context.Context, dir string, o options, prompt func(q string) (bool
 		}
 		if !strings.EqualFold(filepath.Ext(path), ".cbz") {
 			return nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 
 		// A .cbz that is really a RAR/7z/ACE/tar archive can't be processed as
@@ -154,9 +159,9 @@ func run(ctx context.Context, dir string, o options, prompt func(q string) (bool
 			skipped, processErr = processCBZ(ctx, path, impliedDryRun, o.verbose, o.noBlank, !o.backup, o.force)
 		}
 		if processErr != nil {
-			// A conversion the interrupt cut short is not a failure of this file.
-			if errors.Is(processErr, context.Canceled) {
-				return processErr
+			// A file the interrupt cut short has not failed: it is left as it was.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
 			}
 			if o.check {
 				fmt.Printf("%s\n", path)

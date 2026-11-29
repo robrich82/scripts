@@ -39,14 +39,12 @@ func magickToPNG(ctx context.Context, src []byte) ([]byte, error) {
 		return nil, fmt.Errorf("ImageMagick %q not found on PATH: %w", magickBin, err)
 	}
 	cmd := exec.CommandContext(ctx, magickBin, magickArgs(coder)...)
+	ownProcessGroup(cmd)
 	cmd.Stdin = bytes.NewReader(src)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("magick: %w: %s", err, msg)
 		}

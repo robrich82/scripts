@@ -144,7 +144,7 @@ cbz-fix --update-cover  # replace in-archive cover with a higher-res cover.jpg s
 Done — processed: 2  errors: 0
 ```
 
-Ctrl+C stops after the current file, leaving a file it cut short as it was, and exits 130. A second Ctrl+C quits at once.
+Ctrl+C stops the run before the next file, prints the summary so far and exits 130. A file whose page conversion it interrupts is left as it was. A second Ctrl+C quits at once, which can leave a `cbzfix-*.tmp` beside the comic being written.
 
 ---
 
