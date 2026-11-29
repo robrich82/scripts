@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/bodgit/sevenzip"
@@ -212,10 +213,8 @@ func newZipCryptoReader(r io.Reader, password string, checks []byte) (*zipCrypto
 	if _, err := io.ReadFull(z, hdr[:]); err != nil {
 		return nil, fmt.Errorf("reading encryption header: %w", err)
 	}
-	for _, c := range checks {
-		if hdr[11] == c {
-			return z, nil
-		}
+	if slices.Contains(checks, hdr[11]) {
+		return z, nil
 	}
 	return nil, passwordErr(password, errors.New("encryption header check failed"))
 }

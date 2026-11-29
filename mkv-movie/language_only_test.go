@@ -91,7 +91,7 @@ func reloaded(t *testing.T, cache *MovieRatingCache) *MovieRatingCache {
 func TestLanguageOnly_SetsEveryCachedMovie(t *testing.T) {
 	cache := languageCache(t, map[string]string{"Spirited Away (2001).mkv": "129", "Coco (2017).mkv": "354912"})
 	tmdb := &moviesTMDB{details: map[string]MovieDetails{"129": spiritedDetails, "354912": cocoDetails}}
-	plex := &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}, changed: true}
+	plex := &langPlex{tmdbRatingKey: "10", changed: true}
 
 	stats, out := languageOnlyRun(t, tmdb, plex, cache, nil, false)
 
@@ -126,7 +126,7 @@ func TestLanguageOnly_OverwriteStreams(t *testing.T) {
 	cache := languageCache(t, map[string]string{"Coco (2017).mkv": "354912"})
 	cache.SetStreamsApplied("354912", "en")
 	tmdb := &moviesTMDB{details: map[string]MovieDetails{"354912": cocoDetails}}
-	plex := &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}}
+	plex := &langPlex{tmdbRatingKey: "10"}
 
 	stats, out := languageOnlyRun(t, tmdb, plex, cache, nil, true)
 
@@ -144,7 +144,7 @@ func TestLanguageOnly_OverwriteStreams(t *testing.T) {
 func TestLanguageOnly_ManualDataLanguage(t *testing.T) {
 	cache := languageCache(t, map[string]string{"Spirited Away (2001).mkv": "129", "Spirited Away (2001) Remastered.mkv": "129"})
 	tmdb := &moviesTMDB{details: map[string]MovieDetails{"129": spiritedDetails}}
-	plex := &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}, changed: true}
+	plex := &langPlex{tmdbRatingKey: "10", changed: true}
 	deband := true
 	manual := map[string]MovieManualEntry{
 		"Spirited Away (2001)":            {Deband: &deband},
@@ -172,7 +172,7 @@ func TestLanguageOnly_ManualDataLanguage(t *testing.T) {
 func TestLanguageOnly_ManualDataMergedPerKey(t *testing.T) {
 	cache := languageCache(t, map[string]string{"Spirited Away (2001).mkv": "129", "Spirited Away (2001) Remastered.mkv": "129"})
 	tmdb := &moviesTMDB{details: map[string]MovieDetails{"129": spiritedDetails}}
-	plex := &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}, changed: true, streamErr: fmt.Errorf("%w: en, key 10", ErrPlexNoAudioStream)}
+	plex := &langPlex{tmdbRatingKey: "10", changed: true, streamErr: fmt.Errorf("%w: en, key 10", ErrPlexNoAudioStream)}
 	manual := map[string]MovieManualEntry{
 		"Spirited Away (2001)":            {AltLanguage: "ja"},
 		"Spirited Away (2001) Remastered": {Language: "en", AltLanguage: "fr", Alt2Language: "de"},
@@ -201,7 +201,7 @@ func TestLanguageOnly_EmptyTMDBIDSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	tmdb := &moviesTMDB{}
-	plex := &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}}
+	plex := &langPlex{tmdbRatingKey: "10"}
 
 	stats, _ := languageOnlyRun(t, tmdb, plex, cache, nil, false)
 
@@ -244,10 +244,10 @@ func TestLanguageOnly_Failures(t *testing.T) {
 		wantLine string
 		wantHint string
 	}{
-		{"TMDB details", errors.New("timeout"), &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}}, "[ERR]     Coco (2017): TMDB details: timeout\n", ""},
-		{"Plex lookup", nil, &langPlex{fakePlexMovieClient: fakePlexMovieClient{findTMDBErr: errors.New("status 500")}}, "[ERR]     Coco (2017) (failed: Plex lookup)\n", "Plex lookup failed – streams not set: status 500"},
+		{"TMDB details", errors.New("timeout"), &langPlex{tmdbRatingKey: "10"}, "[ERR]     Coco (2017): TMDB details: timeout\n", ""},
+		{"Plex lookup", nil, &langPlex{findTMDBErr: errors.New("status 500")}, "[ERR]     Coco (2017) (failed: Plex lookup)\n", "Plex lookup failed – streams not set: status 500"},
 		// The hint names the file whose entry set the language, not the first.
-		{"no audio track", nil, &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}, streamErr: fmt.Errorf("%w: ko, key 10", ErrPlexNoAudioStream)}, "[ERR]     Coco (2017) (failed: Plex streams)\n", `Set "language" for "Coco (2017) Korean dub" in manual_data.json`},
+		{"no audio track", nil, &langPlex{tmdbRatingKey: "10", streamErr: fmt.Errorf("%w: ko, key 10", ErrPlexNoAudioStream)}, "[ERR]     Coco (2017) (failed: Plex streams)\n", `Set "language" for "Coco (2017) Korean dub" in manual_data.json`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cache := languageCache(t, map[string]string{"Coco (2017).mkv": "354912", "Coco (2017) Korean dub.mkv": "354912", "Spirited Away (2001).mkv": "129"})
@@ -283,7 +283,7 @@ func TestLanguageOnly_Failures(t *testing.T) {
 func TestLanguageOnly_NoLanguage(t *testing.T) {
 	cache := languageCache(t, map[string]string{"Coco (2017).mkv": "354912"})
 	tmdb := &moviesTMDB{details: map[string]MovieDetails{"354912": {Title: "Coco"}}}
-	plex := &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}}
+	plex := &langPlex{tmdbRatingKey: "10"}
 
 	stats, out := languageOnlyRun(t, tmdb, plex, cache, nil, false)
 
@@ -300,7 +300,7 @@ func TestLanguageOnly_NoLanguage(t *testing.T) {
 func TestLanguageOnly_AltAccounts_RetryOnlyFailed(t *testing.T) {
 	cache := languageCache(t, map[string]string{"Coco (2017).mkv": "354912"})
 	tmdb := &moviesTMDB{details: map[string]MovieDetails{"354912": cocoDetails}}
-	primary := &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}}
+	primary := &langPlex{tmdbRatingKey: "10"}
 	plex := newMultiPlexMovieClient(primary, namedPlexMovieClient{name: altAccount, client: failingAlt()})
 
 	stats, out := languageOnlyRun(t, tmdb, plex, cache, nil, false)
@@ -381,7 +381,7 @@ func TestLanguageOnly_NameOrder(t *testing.T) {
 		files[n+".mkv"] = id
 		details[id] = MovieDetails{Title: n, ReleaseDate: "2000-01-01", OriginalLanguage: string(rune('a'+i)) + "x"}
 	}
-	plex := &langPlex{fakePlexMovieClient: fakePlexMovieClient{tmdbRatingKey: "10"}, changed: true}
+	plex := &langPlex{tmdbRatingKey: "10", changed: true}
 
 	languageOnlyRun(t, &moviesTMDB{details: details}, plex, languageCache(t, files), nil, false)
 

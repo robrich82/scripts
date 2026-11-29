@@ -681,7 +681,7 @@ func (p *Processor) applyMKV(filePath, title, summary, tmdbID, dateStr, stampDat
 
 	// Update filesystem timestamps to the episode air date.
 	if stampDate != "" {
-		datePart := strings.SplitN(stampDate, "T", 2)[0]
+		datePart, _, _ := strings.Cut(stampDate, "T")
 		dt, err := time.ParseInLocation("2006-01-02", datePart, time.Local)
 		if err != nil {
 			fmt.Printf("  [!] Air date %q can't be read; timestamps not set: %v\n", stampDate, err)

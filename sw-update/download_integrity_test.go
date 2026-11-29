@@ -40,8 +40,7 @@ func plainServer(t *testing.T, calls *int) *httptest.Server {
 
 func assertInsecure(t *testing.T, err error, dir string, plainCalls int) {
 	t.Helper()
-	var insecure *insecureURLError
-	if !errors.As(err, &insecure) {
+	if _, ok := errors.AsType[*insecureURLError](err); !ok {
 		t.Errorf("err = %v, want an insecureURLError", err)
 	}
 	if plainCalls != 0 {
@@ -137,8 +136,7 @@ func TestDownloadAssetVerifiesGitHubDigest(t *testing.T) {
 		served, calls = "MZ tampered", 0
 		dir := t.TempDir()
 		_, err := downloadAsset(assets[0], dir, "")
-		var mismatch *sha256MismatchError
-		if !errors.As(err, &mismatch) {
+		if _, ok := errors.AsType[*sha256MismatchError](err); !ok {
 			t.Fatalf("err = %v, want a sha256MismatchError", err)
 		}
 		if calls != 1 {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -198,8 +199,7 @@ func removeElements(tagsXML string, drop func(fileLevel bool, e simpleEl) bool) 
 		fileLevel := isFileLevelTag(block)
 		spans := topLevelSimples(block)
 		kept := len(spans)
-		for i := len(spans) - 1; i >= 0; i-- {
-			s := spans[i]
+		for _, s := range slices.Backward(spans) {
 			if drop(fileLevel, parseSimple(block[s[0]:s[1]])) {
 				block = strings.TrimRight(block[:s[0]], " \t\r\n") + block[s[1]:]
 				kept--

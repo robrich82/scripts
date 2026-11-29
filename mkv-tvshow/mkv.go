@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -98,8 +99,7 @@ func (r *realMKVRunner) Apply(filePath string, extraArgs []string) (string, int,
 	// exec.Command returns an *exec.ExitError for non-zero exits; that is not an
 	// "exec error" for our purposes — the caller inspects rc and combined.
 	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
 			return combined, rc, err
 		}
 	}
@@ -345,8 +345,7 @@ func removeElements(tagsXML string, drop func(fileLevel bool, e simpleEl) bool) 
 		fileLevel := isFileLevelTag(block)
 		spans := topLevelSimples(block)
 		kept := len(spans)
-		for i := len(spans) - 1; i >= 0; i-- {
-			s := spans[i]
+		for _, s := range slices.Backward(spans) {
 			if drop(fileLevel, parseSimple(block[s[0]:s[1]])) {
 				block = strings.TrimRight(block[:s[0]], " \t\r\n") + block[s[1]:]
 				kept--
@@ -491,8 +490,8 @@ func buildTagXML(summary, tmdbID, dateStr string, rating NZRating, deband bool) 
 	var elements []string
 
 	if dateStr != "" {
-		datePart := strings.SplitN(dateStr, "T", 2)[0]
-		yearPart := strings.SplitN(dateStr, "-", 2)[0]
+		datePart, _, _ := strings.Cut(dateStr, "T")
+		yearPart, _, _ := strings.Cut(dateStr, "-")
 		elements = append(elements,
 			fmt.Sprintf("<Simple><Name>DATE</Name><String>%s</String></Simple>", datePart),
 			fmt.Sprintf("<Simple><Name>YEAR</Name><String>%s</String></Simple>", yearPart),

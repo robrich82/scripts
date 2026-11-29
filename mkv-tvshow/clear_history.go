@@ -601,8 +601,7 @@ func deleteEach[E any](out io.Writer, where string, entries []E, id func(E) stri
 			continue
 		}
 		res.failed = append(res.failed, id(e))
-		var u *unconfirmedError
-		if errors.As(err, &u) {
+		if u, ok := errors.AsType[*unconfirmedError](err); ok {
 			res.unconfirmed[id(e)] = true
 			if !u.cut {
 				fmt.Fprintf(out, "  unconfirmed: %s: %v\n", describe(e), err)

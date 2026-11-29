@@ -72,8 +72,8 @@ func (t *tmdbMovieSource) FetchRating(key, title string) (NZRating, error) {
 		tmdbID = key
 	} else {
 		// key is "title:YEAR" — extract year for the search.
-		if idx := strings.LastIndex(key, ":"); idx >= 0 {
-			year = key[idx+1:]
+		if _, after, ok := strings.CutLast(key, ":"); ok {
+			year = after
 		}
 		var err error
 		tmdbID, err = t.searchMovie(title, year)
@@ -352,8 +352,7 @@ var apiKeyParam = regexp.MustCompile(`(?i)(api_key=)[^&#\s"]*`)
 // redactAPIKey replaces the api_key value in a *url.Error with REDACTED, since
 // its message otherwise prints the whole request URL, key included.
 func redactAPIKey(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
 		ue.URL = apiKeyParam.ReplaceAllString(ue.URL, "${1}REDACTED")
 	}
 	return err

@@ -124,12 +124,10 @@ var beforeFinalSave = func() { time.Sleep(time.Second) }
 // withoutPaths drops the file names a failed save's error carries (the temp
 // file, and the cache a rename targets): the message names the cache already.
 func withoutPaths(err error) error {
-	var linkErr *os.LinkError
-	if errors.As(err, &linkErr) {
+	if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
 		return linkErr.Err
 	}
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		return pathErr.Err
 	}
 	return err
