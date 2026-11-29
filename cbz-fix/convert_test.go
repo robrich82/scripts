@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"testing"
 )
@@ -39,7 +40,7 @@ func TestIsJPEGorPNG(t *testing.T) {
 func TestProcessCBZ_ConvertsNonJPEGPNG(t *testing.T) {
 	restore := convertImage
 	var calls int
-	convertImage = func(src []byte) ([]byte, error) {
+	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
 		calls++
 		return portrait, nil // 100x200 PNG
 	}
@@ -51,7 +52,7 @@ func TestProcessCBZ_ConvertsNonJPEGPNG(t *testing.T) {
 		{"003.png", portrait},        // already PNG, raw-copied
 	})
 
-	if _, err := processCBZ(path, false, false, false, true, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, true, false); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 	if calls != 2 {
@@ -90,7 +91,7 @@ func TestProcessCBZ_ConvertsNonJPEGPNG(t *testing.T) {
 func TestProcessCBZ_ConvertDryRunSkipsMagick(t *testing.T) {
 	restore := convertImage
 	var calls int
-	convertImage = func(src []byte) ([]byte, error) {
+	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
 		calls++
 		return portrait, nil
 	}
@@ -102,7 +103,7 @@ func TestProcessCBZ_ConvertDryRunSkipsMagick(t *testing.T) {
 	})
 	before := readCBZNames(t, path)
 
-	skipped, err := processCBZ(path, true, false, false, true, false) // dry-run
+	skipped, err := processCBZ(t.Context(), path, true, false, false, true, false) // dry-run
 	if err != nil {
 		t.Fatalf("processCBZ dry-run: %v", err)
 	}
@@ -124,7 +125,7 @@ func TestProcessCBZ_ConvertDryRunSkipsMagick(t *testing.T) {
 func TestProcessCBZ_ForceConvertsLeftoverNonPNG(t *testing.T) {
 	restore := convertImage
 	var calls int
-	convertImage = func(src []byte) ([]byte, error) {
+	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
 		calls++
 		return portrait, nil
 	}
@@ -137,7 +138,7 @@ func TestProcessCBZ_ForceConvertsLeftoverNonPNG(t *testing.T) {
 	})
 
 	// Without --force it would be skipped.
-	skipped, err := processCBZ(path, false, false, false, true, false)
+	skipped, err := processCBZ(t.Context(), path, false, false, false, true, false)
 	if err != nil {
 		t.Fatalf("processCBZ (no force): %v", err)
 	}
@@ -149,7 +150,7 @@ func TestProcessCBZ_ForceConvertsLeftoverNonPNG(t *testing.T) {
 	}
 
 	// With --force the leftover page is converted; no second blank is added.
-	skipped, err = processCBZ(path, false, false, false, true, true)
+	skipped, err = processCBZ(t.Context(), path, false, false, false, true, true)
 	if err != nil {
 		t.Fatalf("processCBZ (force): %v", err)
 	}
@@ -178,7 +179,7 @@ func TestProcessCBZ_ForceConvertsLeftoverNonPNG(t *testing.T) {
 // so the file is left untouched.
 func TestProcessCBZ_ConvertError(t *testing.T) {
 	restore := convertImage
-	convertImage = func(src []byte) ([]byte, error) {
+	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
 		return nil, errConvert
 	}
 	defer func() { convertImage = restore }()
@@ -188,7 +189,7 @@ func TestProcessCBZ_ConvertError(t *testing.T) {
 		{"002.png", portrait},
 	})
 
-	if _, err := processCBZ(path, false, false, false, true, false); err == nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, true, false); err == nil {
 		t.Fatal("expected error when conversion fails, got nil")
 	}
 }

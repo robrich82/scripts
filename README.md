@@ -144,6 +144,8 @@ cbz-fix --update-cover  # replace in-archive cover with a higher-res cover.jpg s
 Done — processed: 2  errors: 0
 ```
 
+Ctrl+C stops after the current file, leaving a file it cut short as it was, and exits 130. A second Ctrl+C quits at once.
+
 ---
 
 ## mkv-audit

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image/png"
 	"os"
 	"os/exec"
@@ -69,7 +70,7 @@ func TestProcessCBZ_RejectsSVGDisguisedAsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = processCBZ(path, false, false, false, true, false)
+	_, err = processCBZ(t.Context(), path, false, false, false, true, false)
 	if err == nil || !strings.Contains(err.Error(), "unrecognised image format") {
 		t.Fatalf("processCBZ error = %v, want unrecognised image format", err)
 	}
@@ -86,14 +87,14 @@ func TestMagickToPNG_RealFormats(t *testing.T) {
 	}
 	for _, format := range []string{"gif", "webp", "bmp", "tiff", "jxl", "avif", "heic", "jp2", "j2k"} {
 		t.Run(format, func(t *testing.T) {
-			src, err := exec.Command(magickBin, "-size", "8x6", "xc:red", format+":-").Output()
+			src, err := exec.CommandContext(t.Context(), magickBin, "-size", "8x6", "xc:red", format+":-").Output()
 			if err != nil || len(src) == 0 {
 				t.Skipf("this ImageMagick can't encode %s: %v", format, err)
 			}
 			if got := imageCoder(src); got != format {
 				t.Fatalf("imageCoder = %q, want %q", got, format)
 			}
-			out, err := magickToPNG(src)
+			out, err := magickToPNG(t.Context(), src)
 			if err != nil {
 				t.Fatalf("magickToPNG: %v", err)
 			}
@@ -121,7 +122,7 @@ func TestMagickArgsNameCoder(t *testing.T) {
 // converted to PNG.
 func TestProcessCBZ_DryRunRejectsSVG(t *testing.T) {
 	restore := convertImage
-	convertImage = func(src []byte) ([]byte, error) {
+	convertImage = func(_ context.Context, src []byte) ([]byte, error) {
 		t.Error("convertImage called in dry-run")
 		return portrait, nil
 	}
@@ -131,7 +132,7 @@ func TestProcessCBZ_DryRunRejectsSVG(t *testing.T) {
 		{"001.webp", []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
 		{"002.png", portrait},
 	})
-	_, err := processCBZ(path, true, false, false, true, false)
+	_, err := processCBZ(t.Context(), path, true, false, false, true, false)
 	if err == nil || !strings.Contains(err.Error(), "unrecognised image format") {
 		t.Fatalf("processCBZ dry-run error = %v, want unrecognised image format", err)
 	}

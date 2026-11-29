@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -55,7 +56,7 @@ type pageInfo struct {
 // (e.g. to convert leftover non-PNG pages). A blank page is still inserted for
 // those files unless one is already there, so a file first processed with
 // --no-blank can be fixed up later.
-func processCBZ(path string, dryRun, verbose, noBlank, noBackup, force bool) (skipped bool, err error) {
+func processCBZ(ctx context.Context, path string, dryRun, verbose, noBlank, noBackup, force bool) (skipped bool, err error) {
 	zr, err := zip.OpenReader(path)
 	if err != nil {
 		return false, fmt.Errorf("open: %w", err)
@@ -166,7 +167,7 @@ func processCBZ(path string, dryRun, verbose, noBlank, noBackup, force bool) (sk
 			zr.Close()
 			return false, fmt.Errorf("read %s: %w", f.Name, err)
 		}
-		png, err := convertImage(data)
+		png, err := convertImage(ctx, data)
 		if err != nil {
 			zr.Close()
 			return false, fmt.Errorf("convert %s to PNG: %w", f.Name, err)

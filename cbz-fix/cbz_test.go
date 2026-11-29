@@ -159,7 +159,7 @@ func TestProcessCBZ_BasicRename(t *testing.T) {
 		{"003.png", portrait},
 	})
 
-	if _, err := processCBZ(path, false, false, false, true, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, true, false); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 
@@ -196,7 +196,7 @@ func TestProcessCBZ_BlankIsWhite(t *testing.T) {
 		{"002.png", portrait},
 	})
 
-	if _, err := processCBZ(path, false, false, false, true, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, true, false); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 
@@ -226,7 +226,7 @@ func TestProcessCBZ_DoublePageSkipped(t *testing.T) {
 		{"003.png", portrait},  // first non-double page
 	})
 
-	if _, err := processCBZ(path, false, false, false, true, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, true, false); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 
@@ -277,7 +277,7 @@ func TestProcessCBZ_ComicInfoUpdated(t *testing.T) {
 		{"ComicInfo.xml", []byte(ci)},
 	})
 
-	if _, err := processCBZ(path, false, false, false, true, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, true, false); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 
@@ -312,7 +312,7 @@ func TestProcessCBZ_BackupCreated(t *testing.T) {
 		{"002.png", portrait},
 	})
 
-	if _, err := processCBZ(path, false, false, false, false, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, false, false); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 
@@ -331,7 +331,7 @@ func TestProcessCBZ_DryRun(t *testing.T) {
 	// Record original names.
 	before := readCBZNames(t, path)
 
-	if _, err := processCBZ(path, true, false, false, true, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, true, false, false, true, false); err != nil {
 		t.Fatalf("processCBZ dry-run: %v", err)
 	}
 
@@ -355,7 +355,7 @@ func TestProcessCBZ_Idempotent(t *testing.T) {
 
 	before := readCBZNames(t, path)
 
-	skipped, err := processCBZ(path, false, false, false, true, false)
+	skipped, err := processCBZ(t.Context(), path, false, false, false, true, false)
 	if err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
@@ -379,7 +379,7 @@ func TestProcessCBZ_ForceReprocesses(t *testing.T) {
 		{"p002.png", portrait},
 	})
 
-	skipped, err := processCBZ(path, false, false, false, true, true) // force
+	skipped, err := processCBZ(t.Context(), path, false, false, false, true, true) // force
 	if err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
@@ -409,7 +409,7 @@ func TestProcessCBZ_ForceAddsMissingBlank(t *testing.T) {
 		{"p002.png", portrait},
 	})
 
-	skipped, err := processCBZ(path, false, false, false, true, true) // force
+	skipped, err := processCBZ(t.Context(), path, false, false, false, true, true) // force
 	if err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
@@ -434,7 +434,7 @@ func TestProcessCBZ_ForceRespectsNoBlank(t *testing.T) {
 		{"p002.png", portrait},
 	})
 
-	if _, err := processCBZ(path, false, false, true, true, true); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, true, true, true); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 	if names := readCBZNames(t, path); containsEntry(names, "p003.png") {
@@ -1104,7 +1104,7 @@ func TestProcessCBZ_KFXOrdering(t *testing.T) {
 	// HTML chain: img_c → img_a → img_b (all portrait → blank inserted after cover).
 	path := makeKFXCBZ(t, []string{"img_c", "img_a", "img_b"})
 
-	if _, err := processCBZ(path, false, false, false, true, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, true, false); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 
@@ -1160,7 +1160,7 @@ func TestProcessCBZ_NeedsFixing(t *testing.T) {
 		{"002.png", portrait},
 	})
 
-	skipped, err := processCBZ(path, true, false, false, true, false) // dry-run
+	skipped, err := processCBZ(t.Context(), path, true, false, false, true, false) // dry-run
 	if err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
@@ -1178,7 +1178,7 @@ func TestProcessCBZ_SubdirImages(t *testing.T) {
 		{"Comic Name/003.png", portrait},
 	})
 
-	if _, err := processCBZ(path, false, false, false, true, false); err != nil {
+	if _, err := processCBZ(t.Context(), path, false, false, false, true, false); err != nil {
 		t.Fatalf("processCBZ: %v", err)
 	}
 
