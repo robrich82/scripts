@@ -3,49 +3,38 @@ package main
 import (
 	"context"
 	"os/exec"
-	"time"
 )
 
-// childKey keys the context that command's children run under.
-type childKey struct{}
+// killKey keys the context that kills command's processes.
+type killKey struct{}
 
-// withChildContext returns ctx carrying child, the context command's children
-// run under: cancelling ctx alone lets them finish, cancelling child kills them.
-func withChildContext(ctx, child context.Context) context.Context {
-	return context.WithValue(ctx, childKey{}, child)
+// withKill returns ctx carrying kill: cancelling ctx alone lets command's
+// processes finish, and cancelling kill kills them.
+func withKill(ctx, kill context.Context) context.Context {
+	return context.WithValue(ctx, killKey{}, kill)
 }
 
-// childContext is the context withChildContext stored in ctx, or one that is
-// never cancelled.
-func childContext(ctx context.Context) context.Context {
-	if c, ok := ctx.Value(childKey{}).(context.Context); ok {
-		return c
+// killContext is the context withKill stored in ctx, or one never cancelled.
+func killContext(ctx context.Context) context.Context {
+	if kill, ok := ctx.Value(killKey{}).(context.Context); ok {
+		return kill
 	}
 	return context.WithoutCancel(ctx)
 }
 
-// childWaitDelay bounds Wait on a killed child whose pipes a grandchild holds.
-const childWaitDelay = 5 * time.Second
-
 // command returns a Cmd for name that the console's Ctrl+C doesn't reach
-// (isolate). It runs to completion unless ctx's child context is cancelled,
-// which a second Ctrl+C does (interruptContext): a killed magick can leave its
-// spooled input in the temp dir, so the first Ctrl+C lets it finish.
+// (isolate) and that only ctx's kill context kills.
 func command(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(childContext(ctx), name, args...)
-	cmd.WaitDelay = childWaitDelay
+	cmd := exec.CommandContext(killContext(ctx), name, args...)
 	isolate(cmd)
 	return cmd
 }
 
-// runCommand runs cmd. A failure once ctx's child context is cancelled reports
-// that context's error, since the child's exit status is then the kill's.
-func runCommand(ctx context.Context, cmd *exec.Cmd) error {
-	err := cmd.Run()
-	if err != nil {
-		if ctxErr := childContext(ctx).Err(); ctxErr != nil {
-			return ctxErr
-		}
+// commandErr is err from running a command, or the kill context's error once
+// that is cancelled, since the command's exit status is then the kill's.
+func commandErr(ctx context.Context, err error) error {
+	if killErr := killContext(ctx).Err(); err != nil && killErr != nil {
+		return killErr
 	}
 	return err
 }

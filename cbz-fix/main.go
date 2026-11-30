@@ -91,19 +91,18 @@ func newPrompt(ctx context.Context, r io.Reader, w io.Writer) func(q string) (bo
 			return false, ctx.Err()
 		case a = <-c:
 		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return false, ctxErr
+		// On Windows a Ctrl+C at the prompt ends the read with EOF, which can
+		// arrive before the signal does. Waiting for it is best-effort.
+		if errors.Is(a.err, io.EOF) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(eofGrace):
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
 		}
 		if a.err != nil {
-			// On Windows a Ctrl+C at the prompt ends the read with EOF, which
-			// can arrive before the signal does. Waiting for it is best-effort.
-			if errors.Is(a.err, io.EOF) {
-				select {
-				case <-ctx.Done():
-					return false, ctx.Err()
-				case <-time.After(eofGrace):
-				}
-			}
 			return false, fmt.Errorf("read answer from stdin: %w", a.err)
 		}
 		s := strings.ToLower(strings.TrimSpace(a.line))
@@ -124,56 +123,63 @@ func printSummary(w io.Writer, label string, o options, t tally) {
 }
 
 // interruptContext returns a context the first Ctrl+C cancels, so run stops
-// at the next page or file. The second also kills the conversion in progress
-// (see command), and the third quits at once.
+// at the next page or file. The second also kills any conversion in progress
+// (see command), and the third quits at once. A quit signal does the first
+// two at once.
 func interruptContext() context.Context {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-	ctx, interrupt := newInterruptContext(os.Stderr)
-	go func() {
-		<-sig
-		interrupt()
-		<-sig
-		signal.Stop(sig)
-		interrupt()
-	}()
+	ctx, stop, kill := newInterruptContext()
+	interrupts := make(chan os.Signal, 2)
+	signal.Notify(interrupts, os.Interrupt)
+	quits := make(chan os.Signal, 1)
+	if len(quitSignals) > 0 { // Notify with no signals relays them all
+		signal.Notify(quits, quitSignals...)
+	}
+	go watchSignals(os.Stderr, interrupts, quits, stop, kill, func() { signal.Stop(interrupts) })
 	return ctx
 }
 
-// newInterruptContext returns ctx and interrupt. interrupt's first call
-// cancels ctx, and its second cancels ctx's child context, telling w each time.
-// It is not safe for concurrent use.
-func newInterruptContext(w io.Writer) (ctx context.Context, interrupt func()) {
-	child, kill := context.WithCancel(context.Background())
-	ctx, stop := context.WithCancel(withChildContext(context.Background(), child))
-	calls := 0
-	return ctx, func() {
-		calls++
-		switch calls {
-		case 1:
-			fmt.Fprintln(w, "\ninterrupted: stopping after the current page (Ctrl+C again to stop sooner)")
-			stop()
-		case 2:
-			fmt.Fprintln(w, "\ninterrupted: killing the conversion in progress (Ctrl+C again to quit at once)")
-			kill()
-		}
+// newInterruptContext returns ctx, stop, which cancels it, and kill, which
+// cancels its kill context.
+func newInterruptContext() (ctx context.Context, stop, kill context.CancelFunc) {
+	killCtx, kill := context.WithCancel(context.Background())
+	ctx, stop = context.WithCancel(withKill(context.Background(), killCtx))
+	return ctx, stop, kill
+}
+
+// watchSignals calls stop on the first interrupt, and kill then restore on the
+// second, so a third gets the default handling. A quit calls stop and kill.
+func watchSignals(w io.Writer, interrupts, quits <-chan os.Signal, stop, kill, restore func()) {
+	select {
+	case <-interrupts:
+		stop()
+		fmt.Fprintln(w, "\ninterrupted: stopping before the next page or file (Ctrl+C again to stop sooner)")
+	case <-quits:
+		stop()
+		kill()
+		return
 	}
+	select {
+	case <-interrupts:
+	case <-quits:
+	}
+	kill()
+	restore()
+	fmt.Fprintln(w, "\ninterrupted: stopping any conversion in progress (Ctrl+C again to quit at once)")
 }
 
 // run processes every .cbz under dir. Once ctx is cancelled it stops at the
-// next page or walk entry and returns ctx's error, also when the cancel came
-// during the last file.
+// next page or walk entry and returns ctx's error.
 func run(ctx context.Context, dir string, o options, prompt func(q string) (bool, error)) (tally, error) {
 	// --check implies dry-run
 	impliedDryRun := o.dryRun || o.check
 
 	var t tally
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
 		if err != nil {
 			return err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 		if d.IsDir() {
 			if isHiddenDir(d.Name(), path) {
@@ -249,7 +255,7 @@ func run(ctx context.Context, dir string, o options, prompt func(q string) (bool
 		}
 		return nil
 	})
-	if err == nil {
+	if err == nil { // a cancel during the last file
 		err = ctx.Err()
 	}
 	return t, err

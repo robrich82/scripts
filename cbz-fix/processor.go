@@ -162,7 +162,7 @@ func processCBZ(ctx context.Context, path string, dryRun, verbose, noBlank, noBa
 		if dryRun {
 			continue
 		}
-		// An interrupt stops between pages; magick finishes the page it is on.
+		// An interrupt stops between pages; a second one also kills magick.
 		if err := ctx.Err(); err != nil {
 			zr.Close()
 			return false, err
