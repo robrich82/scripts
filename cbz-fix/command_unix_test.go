@@ -58,6 +58,11 @@ func init() {
 	// Before a stop, a write ends the process by SIGPIPE as usual.
 	helperModes["broken-pipe-idle"] = func() {
 		interruptContext()
+		// The ready file shows the death below isn't TestMain's write about an
+		// unknown mode, which a broken pipe ends the same way.
+		if err := os.WriteFile(os.Getenv(readyEnv), nil, 0o600); err != nil {
+			failHelper("write ready file:", err)
+		}
 		fmt.Println("x")
 		failHelper("survived a write to a broken pipe")
 	}
@@ -119,10 +124,10 @@ func waitFor(ctx context.Context, done string) {
 	}
 }
 
-// quitTwice sends sig, then sends it five more times once the kill is
-// requested (a closed terminal sends SIGHUP twice), and checks they are
-// absorbed and Ctrl+C then quits. The repeats cover the moment watchSignals
-// restores the default handling.
+// quitTwice sends sig, then repeats it once the kill is requested (a closed
+// terminal sends SIGHUP twice), and checks the repeats are absorbed and Ctrl+C
+// then quits. Repeating checks that restore, which runs just after the kill,
+// leaves the quit signals caught.
 func quitTwice(sig syscall.Signal) {
 	ctx := interruptContext()
 	raise(sig)
@@ -179,6 +184,9 @@ func TestInterruptContext(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), os.Args[0])
 			cmd.Env = append(os.Environ(), helperEnv+"="+tc.mode)
 			out, err := cmd.Output()
+			if cmd.ProcessState == nil {
+				t.Fatalf("start: %v", err)
+			}
 			var stderr []byte
 			if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 				stderr = ee.Stderr
@@ -222,12 +230,19 @@ func TestInterruptContext_BrokenPipe(t *testing.T) {
 			}
 			r.Close()
 			defer w.Close()
-			diag := filepath.Join(t.TempDir(), "diag")
+			dir := t.TempDir()
+			diag, readyFile := filepath.Join(dir, "diag"), filepath.Join(dir, "ready")
 			cmd := exec.CommandContext(t.Context(), os.Args[0])
-			cmd.Env = append(os.Environ(), helperEnv+"="+tc.mode, diagEnv+"="+diag)
+			cmd.Env = append(os.Environ(), helperEnv+"="+tc.mode, diagEnv+"="+diag, readyEnv+"="+readyFile)
 			cmd.Stdout, cmd.Stderr = w, w
 			err = cmd.Run()
+			if cmd.ProcessState == nil {
+				t.Fatalf("start: %v", err)
+			}
 			said, _ := os.ReadFile(diag)
+			if _, statErr := os.Stat(readyFile); tc.mode == "broken-pipe-idle" && statErr != nil {
+				t.Errorf("helper never reached its write (ended with %v)", err)
+			}
 			ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
 			if tc.diesBy == 0 && err != nil {
 				t.Errorf("ended with %v, want success (helper said %q)", err, said)

@@ -14,11 +14,11 @@ import (
 // progress (see command), and a third Ctrl+C quits at once. A quit signal does
 // the first two at once, after which Ctrl+C quits at once.
 //
-// Quit signals stay caught (restore stops only the interrupts), so once the
-// children are killed further ones are absorbed: a closed terminal sends a
+// Only the interrupts get their default handling back, so once the children
+// are killed further quit signals are absorbed: a closed terminal sends a
 // second SIGHUP, which would otherwise end cbz-fix before its children were
-// killed. Once stopping, cbz-fix also catches
-// pipeSignals, so a pipe reader that the same Ctrl+C ended can't end it.
+// killed. From the first stop or quit, cbz-fix also catches pipeSignals, so a
+// pipe reader that the same Ctrl+C ended can't end it.
 func interruptContext() context.Context {
 	ctx, cancel, kill := newInterruptContext()
 	interrupts := make(chan os.Signal, 2)
@@ -53,6 +53,7 @@ func newInterruptContext() (ctx context.Context, stop, kill context.CancelFunc) 
 
 // watchSignals calls stop on the first interrupt, and kill then restore on the
 // second, so a third Ctrl+C gets the default handling. A quit calls all three.
+// restore releases only the interrupts; quits stay caught.
 func watchSignals(w io.Writer, interrupts, quits <-chan os.Signal, stop, kill, restore func()) {
 	select {
 	case <-interrupts:
