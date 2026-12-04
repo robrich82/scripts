@@ -18,12 +18,18 @@ import (
 )
 
 func init() {
-	// mkvmerge stands in for mkvmerge: it answers --identify with one video
-	// track, and otherwise says it's ready and sleeps until killed.
+	// The mkvmerge helper mode stands in for mkvmerge: it answers --identify with one video
+	// track, and otherwise starts its -o file, says it's ready and sleeps until
+	// killed.
 	helperModes["mkvmerge"] = func() {
 		if slices.Contains(os.Args, "--identify") {
 			fmt.Println(`{"tracks":[{"id":0,"type":"video"}]}`)
 			return
+		}
+		if i := slices.Index(os.Args, "-o"); i >= 0 && i+1 < len(os.Args) {
+			if err := os.WriteFile(os.Args[i+1], []byte("partial"), 0o644); err != nil {
+				panic(err)
+			}
 		}
 		ready()
 		time.Sleep(time.Minute)
@@ -147,8 +153,9 @@ func TestFetchOrigins_InterruptAtPromptSavesNothing(t *testing.T) {
 func TestRunAll_KilledIdentifyIsNotAFailure(t *testing.T) {
 	dir, stateDir := t.TempDir(), t.TempDir()
 	makeMKVFile(t, dir, "a.mkv")
-	old := filepath.Join(dir, "old.mkv")
-	if err := saveFailedCache(stateDir, []string{old}); err != nil {
+	// a.mkv is read but killed; old.mkv is outside the scan.
+	old := []string{filepath.Join(dir, "a.mkv"), filepath.Join(t.TempDir(), "old.mkv")}
+	if err := saveFailedCache(stateDir, old); err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop, kill := newInterruptContext()
@@ -167,8 +174,8 @@ func TestRunAll_KilledIdentifyIsNotAFailure(t *testing.T) {
 	if stats.Failed != 0 || stats.Scanned != 0 {
 		t.Errorf("Failed = %d, Scanned = %d; want 0 and 0", stats.Failed, stats.Scanned)
 	}
-	if got := loadFailedCache(stateDir); !slices.Equal(got, []string{old}) {
-		t.Errorf("failure list = %v, want the untried %v", got, []string{old})
+	if got := loadFailedCache(stateDir); !slices.Equal(got, old) {
+		t.Errorf("failure list = %v, want the untried %v", got, old)
 	}
 }
 
@@ -181,12 +188,223 @@ func TestRunAll_NoEditAfterKill(t *testing.T) {
 	ident := &interruptingIdentifier{info: needsLangFix, at: 2, stop: func() { stop(); kill() }}
 	editor := &fakeEditor{}
 
-	stats, err := RunAll(ctx, dir, t.TempDir(), nil, ident, editor, &fakePrompter{}, nil, nil, nil, time.Time{})
+	var stats Stats
+	var err error
+	out := captureStdout(t, func() {
+		stats, err = RunAll(ctx, dir, t.TempDir(), nil, ident, editor, &fakePrompter{}, nil, nil, nil, time.Time{})
+	})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 	if len(editor.calls) != 0 || stats.Scanned != 0 {
 		t.Errorf("applied %v, scanned %d; want no edit and no scan", editor.calls, stats.Scanned)
+	}
+	if !strings.Contains(out, "[STOP]   a.mkv: interrupted; left unchanged") {
+		t.Errorf("missing the stop line:\n%s", out)
+	}
+}
+
+// An interrupted run takes the failures it got through off the list, and
+// those that are gone, but keeps the ones it never reached.
+func TestRunAll_InterruptKeepsOnlyUnfinishedFailures(t *testing.T) {
+	dir, lib, info := trimLibrary(t)
+	stateDir := t.TempDir()
+	fixed := filepath.Join(dir, "e1.mkv")
+	gone := filepath.Join(dir, "gone.mkv")
+	elsewhere := filepath.Join(t.TempDir(), "x.mkv") // outside the scan
+	if err := saveFailedCache(stateDir, []string{fixed, gone, elsewhere}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	// A full scan, stopped at the first trim prompt, after every file is read.
+	p := &stopAtPrompter{prefix: "[TRIM]", stop: stop}
+	remuxer := &recordingRemuxer{}
+
+	var err error
+	captureStdout(t, func() {
+		_, err = RunAll(ctx, dir, stateDir, lib, &fakeIdentifier{info: info}, &fakeEditor{}, p, nil, remuxer, nil, time.Time{})
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if len(remuxer.plans) != 0 {
+		t.Errorf("remuxed %d files after the interrupt at the trim prompt", len(remuxer.plans))
+	}
+	if got := loadFailedCache(stateDir); !slices.Equal(got, []string{elsewhere}) {
+		t.Errorf("failure list = %v, want only the unreached %v", got, elsewhere)
+	}
+}
+
+// stopAtPrompter answers "n" until a prompt starting with prefix, which it
+// answers "y" just as the Ctrl+C lands. It counts the edits made before then.
+type stopAtPrompter struct {
+	prefix string
+	stop   func()
+	editor *fakeEditor
+	before int // editor calls when the Ctrl+C landed
+	asked  []string
+}
+
+func (p *stopAtPrompter) Ask(q string) (string, error) {
+	p.asked = append(p.asked, q)
+	if !strings.HasPrefix(q, p.prefix) {
+		return "n", nil
+	}
+	if p.editor != nil {
+		p.before = len(p.editor.calls)
+	}
+	p.stop()
+	return "y", nil
+}
+
+// A Ctrl+C as a yes/no prompt is answered applies nothing, and asks nothing
+// more.
+func TestRunAll_InterruptAtPromptAppliesNothing(t *testing.T) {
+	cases := []struct {
+		prefix string
+		setup  func(t *testing.T) (dir string, lib *Library, info *MKVInfo)
+	}{
+		{"[RETAG]", func(t *testing.T) (string, *Library, *MKVInfo) {
+			t.Helper()
+			// The only audio track is English in a Japanese library.
+			dir := t.TempDir()
+			makeMKVFile(t, dir, "e1.mkv")
+			makeMKVFile(t, dir, "e2.mkv")
+			return dir, &Library{Path: dir, Overrides: []DirOverride{{Path: ".", OriginLang: "jpn"}}}, &MKVInfo{Tracks: []Track{
+				{ID: 0, Type: "video", Properties: TrackProperties{Language: "jpn", LanguageIETF: "ja"}},
+				{ID: 1, Type: "audio", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US", CodecID: "A_AC3", AudioChannels: 6, DefaultTrack: true}},
+				{ID: 2, Type: "subtitles", Properties: TrackProperties{Language: "fre", LanguageIETF: "fr", CodecID: "S_TEXT/ASS"}},
+			}}
+		}},
+		{"[TRIM]", trimLibrary},
+		{"[LANGFIX]", func(t *testing.T) (string, *Library, *MKVInfo) {
+			t.Helper()
+			// The folder's override says Japanese; the tracks say English.
+			dir := t.TempDir()
+			makeMKVFile(t, dir, "e1.mkv")
+			makeMKVFile(t, dir, "e2.mkv")
+			return dir, &Library{Path: dir, Overrides: []DirOverride{{Path: ".", IETF: map[string]string{"jpn": "ja-JP"}}}}, &MKVInfo{Tracks: []Track{
+				{ID: 0, Type: "video", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US"}},
+				{ID: 1, Type: "audio", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US", CodecID: "A_AC3", AudioChannels: 6, DefaultTrack: true}},
+			}}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.prefix, func(t *testing.T) {
+			dir, lib, info := tc.setup(t)
+			ctx, stop, kill := newInterruptContext()
+			t.Cleanup(kill)
+			editor := &fakeEditor{}
+			p := &stopAtPrompter{prefix: tc.prefix, stop: stop, editor: editor}
+			remuxer := &recordingRemuxer{}
+
+			captureStdout(t, func() {
+				_, _ = RunAll(ctx, dir, t.TempDir(), lib, &fakeIdentifier{info: info}, editor, p, nil, remuxer, nil, time.Time{})
+			})
+			var at int
+			for _, q := range p.asked {
+				if strings.HasPrefix(q, tc.prefix) {
+					at++
+				}
+			}
+			if at != 1 {
+				t.Fatalf("asked %d %s prompts, want 1 (asked: %q)", at, tc.prefix, p.asked)
+			}
+			if !strings.HasPrefix(p.asked[len(p.asked)-1], tc.prefix) {
+				t.Errorf("asked %q after the interrupt", p.asked[len(p.asked)-1])
+			}
+			if len(editor.calls) != p.before || len(remuxer.plans) != 0 {
+				t.Errorf("%d edits and %d remuxes after the interrupt; want none", len(editor.calls)-p.before, len(remuxer.plans))
+			}
+		})
+	}
+}
+
+// A Ctrl+C at the retry prompt stops before anything is read, and leaves the
+// failure list alone.
+func TestRunAll_InterruptAtRetryPrompt(t *testing.T) {
+	dir, stateDir := t.TempDir(), t.TempDir()
+	makeMKVFile(t, dir, "a.mkv")
+	old := []string{filepath.Join(dir, "a.mkv")}
+	if err := saveFailedCache(stateDir, old); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	ident := &interruptingIdentifier{info: cleanAudio}
+
+	_, err := RunAll(ctx, dir, stateDir, nil, ident, &fakeEditor{}, &stopPrompter{stop: stop}, nil, nil, nil, time.Time{})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if n := ident.calls.Load(); n != 0 {
+		t.Errorf("identified %d files, want none", n)
+	}
+	if got := loadFailedCache(stateDir); !slices.Equal(got, old) {
+		t.Errorf("failure list = %v, want it unchanged", got)
+	}
+}
+
+// stoppingTMDB is searchTMDB with a Ctrl+C landing during the origin lookup.
+// With cut set the lookup ends with the interrupt; otherwise it completes.
+type stoppingTMDB struct {
+	searchTMDB
+	stop     func()
+	cut      bool
+	searches *int
+}
+
+func (f stoppingTMDB) SearchTV(ctx context.Context, title, year string) ([]TVSearchCandidate, error) {
+	*f.searches++
+	return f.searchTMDB.SearchTV(ctx, title, year)
+}
+
+func (f stoppingTMDB) GetTVOriginByID(ctx context.Context, id string) (OriginInfo, bool, error) {
+	f.stop()
+	if f.cut {
+		return OriginInfo{}, false, fmt.Errorf("get: %w", context.Canceled)
+	}
+	return f.searchTMDB.GetTVOriginByID(ctx, id)
+}
+
+// A confirmed ID is saved if its lookup finished before the Ctrl+C took
+// effect, and not if the Ctrl+C cut it short. No later show is looked up.
+func TestFetchOrigins_InterruptDuringLookup(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cut=%v", cut), func(t *testing.T) {
+			root, paths := siblingLibrary(t, "Show (2020)", "Show - S01E01.mkv")
+			paths = append(paths, addEntry(t, root, "Zed (2021)", "Zed - S01E01.mkv")...)
+			ctx, stop, kill := newInterruptContext()
+			t.Cleanup(kill)
+			p := &scriptPrompter{answers: []string{"y", "y"}}
+			var searches int
+
+			var origins map[string]OriginInfo
+			out := captureStdout(t, func() {
+				origins, _ = fetchOrigins(ctx, paths, root, "tv", stoppingTMDB{stop: stop, cut: cut, searches: &searches}, p)
+			})
+			if len(p.asked) != 1 || searches != 1 {
+				t.Errorf("asked %d times and searched %d; want 1 and 1", len(p.asked), searches)
+			}
+			if strings.Contains(out, "canceled") {
+				t.Errorf("the interrupt was reported as a TMDB error:\n%s", out)
+			}
+			show := filepath.Join(root, "Show (2020)")
+			_, statErr := os.Stat(tvShowCachePath())
+			if cut {
+				if len(origins) != 0 || !os.IsNotExist(statErr) {
+					t.Errorf("origins = %v, cache err = %v; want nothing found or saved", origins, statErr)
+				}
+				return
+			}
+			if origins["Show (2020)"].OrigLang != "ja" {
+				t.Errorf("origins = %v, want Show's", origins)
+			}
+			if got := string(readSibling(t, tvShowCachePath())[show]); got != `"77"` {
+				t.Errorf("saved %s for Show, want \"77\"", got)
+			}
+		})
 	}
 }
 
@@ -340,7 +558,7 @@ func TestConvertAll_KilledIsNotAFailure(t *testing.T) {
 }
 
 // waitReady waits for the helper's ready file, failing if result ends first.
-func waitReady[T any](t *testing.T, readyFile string, result <-chan T) {
+func waitReady(t *testing.T, readyFile string, result <-chan error) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; {
 		if _, err := os.Stat(readyFile); err == nil {
@@ -406,7 +624,102 @@ func TestRemux_KilledLeavesFile(t *testing.T) {
 	if got, err := os.ReadFile(src); err != nil || string(got) != "original" {
 		t.Errorf("file = %q, %v; want it unchanged", got, err)
 	}
-	assertNoTempFiles(t, dir)
+	assertOnly(t, dir, "a.mkv")
+}
+
+// mkvmerge's mux outlives the first Ctrl+C; the second kills it, and mux
+// reports the interrupt, not the warnings a Windows exit code 1 would mean.
+func TestMux_KilledIsTheInterrupt(t *testing.T) {
+	r, readyFile := fakeMKVMerge(t, "mkvmerge")
+	dir := t.TempDir()
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	result := make(chan error, 1)
+	go func() { result <- r.mux(ctx, filepath.Join(dir, "a.mp4"), filepath.Join(dir, "a.mkv")) }()
+	waitReady(t, readyFile, result)
+
+	stop()
+	wantRunning(t, result)
+	kill()
+	wantKilled(t, result)
+}
+
+// mkvextract outlives the first Ctrl+C and the second kills it.
+func TestReadTagDate_Killed(t *testing.T) {
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	t.Setenv(helperEnv, "sleep")
+	t.Setenv(readyEnv, readyFile)
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	result := make(chan error, 1)
+	go func() {
+		if _, ok := readTagDateFromMKA(ctx, os.Args[0], "a.mka"); ok {
+			result <- errors.New("found a date")
+			return
+		}
+		result <- context.Canceled // what wantKilled looks for
+	}()
+	waitReady(t, readyFile, result)
+
+	stop()
+	wantRunning(t, result)
+	kill()
+	wantKilled(t, result)
+}
+
+// matchEditor records edits, and stops the run on the first edit holding match.
+type matchEditor struct {
+	match string
+	stop  func()
+	hits  int
+}
+
+func (e *matchEditor) Apply(_ string, edits []string) error {
+	if slices.ContainsFunc(edits, func(s string) bool { return strings.Contains(s, e.match) }) {
+		e.hits++
+		if e.hits == 1 {
+			e.stop()
+		}
+	}
+	return nil
+}
+
+// After "a" (all) at a prompt, a Ctrl+C during an edit starts no more.
+func TestRunAll_InterruptStopsAutoAll(t *testing.T) {
+	cases := []struct {
+		prompt, match string
+		lib           func(dir string) *Library
+		info          *MKVInfo
+	}{
+		{"[UND]", "language=eng", func(string) *Library { return nil }, &MKVInfo{Tracks: []Track{
+			{ID: 0, Type: "audio", Properties: TrackProperties{Language: "und", CodecID: "A_AC3", AudioChannels: 2}},
+		}}},
+		{"[LANGFIX]", "language=jpn", func(dir string) *Library {
+			return &Library{Path: dir, Overrides: []DirOverride{{Path: ".", IETF: map[string]string{"jpn": "ja-JP"}}}}
+		}, &MKVInfo{Tracks: []Track{
+			{ID: 0, Type: "video", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US"}},
+			{ID: 1, Type: "audio", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US", CodecID: "A_AC3", AudioChannels: 6, DefaultTrack: true}},
+		}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.prompt, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, f := range []string{"a.mkv", "b.mkv", "c.mkv"} {
+				makeMKVFile(t, dir, f)
+			}
+			ctx, stop, kill := newInterruptContext()
+			t.Cleanup(kill)
+			ed := &matchEditor{match: tc.match, stop: stop}
+			p := &prefixPrompter{answers: map[string]string{tc.prompt: "a"}}
+
+			captureStdout(t, func() {
+				_, _ = RunAll(ctx, dir, t.TempDir(), tc.lib(dir), &fakeIdentifier{info: tc.info}, ed, p, nil, nil, nil, time.Time{})
+			})
+			if p.count(tc.prompt) != 1 || ed.hits != 1 {
+				t.Errorf("asked %d %s prompts, made %d %s edits; want 1 and only the one in progress", p.count(tc.prompt), tc.prompt, ed.hits, tc.match)
+			}
+		})
+	}
 }
 
 // A conversion the second Ctrl+C kills leaves the source and makes no MKV.
@@ -430,13 +743,7 @@ func TestConvertToMKV_KilledLeavesSource(t *testing.T) {
 	wantRunning(t, result)
 	kill()
 	wantKilled(t, result)
-	if _, err := os.Stat(src); err != nil {
-		t.Errorf("source gone: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "a.mkv")); !os.IsNotExist(err) {
-		t.Errorf("a.mkv exists after the kill (%v)", err)
-	}
-	assertNoTempFiles(t, dir)
+	assertOnly(t, dir, "a.mp4")
 }
 
 // A TMDB request in flight ends with the Ctrl+C, and the error still hides
@@ -450,10 +757,15 @@ func TestGetTMDB_InterruptEndsRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(50*time.Millisecond, cancel)
 
-	resp, err := c.getTMDB(ctx, srv.URL+"/3/tv/1?api_key=secret")
-	if err == nil {
-		resp.Body.Close()
-	}
+	result := make(chan error, 1)
+	go func() {
+		resp, err := c.getTMDB(ctx, srv.URL+"/3/tv/1?api_key=secret")
+		if err == nil {
+			resp.Body.Close()
+		}
+		result <- err
+	}()
+	err := awaitErr(t, result)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
@@ -506,6 +818,28 @@ func TestPrompter_EOF(t *testing.T) {
 	}
 }
 
+// Once input has ended, later prompts still print their question but return
+// io.EOF at once: only the first waits for an interrupt.
+func TestPrompter_EOFSticks(t *testing.T) {
+	var w strings.Builder
+	p := newPrompter(t.Context(), strings.NewReader("y"), &w)
+	if got, err := p.Ask("1 "); got != "y" || err != nil {
+		t.Fatalf("last line without a newline = %q, %v; want y", got, err)
+	}
+	start := time.Now()
+	for _, q := range []string{"2 ", "3 ", "4 ", "5 "} {
+		if _, err := p.Ask(q); !errors.Is(err, io.EOF) {
+			t.Fatalf("Ask(%q) error = %v, want io.EOF", q, err)
+		}
+	}
+	if d := time.Since(start); d > 2*eofGrace {
+		t.Errorf("4 prompts after EOF took %v; want one eofGrace at most", d)
+	}
+	if w.String() != "1 2 3 4 5 " {
+		t.Errorf("questions written as %q", w.String())
+	}
+}
+
 // An interrupt stops a prompt that is waiting for an answer.
 func TestPrompter_InterruptWhileWaiting(t *testing.T) {
 	r, w := io.Pipe()
@@ -513,8 +847,25 @@ func TestPrompter_InterruptWhileWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(50*time.Millisecond, cancel)
 
-	if _, err := newPrompter(ctx, r, io.Discard).Ask("q"); !errors.Is(err, context.Canceled) {
+	result := make(chan error, 1)
+	go func() {
+		_, err := newPrompter(ctx, r, io.Discard).Ask("q")
+		result <- err
+	}()
+	if err := awaitErr(t, result); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want context.Canceled", err)
+	}
+}
+
+// awaitErr returns result's error, failing the test if none comes in 5s.
+func awaitErr(t *testing.T, result <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-result:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting after the interrupt")
+		return nil
 	}
 }
 

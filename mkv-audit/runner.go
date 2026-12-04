@@ -64,8 +64,8 @@ func (r *realMKVRunner) ReadTagDate(ctx context.Context, filePath string) (time.
 
 func (r *realMKVRunner) Identify(ctx context.Context, filePath string) (*MKVInfo, error) {
 	out, err := command(ctx, r.mkvmerge, "--identify", "--identification-format", "json", filePath).Output()
-	if err := commandErr(ctx, err); errors.Is(err, context.Canceled) {
-		return nil, err
+	if err = commandErr(ctx, err); errors.Is(err, context.Canceled) {
+		return nil, err // killed: its partial output isn't worth parsing
 	}
 	if err != nil {
 		// mkvmerge exits non-zero on warnings; try parsing anyway.
@@ -123,7 +123,7 @@ func saveFailedCache(stateDir string, paths []string) error {
 	return writeStateJSON(stateDir, failedCacheFile, paths)
 }
 
-// unscannedFailures returns the entries of oldFails that a full scan of root
+// unscannedFailures returns the entries of oldFails that a scan of root
 // didn't retry: not in scanned, and outside root, inside a folder in
 // unreadable, or still on disk (e.g. skipped as older than the cutoff).
 func unscannedFailures(oldFails, scanned []string, root string, unreadable []string) []string {
@@ -308,8 +308,8 @@ func fetchOrigins(ctx context.Context, filesToScan []string, libraryRoot, libTyp
 				break
 			}
 		}
-		if ctx.Err() != nil {
-			break // the lookup may have been cut short
+		if err != nil && ctx.Err() != nil {
+			break // the lookup was cut short
 		}
 		if err != nil {
 			fmt.Printf("[TMDB]   %s: %v\n", dir, err)
@@ -361,8 +361,9 @@ func fetchOrigins(ctx context.Context, filesToScan []string, libraryRoot, libTyp
 
 // resolveTMDBID searches TMDB for dir and prompts the user to confirm the top
 // result or enter a manual ID, and returns the confirmed ID.
-// Returns "" when the user skips or no prompter is available. When the
-// prompter fails (stdin closed), it sets skipAll, so no more are asked.
+// Returns "" when the user skips, no prompter is available or ctx is
+// cancelled. When the prompter fails (stdin closed), it sets skipAll, so no
+// more are asked.
 func resolveTMDBID(ctx context.Context, dir, title, year, libType string, tmdb TMDBOriginClient, prompter Prompter, autoAll, skipAll *bool) string {
 	if prompter == nil || *skipAll {
 		return ""
@@ -492,12 +493,9 @@ type trimCandidate struct {
 
 // retagOnlyAudio offers to set a file's only audio track to the original
 // language: language, plus language-ietf when the language has an IETF mapping.
-// Answering "a" sets *all so later files are retagged without asking. Once ctx
-// is cancelled it does nothing.
+// Answering "a" sets *all so later files are retagged without asking. An
+// interrupt at the prompt retags nothing.
 func retagOnlyAudio(ctx context.Context, tc trimCandidate, track Track, editor MKVEditor, prompter Prompter, all *bool, stats *Stats) {
-	if ctx.Err() != nil {
-		return
-	}
 	basename := filepath.Base(tc.path)
 	ietf, hasIETF := tc.ietfMap[tc.originLang]
 	if !*all {
@@ -561,10 +559,11 @@ func applyLangFixes(tracks []Track, fixes []langFix) []Track {
 // converter remuxes other video containers (see convertExts) to MKV before
 // processing; pass nil to process only .mkv and .mka files.
 //
-// Once ctx is cancelled it starts no more files, prompts or remuxes, and
-// returns ctx's error; a file already being edited is finished. Its kill
-// context (see command) kills mkvmerge and mkvextract, never mkvpropedit, and a
-// file whose read was killed is left unchanged rather than counted as failed.
+// Once ctx is cancelled it starts no more conversions, lookups, files,
+// prompts or remuxes, and returns ctx's error; an edit or remux already
+// running is finished. Its kill context (see command) kills mkvmerge and
+// mkvextract, never mkvpropedit, and after the kill no edit starts. A file the
+// interrupt skipped is left unchanged rather than counted as failed.
 func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVIdentifier, editor MKVEditor, prompter Prompter, tmdb TMDBOriginClient, remuxer MKVRemuxer, converter MKVConverter, cutoffDate time.Time) (Stats, error) {
 	var stats Stats
 	var trimCandidates []trimCandidate
@@ -577,9 +576,6 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	oldFails := loadFailedCache(stateDir)
 	if len(oldFails) > 0 {
 		ans, _ := prompter.Ask(fmt.Sprintf("Found %d previously failed files. Run only these? (y/n): ", len(oldFails)))
-		if err := ctx.Err(); err != nil {
-			return stats, err
-		}
 		if strings.ToLower(strings.TrimSpace(ans)) == "y" {
 			filesToScan = oldFails
 		}
@@ -738,6 +734,9 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	sem := make(chan struct{}, runtime.NumCPU())
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	// finished lists the files the scan got through, which an interrupted run
+	// takes off the failure list.
+	var finished []string
 
 	for _, path := range filesToScan {
 		if ctx.Err() != nil {
@@ -765,10 +764,10 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 
 			info, err := ident.Identify(ctx, p)
 			var res AnalysisResult
-			if errors.Is(err, context.Canceled) {
-				return // killed: the file is unchanged and not a failure
-			}
-			if err != nil {
+			stopped := errors.Is(err, context.Canceled) // the read was killed
+			if stopped {
+				fmt.Fprintf(&buf, "[STOP]   %s: interrupted; left unchanged\n", basename)
+			} else if err != nil {
 				fmt.Fprintf(&buf, "[ERR]    %s: %v\n", basename, err)
 				local.Failed++
 				local.FailedPaths = append(local.FailedPaths, p)
@@ -849,15 +848,15 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 					}
 				}
 
-				// After a second Ctrl+C, start no edit and leave the file
-				// unscanned: a killed mkvextract may have hidden a date fix.
-				if killContext(ctx).Err() != nil {
-					return
-				}
 				if res.Failed {
 					fmt.Fprintf(&buf, "[FAILED] %s: %s\n", basename, strings.Join(res.FailReasons, ", "))
 					local.Failed++
 					local.FailedPaths = append(local.FailedPaths, p)
+				} else if killContext(ctx).Err() != nil {
+					// After a second Ctrl+C, start no edit: a killed
+					// mkvextract may have hidden a date fix.
+					stopped = true
+					fmt.Fprintf(&buf, "[STOP]   %s: interrupted; left unchanged\n", basename)
 				} else if len(res.Edits) == 0 {
 					fmt.Fprintf(&buf, "[OK]     %s (no changes needed)\n", basename)
 				} else if err := editor.Apply(p, res.Edits); err != nil {
@@ -877,7 +876,12 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 			}
 
 			mu.Lock()
+			defer mu.Unlock()
 			fmt.Print(buf.String())
+			if stopped {
+				return
+			}
+			finished = append(finished, p)
 			stats.Scanned++
 			stats.Failed += local.Failed
 			stats.FailedPaths = append(stats.FailedPaths, local.FailedPaths...)
@@ -906,7 +910,6 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 					accountLangs: accountLangs.forFile(p, libRoot),
 				})
 			}
-			mu.Unlock()
 		}(path)
 	}
 
@@ -989,7 +992,10 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 			if len(plan.MismatchedAudio) == 1 {
 				retagOnlyAudio(ctx, tc, plan.MismatchedAudio[0], editor, prompter, &retagAll, &stats)
 			}
-			if !plan.NeedsChange || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				break // interrupted at the retag prompt
+			}
+			if !plan.NeedsChange {
 				continue
 			}
 			if !autoAll {
@@ -1024,13 +1030,10 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	}
 
 	// Persist failure list and unknown codecs. Earlier failures a full scan
-	// didn't retry stay listed, as do all of them after an interrupt, which
-	// may have skipped any file.
+	// didn't retry stay listed, as do those an interrupted run didn't finish.
 	failed := stats.FailedPaths
 	if ctx.Err() != nil {
-		failed = slices.Concat(oldFails, failed)
-		slices.Sort(failed)
-		failed = slices.Compact(failed)
+		failed = slices.Concat(failed, unscannedFailures(oldFails, finished, root, unreadable))
 	} else if fullScan {
 		failed = slices.Concat(failed, unscannedFailures(oldFails, slices.Concat(attempted, filesToScan), root, unreadable))
 	}

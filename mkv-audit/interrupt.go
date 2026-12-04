@@ -9,10 +9,11 @@ import (
 	"slices"
 )
 
-// interruptContext returns a context the first Ctrl+C cancels, so run stops
-// before the next file or step. The second also kills any mkvmerge or
-// mkvextract in progress (see command), though never mkvpropedit, and a third Ctrl+C quits at once. A quit signal does
-// the first two at once, after which Ctrl+C quits at once.
+// interruptContext returns a context the first Ctrl+C cancels, so the run
+// stops before the next file or step. The second also kills any mkvmerge or
+// mkvextract in progress (see command), though never mkvpropedit, and a third
+// Ctrl+C quits at once. A quit signal does the first two at once, after which
+// Ctrl+C quits at once.
 //
 // Only the interrupts get their default handling back, so once the children
 // are killed further quit signals are absorbed: a closed terminal sends a
@@ -71,5 +72,5 @@ func watchSignals(w io.Writer, interrupts, quits <-chan os.Signal, stop, kill, r
 	}
 	kill()
 	restore()
-	fmt.Fprintln(w, "\ninterrupted: stopping any mkvmerge in progress (Ctrl+C again to quit at once)")
+	fmt.Fprintln(w, "\ninterrupted: stopping any mkvmerge or mkvextract in progress (Ctrl+C again to quit at once)")
 }

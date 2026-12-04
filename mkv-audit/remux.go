@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 )
 
 // MKVRemuxer creates a new MKV file with a subset/reordering of tracks.
+// ctx's kill context (see command) kills mkvmerge; Remux then returns an error
+// matching context.Canceled and leaves the file as it was.
 type MKVRemuxer interface {
 	Remux(ctx context.Context, filePath string, plan *TrimPlan, info MKVInfo) error
 }
@@ -75,10 +76,7 @@ func (r *realMKVRunner) Remux(ctx context.Context, filePath string, plan *TrimPl
 
 	if out, err := command(ctx, r.mkvmerge, args...).CombinedOutput(); err != nil {
 		os.Remove(tmpPath)
-		if err := commandErr(ctx, err); errors.Is(err, context.Canceled) {
-			return err
-		}
-		return fmt.Errorf("mkvmerge: %w\n%s", err, out)
+		return fmt.Errorf("mkvmerge: %w\n%s", commandErr(ctx, err), out)
 	}
 
 	// Atomic-ish replacement. Windows does not support rename-over-existing,

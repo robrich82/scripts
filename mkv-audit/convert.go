@@ -24,7 +24,8 @@ type MKVConverter interface {
 	// ConvertToMKV writes <name>.mkv next to src, then removes src. A non-empty
 	// path with a non-nil error means the MKV was written but a later step
 	// (copying timestamps, removing src) failed.
-	// ctx's kill context (see command) kills mkvmerge, leaving src as it was.
+	// ctx's kill context (see command) kills mkvmerge; the error then matches
+	// context.Canceled and src is left as it was.
 	ConvertToMKV(ctx context.Context, src string) (string, error)
 }
 
@@ -38,8 +39,8 @@ func isConvertible(path string) bool {
 }
 
 // convertAll converts each convertible path in paths to MKV and returns a new
-// list with the MKV in its place. A source that is skipped or fails to
-// convert is dropped; a failure is also recorded in stats. Each path appears
+// list with the MKV in its place. A source that is skipped, fails to convert
+// or is left by an interrupt is dropped; a failure is also recorded in stats. Each path appears
 // once, so a retry list holding both x.mp4 and x.mkv doesn't scan x.mkv twice.
 func convertAll(ctx context.Context, paths []string, converter MKVConverter, stats *Stats) []string {
 	out := make([]string, 0, len(paths))
@@ -102,7 +103,8 @@ func (r *realMKVRunner) ConvertToMKV(ctx context.Context, src string) (string, e
 // mux runs mkvmerge to copy every track of src into a new MKV at dst.
 func (r *realMKVRunner) mux(ctx context.Context, src, dst string) error {
 	out, err := command(ctx, r.mkvmerge, "-o", dst, src).CombinedOutput()
-	if err := commandErr(ctx, err); errors.Is(err, context.Canceled) {
+	// First, since a killed mkvmerge exits 1 on Windows, like warnings.
+	if err = commandErr(ctx, err); errors.Is(err, context.Canceled) {
 		return err
 	}
 	var exitErr *exec.ExitError

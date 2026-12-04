@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 )
 
-// Prompter prints a prompt and reads a line of user input.
+// Prompter prints a prompt and reads a line of user input. After an interrupt
+// the answer is meaningless, so callers check ctx rather than the error.
 type Prompter interface {
 	Ask(prompt string) (string, error)
 }
@@ -20,30 +20,30 @@ type Prompter interface {
 // may have caused it.
 const eofGrace = 250 * time.Millisecond
 
-type stdinPrompter struct {
+type linePrompter struct {
 	ctx context.Context
 	r   *bufio.Reader
 	w   io.Writer
+	eof bool // input ended with no interrupt; no more reads
 }
 
-// newStdinPrompter asks on stdout and reads answers from stdin until ctx is
-// cancelled.
-func newStdinPrompter(ctx context.Context) *stdinPrompter {
-	return newPrompter(ctx, os.Stdin, os.Stdout)
-}
-
-func newPrompter(ctx context.Context, r io.Reader, w io.Writer) *stdinPrompter {
-	return &stdinPrompter{ctx: ctx, r: bufio.NewReader(r), w: w}
+// newPrompter asks on w and reads answers from r until ctx is cancelled.
+func newPrompter(ctx context.Context, r io.Reader, w io.Writer) *linePrompter {
+	return &linePrompter{ctx: ctx, r: bufio.NewReader(r), w: w}
 }
 
 // Ask writes prompt and returns the trimmed answer. Once ctx is cancelled it
-// returns ctx's error without waiting for an answer. A read that ends in EOF
-// first waits up to eofGrace for ctx to be cancelled.
-func (p *stdinPrompter) Ask(prompt string) (string, error) {
+// returns ctx's error without waiting for an answer. The first read that ends
+// in EOF waits up to eofGrace for ctx to be cancelled; once input has ended,
+// every later Ask returns io.EOF at once.
+func (p *linePrompter) Ask(prompt string) (string, error) {
 	if err := p.ctx.Err(); err != nil {
 		return "", err
 	}
 	fmt.Fprint(p.w, prompt)
+	if p.eof {
+		return "", io.EOF
+	}
 	type answer struct {
 		line string
 		err  error
@@ -62,7 +62,7 @@ func (p *stdinPrompter) Ask(prompt string) (string, error) {
 	case a = <-c:
 	}
 	// On Windows a Ctrl+C at the prompt ends the read with EOF, which can
-	// arrive before the signal does, so any EOF waits briefly for it.
+	// arrive before the signal does, so an EOF waits briefly for it.
 	if errors.Is(a.err, io.EOF) {
 		select {
 		case <-p.ctx.Done():
@@ -72,8 +72,9 @@ func (p *stdinPrompter) Ask(prompt string) (string, error) {
 	if err := p.ctx.Err(); err != nil {
 		return "", err
 	}
+	p.eof = errors.Is(a.err, io.EOF)
 	// A last line without a newline is still an answer.
-	if a.err != nil && (!errors.Is(a.err, io.EOF) || a.line == "") {
+	if a.err != nil && (!p.eof || a.line == "") {
 		return "", a.err
 	}
 	return strings.TrimSpace(a.line), nil

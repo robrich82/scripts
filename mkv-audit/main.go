@@ -116,7 +116,7 @@ func main() {
 		conv = &loggingConverter{inner: runner}
 	}
 	ctx := interruptContext()
-	stats, err := RunAll(ctx, dir, stateDir, lib, runner, ed, newStdinPrompter(ctx), tmdb, runner, conv, cutoffDate)
+	stats, err := RunAll(ctx, dir, stateDir, lib, runner, ed, newPrompter(ctx, os.Stdin, os.Stdout), tmdb, runner, conv, cutoffDate)
 	os.Exit(finish(os.Stdout, stats, err))
 }
 
