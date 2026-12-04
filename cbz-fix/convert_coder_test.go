@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestImageCoder(t *testing.T) {
@@ -69,7 +70,7 @@ func TestProcessCBZ_RejectsSVGDisguisedAsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = processCBZ(path, false, false, false, true, false)
+	_, err = processCBZ(t.Context(), path, false, false, false, true, false)
 	if err == nil || !strings.Contains(err.Error(), "unrecognised image format") {
 		t.Fatalf("processCBZ error = %v, want unrecognised image format", err)
 	}
@@ -86,14 +87,14 @@ func TestMagickToPNG_RealFormats(t *testing.T) {
 	}
 	for _, format := range []string{"gif", "webp", "bmp", "tiff", "jxl", "avif", "heic", "jp2", "j2k"} {
 		t.Run(format, func(t *testing.T) {
-			src, err := exec.Command(magickBin, "-size", "8x6", "xc:red", format+":-").Output()
+			src, err := exec.CommandContext(t.Context(), magickBin, "-size", "8x6", "xc:red", format+":-").Output()
 			if err != nil || len(src) == 0 {
 				t.Skipf("this ImageMagick can't encode %s: %v", format, err)
 			}
 			if got := imageCoder(src); got != format {
 				t.Fatalf("imageCoder = %q, want %q", got, format)
 			}
-			out, err := magickToPNG(src)
+			out, err := magickToPNG(t.Context(), src)
 			if err != nil {
 				t.Fatalf("magickToPNG: %v", err)
 			}
@@ -120,19 +121,72 @@ func TestMagickArgsNameCoder(t *testing.T) {
 // A dry run rejects an unconvertible page too, rather than previewing it as
 // converted to PNG.
 func TestProcessCBZ_DryRunRejectsSVG(t *testing.T) {
-	restore := convertImage
-	convertImage = func(src []byte) ([]byte, error) {
-		t.Error("convertImage called in dry-run")
-		return portrait, nil
-	}
-	defer func() { convertImage = restore }()
+	forbidConvert(t)
 
 	path := makeCBZ(t, []zipEntry{
 		{"001.webp", []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
 		{"002.png", portrait},
 	})
-	_, err := processCBZ(path, true, false, false, true, false)
+	_, err := processCBZ(t.Context(), path, true, false, false, true, false)
 	if err == nil || !strings.Contains(err.Error(), "unrecognised image format") {
 		t.Fatalf("processCBZ dry-run error = %v, want unrecognised image format", err)
 	}
+}
+
+// tinyGIF is a 1×1 GIF, a page magickToPNG accepts.
+var tinyGIF = []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+
+// magickToPNG lets magick finish after one interrupt.
+func TestMagickToPNG_FinishesAfterInterrupt(t *testing.T) {
+	if _, err := exec.LookPath(magickBin); err != nil {
+		t.Skip("ImageMagick not installed")
+	}
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	stop()
+	out, err := magickToPNG(ctx, tinyGIF)
+	if err != nil {
+		t.Fatalf("magickToPNG: %v", err)
+	}
+	if _, err := png.Decode(bytes.NewReader(out)); err != nil {
+		t.Errorf("output is not a PNG: %v", err)
+	}
+}
+
+// magick outlives the first interrupt, the second kills it, and magickToPNG
+// reports the interrupt rather than magick's exit status. A sleeping helper
+// stands in for magick.
+func TestMagickToPNG_KilledIsTheInterrupt(t *testing.T) {
+	bin := magickBin
+	magickBin = os.Args[0]
+	t.Cleanup(func() { magickBin = bin })
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	t.Setenv(helperEnv, "sleep")
+	t.Setenv(readyEnv, readyFile)
+
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	result := make(chan error, 1)
+	go func() {
+		_, err := magickToPNG(ctx, tinyGIF)
+		result <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, err := os.Stat(readyFile); err == nil {
+			break
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("magickToPNG ended before the helper was ready: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("helper never started")
+		}
+	}
+
+	stop()
+	wantRunning(t, result)
+	kill()
+	wantKilled(t, result)
 }

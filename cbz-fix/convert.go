@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -11,8 +12,9 @@ import (
 	"strings"
 )
 
-// magickBin is the ImageMagick v7 CLI used to convert non-JPEG/PNG pages.
-const magickBin = "magick"
+// magickBin is the ImageMagick v7 CLI used to convert non-JPEG/PNG pages. It
+// is a variable so tests can substitute a stand-in.
+var magickBin = "magick"
 
 // convertImage converts arbitrary image bytes into a white-flattened PNG.
 // It is a package-level variable so tests can substitute a stub that does not
@@ -29,7 +31,7 @@ var convertImage = magickToPNG
 //
 // The input format is named explicitly: left to guess, ImageMagick also reads
 // SVG and similar formats that can pull in local files or URLs.
-func magickToPNG(src []byte) ([]byte, error) {
+func magickToPNG(ctx context.Context, src []byte) ([]byte, error) {
 	coder := imageCoder(src)
 	if coder == "" {
 		return nil, errUnrecognisedFormat
@@ -37,12 +39,12 @@ func magickToPNG(src []byte) ([]byte, error) {
 	if _, err := exec.LookPath(magickBin); err != nil {
 		return nil, fmt.Errorf("ImageMagick %q not found on PATH: %w", magickBin, err)
 	}
-	cmd := exec.Command(magickBin, magickArgs(coder)...)
+	cmd := command(ctx, magickBin, magickArgs(coder)...)
 	cmd.Stdin = bytes.NewReader(src)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := commandErr(ctx, cmd.Run()); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("magick: %w: %s", err, msg)
 		}
