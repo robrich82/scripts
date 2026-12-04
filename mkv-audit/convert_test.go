@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -19,7 +20,7 @@ type pathIdentifier struct {
 	srcErr    error
 }
 
-func (p *pathIdentifier) Identify(path string) (*MKVInfo, error) {
+func (p *pathIdentifier) Identify(_ context.Context, path string) (*MKVInfo, error) {
 	n := p.outTracks
 	if strings.EqualFold(filepath.Ext(path), p.srcExt) {
 		if p.srcErr != nil {
@@ -34,10 +35,12 @@ func (p *pathIdentifier) Identify(path string) (*MKVInfo, error) {
 	return info, nil
 }
 
-func (p *pathIdentifier) ReadTagDate(string) (time.Time, bool) { return time.Time{}, false }
+func (p *pathIdentifier) ReadTagDate(context.Context, string) (time.Time, bool) {
+	return time.Time{}, false
+}
 
 // writeMux stands in for mkvmerge: it writes dst.
-func writeMux(_, dst string) error {
+func writeMux(_ context.Context, _, dst string) error {
 	return os.WriteFile(dst, []byte("mkv"), 0o644)
 }
 
@@ -75,7 +78,7 @@ func TestConvertToMKV_Success(t *testing.T) {
 	dir := t.TempDir()
 	src, mod := oldSource(t, dir, "Movie (2019).mp4")
 
-	dst, err := convertToMKV(src, &pathIdentifier{srcExt: ".mp4", srcTracks: 2, outTracks: 2}, writeMux)
+	dst, err := convertToMKV(t.Context(), src, &pathIdentifier{srcExt: ".mp4", srcTracks: 2, outTracks: 2}, writeMux)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,9 +102,9 @@ func TestConvertToMKV_MKVExists_LeavesBoth(t *testing.T) {
 		t.Fatal(err)
 	}
 	muxed := false
-	mux := func(string, string) error { muxed = true; return nil }
+	mux := func(context.Context, string, string) error { muxed = true; return nil }
 
-	_, err := convertToMKV(src, &pathIdentifier{srcExt: ".avi", srcTracks: 1, outTracks: 1}, mux)
+	_, err := convertToMKV(t.Context(), src, &pathIdentifier{srcExt: ".avi", srcTracks: 1, outTracks: 1}, mux)
 	if !errors.Is(err, errMKVExists) {
 		t.Errorf("err = %v, want errMKVExists", err)
 	}
@@ -115,7 +118,7 @@ func TestConvertToMKV_MKVExists_LeavesBoth(t *testing.T) {
 func TestConvertToMKV_UnsupportedContainer(t *testing.T) {
 	dir := t.TempDir()
 	src, _ := oldSource(t, dir, "clip.wmv")
-	_, err := convertToMKV(src, &pathIdentifier{srcExt: ".wmv"}, writeMux)
+	_, err := convertToMKV(t.Context(), src, &pathIdentifier{srcExt: ".wmv"}, writeMux)
 	if !errors.Is(err, errUnsupportedContainer) {
 		t.Errorf("err = %v, want errUnsupportedContainer", err)
 	}
@@ -127,7 +130,7 @@ func TestConvertToMKV_UnsupportedContainer(t *testing.T) {
 func TestConvertToMKV_IdentifyError_IsAFailure(t *testing.T) {
 	dir := t.TempDir()
 	src, _ := oldSource(t, dir, "clip.mp4")
-	_, err := convertToMKV(src, &pathIdentifier{srcExt: ".mp4", srcErr: errors.New("mkvmerge not found")}, writeMux)
+	_, err := convertToMKV(t.Context(), src, &pathIdentifier{srcExt: ".mp4", srcErr: errors.New("mkvmerge not found")}, writeMux)
 	if err == nil || errors.Is(err, errUnsupportedContainer) {
 		t.Errorf("err = %v, want a plain failure", err)
 	}
@@ -139,14 +142,14 @@ func TestConvertToMKV_IdentifyError_IsAFailure(t *testing.T) {
 func TestConvertToMKV_MKVAppearsDuringMux_LeavesBoth(t *testing.T) {
 	dir := t.TempDir()
 	src, _ := oldSource(t, dir, "ep.mp4")
-	racing := func(_, dst string) error {
+	racing := func(_ context.Context, _, dst string) error {
 		if err := os.WriteFile(filepath.Join(dir, "ep.mkv"), []byte("existing"), 0o644); err != nil {
 			return err
 		}
 		return os.WriteFile(dst, []byte("mkv"), 0o644)
 	}
 
-	_, err := convertToMKV(src, &pathIdentifier{srcExt: ".mp4", srcTracks: 1, outTracks: 1}, racing)
+	_, err := convertToMKV(t.Context(), src, &pathIdentifier{srcExt: ".mp4", srcTracks: 1, outTracks: 1}, racing)
 	if !errors.Is(err, errMKVExists) {
 		t.Errorf("err = %v, want errMKVExists", err)
 	}
@@ -159,7 +162,7 @@ func TestConvertToMKV_IdentifyOutputFails_KeepsSource(t *testing.T) {
 	src, _ := oldSource(t, dir, "ep.mp4")
 	ident := &outErrIdentifier{pathIdentifier{srcExt: ".mp4", srcTracks: 2}}
 
-	if _, err := convertToMKV(src, ident, writeMux); err == nil {
+	if _, err := convertToMKV(t.Context(), src, ident, writeMux); err == nil {
 		t.Fatal("want an error")
 	}
 	assertOnly(t, dir, "ep.mp4")
@@ -168,11 +171,11 @@ func TestConvertToMKV_IdentifyOutputFails_KeepsSource(t *testing.T) {
 // outErrIdentifier fails to identify anything but the source.
 type outErrIdentifier struct{ pathIdentifier }
 
-func (o *outErrIdentifier) Identify(path string) (*MKVInfo, error) {
+func (o *outErrIdentifier) Identify(ctx context.Context, path string) (*MKVInfo, error) {
 	if !strings.EqualFold(filepath.Ext(path), o.srcExt) {
 		return nil, errors.New("truncated output")
 	}
-	return o.pathIdentifier.Identify(path)
+	return o.pathIdentifier.Identify(ctx, path)
 }
 
 func assertContent(t *testing.T, path, want string) {
@@ -189,12 +192,12 @@ func assertContent(t *testing.T, path, want string) {
 func TestConvertToMKV_MuxFails_KeepsSource(t *testing.T) {
 	dir := t.TempDir()
 	src, _ := oldSource(t, dir, "ep.mpg")
-	partial := func(_, dst string) error {
+	partial := func(_ context.Context, _, dst string) error {
 		_ = os.WriteFile(dst, []byte("half"), 0o644)
 		return errors.New("mkvmerge: exit status 2")
 	}
 
-	if _, err := convertToMKV(src, &pathIdentifier{srcExt: ".mpg", srcTracks: 2, outTracks: 2}, partial); err == nil {
+	if _, err := convertToMKV(t.Context(), src, &pathIdentifier{srcExt: ".mpg", srcTracks: 2, outTracks: 2}, partial); err == nil {
 		t.Fatal("want an error")
 	}
 	assertOnly(t, dir, "ep.mpg")
@@ -204,7 +207,7 @@ func TestConvertToMKV_TrackCountMismatch_KeepsSource(t *testing.T) {
 	dir := t.TempDir()
 	src, _ := oldSource(t, dir, "ep.mov")
 
-	_, err := convertToMKV(src, &pathIdentifier{srcExt: ".mov", srcTracks: 3, outTracks: 2}, writeMux)
+	_, err := convertToMKV(t.Context(), src, &pathIdentifier{srcExt: ".mov", srcTracks: 3, outTracks: 2}, writeMux)
 	if err == nil || !strings.Contains(err.Error(), "2 tracks, source has 3") {
 		t.Errorf("err = %v, want a track count mismatch", err)
 	}
@@ -225,7 +228,7 @@ func TestRealMKVRunner_ConvertToMKV(t *testing.T) {
 	dir := t.TempDir()
 	makeClip := func(name, vcodec, acodec string) string {
 		path := filepath.Join(dir, name)
-		out, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
+		out, err := exec.CommandContext(t.Context(), ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
 			"-f", "lavfi", "-i", "sine=duration=1", "-c:v", vcodec, "-c:a", acodec, "-shortest", path).CombinedOutput()
 		if err != nil {
 			t.Fatalf("ffmpeg %s: %v\n%s", name, err, out)
@@ -242,11 +245,11 @@ func TestRealMKVRunner_ConvertToMKV(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dst, err := runner.ConvertToMKV(mp4)
+	dst, err := runner.ConvertToMKV(t.Context(), mp4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := runner.Identify(dst)
+	info, err := runner.Identify(t.Context(), dst)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +268,7 @@ func TestRealMKVRunner_ConvertToMKV(t *testing.T) {
 	}
 
 	wmv := makeClip("other.wmv", "wmv2", "wmav2")
-	if _, err := runner.ConvertToMKV(wmv); !errors.Is(err, errUnsupportedContainer) {
+	if _, err := runner.ConvertToMKV(t.Context(), wmv); !errors.Is(err, errUnsupportedContainer) {
 		t.Errorf("wmv: err = %v, want errUnsupportedContainer", err)
 	}
 	assertOnly(t, dir, "clip.mkv", "other.wmv")

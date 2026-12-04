@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -18,7 +19,7 @@ type recordingIdentifier struct {
 	paths []string
 }
 
-func (r *recordingIdentifier) Identify(path string) (*MKVInfo, error) {
+func (r *recordingIdentifier) Identify(_ context.Context, path string) (*MKVInfo, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !slices.Contains(r.paths, path) {
@@ -27,7 +28,9 @@ func (r *recordingIdentifier) Identify(path string) (*MKVInfo, error) {
 	return &MKVInfo{}, nil
 }
 
-func (r *recordingIdentifier) ReadTagDate(string) (time.Time, bool) { return time.Time{}, false }
+func (r *recordingIdentifier) ReadTagDate(context.Context, string) (time.Time, bool) {
+	return time.Time{}, false
+}
 
 func (r *recordingIdentifier) names() []string {
 	var out []string
@@ -47,7 +50,7 @@ type fakeConverter struct {
 	calls   []string
 }
 
-func (f *fakeConverter) ConvertToMKV(src string) (string, error) {
+func (f *fakeConverter) ConvertToMKV(_ context.Context, src string) (string, error) {
 	f.calls = append(f.calls, filepath.Base(src))
 	if err, ok := f.errs[filepath.Base(src)]; ok {
 		return "", err
@@ -76,7 +79,7 @@ func TestRunAll_ConvertsOtherContainers(t *testing.T) {
 
 	var stats Stats
 	out := captureStdout(t, func() {
-		stats = RunAll(dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, conv, time.Time{})
+		stats, _ = RunAll(t.Context(), dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, conv, time.Time{})
 	})
 
 	if got, want := ident.names(), []string{"a.mkv", "b.mkv"}; !slices.Equal(got, want) {
@@ -105,7 +108,7 @@ func TestRunAll_NilConverterIgnoresOtherContainers(t *testing.T) {
 	makeMKVFile(t, dir, "a.mp4")
 	ident := &recordingIdentifier{}
 
-	RunAll(dir, t.TempDir(), nil, ident, &fakeEditor{}, &fakePrompter{}, nil, nil, nil, time.Time{})
+	_, _ = RunAll(t.Context(), dir, t.TempDir(), nil, ident, &fakeEditor{}, &fakePrompter{}, nil, nil, nil, time.Time{})
 
 	if len(ident.paths) != 0 {
 		t.Errorf("scanned %v, want nothing without a converter", ident.names())
@@ -122,7 +125,7 @@ func TestRunAll_ConvertRespectsCutoff(t *testing.T) {
 	}
 	conv := &fakeConverter{}
 
-	stats := RunAll(dir, t.TempDir(), nil, &recordingIdentifier{}, &fakeEditor{}, &fakePrompter{}, nil, nil, conv, cutoff)
+	stats, _ := RunAll(t.Context(), dir, t.TempDir(), nil, &recordingIdentifier{}, &fakeEditor{}, &fakePrompter{}, nil, nil, conv, cutoff)
 
 	if len(conv.calls) != 0 || stats.SkippedOld != 1 {
 		t.Errorf("converted %v, SkippedOld = %d; want an old source skipped", conv.calls, stats.SkippedOld)
@@ -137,7 +140,7 @@ func TestRunAll_RetryConvertsFailedSource(t *testing.T) {
 	}
 	ident := &recordingIdentifier{}
 
-	stats := RunAll(dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "y"}, nil, nil, &fakeConverter{}, time.Time{})
+	stats, _ := RunAll(t.Context(), dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "y"}, nil, nil, &fakeConverter{}, time.Time{})
 
 	if stats.Converted != 1 || !slices.Equal(ident.names(), []string{"ep.mkv"}) {
 		t.Errorf("Converted = %d, scanned %v; want ep.mp4 converted and ep.mkv scanned", stats.Converted, ident.names())
@@ -157,7 +160,7 @@ func TestRunAll_FullScanDropsFailureForSkippedSource(t *testing.T) {
 	}
 	conv := &fakeConverter{errs: map[string]error{"ep.mp4": errMKVExists}}
 
-	RunAll(dir, stateDir, nil, &recordingIdentifier{}, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, conv, time.Time{})
+	_, _ = RunAll(t.Context(), dir, stateDir, nil, &recordingIdentifier{}, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, conv, time.Time{})
 
 	if got := loadFailedCache(stateDir); len(got) != 0 {
 		t.Errorf("failed cache = %v, want empty", got)
@@ -170,7 +173,7 @@ func TestRunAll_VerboseConverterPrintsPlan(t *testing.T) {
 	conv := &loggingConverter{inner: &fakeConverter{}}
 
 	out := captureStdout(t, func() {
-		RunAll(dir, t.TempDir(), nil, &recordingIdentifier{}, &fakeEditor{}, &fakePrompter{}, nil, nil, conv, time.Time{})
+		_, _ = RunAll(t.Context(), dir, t.TempDir(), nil, &recordingIdentifier{}, &fakeEditor{}, &fakePrompter{}, nil, nil, conv, time.Time{})
 	})
 
 	if !strings.Contains(out, `  convert: mkvmerge -o "ep.mkv" "ep.mp4"`) {
@@ -191,14 +194,14 @@ func TestRunAll_ConvertsRealMP4(t *testing.T) {
 	}
 	dir := t.TempDir()
 	mp4 := filepath.Join(dir, "clip.mp4")
-	if out, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
+	if out, err := exec.CommandContext(t.Context(), ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
 		"-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac", "-shortest", mp4).CombinedOutput(); err != nil {
 		t.Fatalf("ffmpeg: %v\n%s", err, out)
 	}
 
 	var stats Stats
 	out := captureStdout(t, func() {
-		stats = RunAll(dir, t.TempDir(), nil, runner, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, runner, time.Time{})
+		stats, _ = RunAll(t.Context(), dir, t.TempDir(), nil, runner, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, runner, time.Time{})
 	})
 
 	if stats.Converted != 1 || stats.Scanned != 1 || stats.Failed != 0 {
@@ -218,7 +221,7 @@ func TestRunAll_ConvertPartialSuccess_ScansMKVAndWarns(t *testing.T) {
 
 	var stats Stats
 	out := captureStdout(t, func() {
-		stats = RunAll(dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, conv, time.Time{})
+		stats, _ = RunAll(t.Context(), dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, conv, time.Time{})
 	})
 
 	if stats.Converted != 1 || stats.Failed != 0 || !slices.Equal(ident.names(), []string{"ep.mkv"}) {
@@ -240,7 +243,7 @@ func TestRunAll_RetryWithSourceAndMKVScansMKVOnce(t *testing.T) {
 	}
 	ident := &countingIdentifier{}
 
-	RunAll(dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "y"}, nil, nil, &fakeConverter{}, time.Time{})
+	_, _ = RunAll(t.Context(), dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "y"}, nil, nil, &fakeConverter{}, time.Time{})
 
 	if n := ident.count["ep.mkv"]; n != 2 { // once in the und pass, once in the main pass
 		t.Errorf("ep.mkv identified %d times, want 2 (scanned once)", n)
@@ -253,7 +256,7 @@ type countingIdentifier struct {
 	count map[string]int
 }
 
-func (c *countingIdentifier) Identify(path string) (*MKVInfo, error) {
+func (c *countingIdentifier) Identify(_ context.Context, path string) (*MKVInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.count == nil {
@@ -263,4 +266,6 @@ func (c *countingIdentifier) Identify(path string) (*MKVInfo, error) {
 	return &MKVInfo{}, nil
 }
 
-func (c *countingIdentifier) ReadTagDate(string) (time.Time, bool) { return time.Time{}, false }
+func (c *countingIdentifier) ReadTagDate(context.Context, string) (time.Time, bool) {
+	return time.Time{}, false
+}

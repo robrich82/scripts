@@ -16,8 +16,8 @@ func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 func TestTMDBOriginClient_TransportErrorOmitsAPIKey(t *testing.T) {
 	const key = "s3cret-key"
 	c := &httpTMDBOriginClient{apiKey: key, client: &http.Client{Transport: failingTransport{}}}
-	_, _, tvErr := c.GetTVOriginByID("1399")
-	_, _, movieErr := c.GetMovieOriginByID("949")
+	_, _, tvErr := c.GetTVOriginByID(t.Context(), "1399")
+	_, _, movieErr := c.GetMovieOriginByID(t.Context(), "949")
 	for _, err := range []error{tvErr, movieErr} {
 		if err == nil {
 			t.Fatal("expected a transport error")
@@ -36,7 +36,7 @@ func TestTMDBOriginClient_TransportErrorOmitsAPIKey(t *testing.T) {
 func TestTMDBOriginClient_OddIDOmitsAPIKey(t *testing.T) {
 	for _, id := range []string{"12%zz", "1399?x=1", "1399#x"} {
 		c := &httpTMDBOriginClient{apiKey: "s3cret-key", client: &http.Client{Transport: failingTransport{}}}
-		_, _, err := c.GetTVOriginByID(id)
+		_, _, err := c.GetTVOriginByID(t.Context(), id)
 		if err == nil {
 			t.Fatalf("id %q: expected an error", id)
 		}

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,24 +115,40 @@ func main() {
 		ed = &loggingEditor{inner: runner}
 		conv = &loggingConverter{inner: runner}
 	}
-	stats := RunAll(dir, stateDir, lib, runner, ed, newStdinPrompter(), tmdb, runner, conv, cutoffDate)
+	ctx := interruptContext()
+	stats, err := RunAll(ctx, dir, stateDir, lib, runner, ed, newStdinPrompter(ctx), tmdb, runner, conv, cutoffDate)
+	os.Exit(finish(os.Stdout, stats, err))
+}
 
-	fmt.Println()
-	fmt.Println("========================================")
-	fmt.Printf("%-24s%s\n", "FINAL SUMMARY", "")
-	fmt.Println("========================================")
-	fmt.Printf("Total Converted to MKV: %d\n", stats.Converted)
-	fmt.Printf("Total Scanned:          %d\n", stats.Scanned)
-	fmt.Printf("Total Skipped (old):    %d\n", stats.SkippedOld)
-	fmt.Printf("Total Fixed:            %d\n", stats.Fixed)
-	fmt.Printf("Total Trimmed:          %d\n", stats.Trimmed)
-	fmt.Printf("Total Failed/Skipped:   %d\n", stats.Failed)
-	fmt.Println("----------------------------------------")
-	fmt.Printf("Langs Normalized:       %d\n", stats.LangFixes)
-	fmt.Printf("IETF Tags Fixed:        %d\n", stats.IETFFixes)
-	fmt.Printf("Video Lang Inherited:   %d\n", stats.VideoInherit)
-	fmt.Printf("Flag Rules Applied:     %d\n", stats.FlagFixes)
-	fmt.Printf("Names Added:            %d\n", stats.NamesAdded)
-	fmt.Printf("Date Header Fixes:      %d\n", stats.DateFixes)
-	fmt.Println("========================================")
+// finish prints RunAll's summary and returns the exit code: 130 after an
+// interrupt, else 0.
+func finish(w io.Writer, stats Stats, err error) int {
+	if errors.Is(err, context.Canceled) {
+		printSummary(w, "INTERRUPTED", stats)
+		return 130
+	}
+	printSummary(w, "FINAL SUMMARY", stats)
+	return 0
+}
+
+// printSummary writes the closing counts, headed by label.
+func printSummary(w io.Writer, label string, stats Stats) {
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "========================================")
+	fmt.Fprintln(w, label)
+	fmt.Fprintln(w, "========================================")
+	fmt.Fprintf(w, "Total Converted to MKV: %d\n", stats.Converted)
+	fmt.Fprintf(w, "Total Scanned:          %d\n", stats.Scanned)
+	fmt.Fprintf(w, "Total Skipped (old):    %d\n", stats.SkippedOld)
+	fmt.Fprintf(w, "Total Fixed:            %d\n", stats.Fixed)
+	fmt.Fprintf(w, "Total Trimmed:          %d\n", stats.Trimmed)
+	fmt.Fprintf(w, "Total Failed/Skipped:   %d\n", stats.Failed)
+	fmt.Fprintln(w, "----------------------------------------")
+	fmt.Fprintf(w, "Langs Normalized:       %d\n", stats.LangFixes)
+	fmt.Fprintf(w, "IETF Tags Fixed:        %d\n", stats.IETFFixes)
+	fmt.Fprintf(w, "Video Lang Inherited:   %d\n", stats.VideoInherit)
+	fmt.Fprintf(w, "Flag Rules Applied:     %d\n", stats.FlagFixes)
+	fmt.Fprintf(w, "Names Added:            %d\n", stats.NamesAdded)
+	fmt.Fprintf(w, "Date Header Fixes:      %d\n", stats.DateFixes)
+	fmt.Fprintln(w, "========================================")
 }

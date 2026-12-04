@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -16,19 +17,19 @@ import (
 // searchTMDB finds one movie and one show, and knows both by ID.
 type searchTMDB struct{}
 
-func (searchTMDB) GetTVOriginByID(string) (OriginInfo, bool, error) {
+func (searchTMDB) GetTVOriginByID(context.Context, string) (OriginInfo, bool, error) {
 	return OriginInfo{OrigLang: "ja"}, true, nil
 }
 
-func (searchTMDB) GetMovieOriginByID(string) (OriginInfo, bool, error) {
+func (searchTMDB) GetMovieOriginByID(context.Context, string) (OriginInfo, bool, error) {
 	return OriginInfo{OrigLang: "fr"}, true, nil
 }
 
-func (searchTMDB) SearchTV(string, string) ([]TVSearchCandidate, error) {
+func (searchTMDB) SearchTV(context.Context, string, string) ([]TVSearchCandidate, error) {
 	return []TVSearchCandidate{{ID: "77", Name: "Show", Year: "2020"}}, nil
 }
 
-func (searchTMDB) SearchMovie(string, string) ([]MovieSearchCandidate, error) {
+func (searchTMDB) SearchMovie(context.Context, string, string) ([]MovieSearchCandidate, error) {
 	return []MovieSearchCandidate{{ID: "42", Title: "Amelie", Year: "2001"}}, nil
 }
 
@@ -42,11 +43,11 @@ type titleTMDB struct {
 	onOrigin func(id string)   // runs on each ID lookup, when set
 }
 
-func (f titleTMDB) GetTVOriginByID(id string) (OriginInfo, bool, error) {
-	return f.GetMovieOriginByID(id)
+func (f titleTMDB) GetTVOriginByID(ctx context.Context, id string) (OriginInfo, bool, error) {
+	return f.GetMovieOriginByID(ctx, id)
 }
 
-func (f titleTMDB) GetMovieOriginByID(id string) (OriginInfo, bool, error) {
+func (f titleTMDB) GetMovieOriginByID(_ context.Context, id string) (OriginInfo, bool, error) {
 	if f.onOrigin != nil {
 		f.onOrigin(id)
 	}
@@ -57,7 +58,7 @@ func (f titleTMDB) GetMovieOriginByID(id string) (OriginInfo, bool, error) {
 	return OriginInfo{OrigLang: lang}, ok, nil
 }
 
-func (f titleTMDB) SearchTV(title, year string) ([]TVSearchCandidate, error) {
+func (f titleTMDB) SearchTV(_ context.Context, title, year string) ([]TVSearchCandidate, error) {
 	if f.onSearch != nil {
 		f.onSearch()
 	}
@@ -67,7 +68,7 @@ func (f titleTMDB) SearchTV(title, year string) ([]TVSearchCandidate, error) {
 	return []TVSearchCandidate{{ID: f.ids[title], Name: title, Year: year}}, nil
 }
 
-func (f titleTMDB) SearchMovie(title, year string) ([]MovieSearchCandidate, error) {
+func (f titleTMDB) SearchMovie(_ context.Context, title, year string) ([]MovieSearchCandidate, error) {
 	if f.onSearch != nil {
 		f.onSearch()
 	}
@@ -206,7 +207,7 @@ func TestFetchOrigins_MovieIDSavedWithFiles(t *testing.T) {
 	writeSibling(t, cachePath, `{"movies":{"9":"M"},"tmdb_ids":{"Coco:2017":"9"},"files":{"C:\\coco.mkv":"9"}}`)
 
 	captureStdout(t, func() {
-		origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"})
+		origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"})
 		if origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr for the confirmed movie", origins)
 		}
@@ -236,7 +237,7 @@ func TestFetchOrigins_TwoMoviesGetTheirOwnIDs(t *testing.T) {
 	}
 
 	captureStdout(t, func() {
-		origins, _ := fetchOrigins(append(amelie, coco...), root, "movie", tmdb, &fakePrompter{answer: "y"})
+		origins, _ := fetchOrigins(t.Context(), append(amelie, coco...), root, "movie", tmdb, &fakePrompter{answer: "y"})
 		if origins["Amelie (2001)"].OrigLang != "fr" || origins["Coco (2017)"].OrigLang != "es" {
 			t.Errorf("origins = %v; want Amelie fr and Coco es", origins)
 		}
@@ -264,7 +265,7 @@ func TestFetchOrigins_FirstRunCreatesSiblingCache(t *testing.T) {
 		t.Run(tc.libType, func(t *testing.T) {
 			root, paths := siblingLibrary(t, tc.entry, "a.mkv")
 			out := captureStdout(t, func() {
-				fetchOrigins(paths, root, tc.libType, searchTMDB{}, &fakePrompter{answer: "y"})
+				fetchOrigins(t.Context(), paths, root, tc.libType, searchTMDB{}, &fakePrompter{answer: "y"})
 			})
 			if strings.Contains(out, "[WARN]") {
 				t.Errorf("unexpected warning:\n%s", out)
@@ -284,7 +285,7 @@ func TestFetchOrigins_NullMovieCacheIsEmpty(t *testing.T) {
 			writeSibling(t, movieRatingCachePath(), content)
 
 			out := captureStdout(t, func() {
-				fetchOrigins(paths, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"})
+				fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"})
 			})
 
 			if strings.Contains(out, "[WARN]") {
@@ -327,7 +328,7 @@ func TestFetchOrigins_MovieFoundByMappedFile(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"194": "fr"}}
 
 	captureStdout(t, func() {
-		origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t})
+		origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t})
 		if origins["Amelie.(2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr from the mapped file's ID", origins)
 		}
@@ -342,7 +343,7 @@ func TestFetchOrigins_FlatMovieLibrary(t *testing.T) {
 	path := filepath.Join(root, "Amelie (2001).mkv")
 
 	captureStdout(t, func() {
-		origins, _ := fetchOrigins([]string{path}, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"})
+		origins, _ := fetchOrigins(t.Context(), []string{path}, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"})
 		if origins["Amelie (2001).mkv"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr for the flat movie", origins)
 		}
@@ -385,7 +386,7 @@ func TestFetchOrigins_CorruptSiblingCacheLeftAlone(t *testing.T) {
 			writeSibling(t, tc.cachePath(), tc.corrupt)
 
 			out := captureStdout(t, func() {
-				origins, _ := fetchOrigins(paths, root, tc.libType, searchTMDB{}, &fakePrompter{answer: "y"})
+				origins, _ := fetchOrigins(t.Context(), paths, root, tc.libType, searchTMDB{}, &fakePrompter{answer: "y"})
 				for _, e := range tc.entries {
 					if origins[e].IsZero() {
 						t.Errorf("origins[%q] unset (%v); want the confirmed ID used for this run", e, origins)
@@ -411,7 +412,7 @@ func TestFetchOrigins_ShowCacheTrailingDataAccepted(t *testing.T) {
 	writeSibling(t, tvShowCachePath(), `{"Old Show":"5"} junk`)
 
 	out := captureStdout(t, func() {
-		fetchOrigins(paths, root, "tv", searchTMDB{}, &fakePrompter{answer: "y"})
+		fetchOrigins(t.Context(), paths, root, "tv", searchTMDB{}, &fakePrompter{answer: "y"})
 	})
 
 	if strings.Contains(out, "[WARN]") {
@@ -430,7 +431,7 @@ func TestFetchOrigins_ShowIDSaved(t *testing.T) {
 	writeSibling(t, tvShowCachePath(), `{"Old Show": 123}`)
 
 	captureStdout(t, func() {
-		fetchOrigins(paths, root, "tv", searchTMDB{}, &fakePrompter{answer: "y"})
+		fetchOrigins(t.Context(), paths, root, "tv", searchTMDB{}, &fakePrompter{answer: "y"})
 	})
 
 	saved := readSibling(t, tvShowCachePath())
@@ -489,7 +490,7 @@ func TestFetchOrigins_SaveFailureRetried(t *testing.T) {
 			t.Cleanup(func() { beforeFinalSiblingSave = old })
 
 			out := captureStdout(t, func() {
-				if origins, _ := fetchOrigins(paths, root, "movie", tmdb, &fakePrompter{answer: "y"}); len(origins) != 2 {
+				if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, &fakePrompter{answer: "y"}); len(origins) != 2 {
 					t.Errorf("origins = %v; want both movies despite the failed save", origins)
 				}
 			})
@@ -590,7 +591,7 @@ func TestFetchOrigins_SaveFailureRetriedAnyPlatform(t *testing.T) {
 				t.Cleanup(func() { beforeFinalSiblingSave = old })
 
 				out := captureStdout(t, func() {
-					if origins, _ := fetchOrigins(paths, root, lib.libType, tmdb, &fakePrompter{answer: "y"}); len(origins) != 2 {
+					if origins, _ := fetchOrigins(t.Context(), paths, root, lib.libType, tmdb, &fakePrompter{answer: "y"}); len(origins) != 2 {
 						t.Errorf("origins = %v; want both despite the failed save", origins)
 					}
 				})
@@ -634,7 +635,7 @@ func TestFetchOrigins_ShowPathAnySpelling(t *testing.T) {
 		tmdb := titleTMDB{langs: map[string]string{"77": "ja"}}
 
 		captureStdout(t, func() {
-			if origins, _ := fetchOrigins(paths, root, "tv", tmdb, noPrompter{t}); origins["Show (2020)"].OrigLang != "ja" {
+			if origins, _ := fetchOrigins(t.Context(), paths, root, "tv", tmdb, noPrompter{t}); origins["Show (2020)"].OrigLang != "ja" {
 				t.Errorf("origins = %v; want ja from the cached ID", origins)
 			}
 		})
@@ -646,7 +647,7 @@ func TestFetchOrigins_ShowPathAnySpelling(t *testing.T) {
 		writeSibling(t, tvShowCachePath(), mustJSON(t, map[string]any{upper: true}))
 
 		captureStdout(t, func() {
-			fetchOrigins(paths, root, "tv", searchTMDB{}, &fakePrompter{answer: "y"})
+			fetchOrigins(t.Context(), paths, root, "tv", searchTMDB{}, &fakePrompter{answer: "y"})
 		})
 
 		saved := readSibling(t, tvShowCachePath())
@@ -727,7 +728,7 @@ func TestFetchOrigins_ShowCacheHit(t *testing.T) {
 			tmdb := titleTMDB{langs: map[string]string{"77": "ja"}}
 
 			captureStdout(t, func() {
-				origins, _ := fetchOrigins(paths, root, "tv", tmdb, noPrompter{t})
+				origins, _ := fetchOrigins(t.Context(), paths, root, "tv", tmdb, noPrompter{t})
 				if origins["Show (2020)"].OrigLang != "ja" {
 					t.Errorf("origins = %v; want ja from cached ID 77", origins)
 				}
@@ -752,7 +753,7 @@ func TestFetchOrigins_UnloadableIDNotSaved(t *testing.T) {
 			tmdb := titleTMDB{ids: map[string]string{"Amelie": "42"}, langs: tc.langs}
 
 			captureStdout(t, func() {
-				fetchOrigins(paths, root, tc.libType, tmdb, &fakePrompter{answer: "y"})
+				fetchOrigins(t.Context(), paths, root, tc.libType, tmdb, &fakePrompter{answer: "y"})
 			})
 
 			if b, err := os.ReadFile(tc.cachePath()); !os.IsNotExist(err) {
@@ -789,7 +790,7 @@ func TestFetchOrigins_ManualIDMustBeDigits(t *testing.T) {
 			}
 
 			captureStdout(t, func() {
-				fetchOrigins(paths, root, libType, tmdb, p)
+				fetchOrigins(t.Context(), paths, root, libType, tmdb, p)
 			})
 
 			if len(p.asked) != len(tc.answers) {
@@ -847,7 +848,7 @@ func TestFetchOrigins_NoInputSkipsLookups(t *testing.T) {
 	p := &scriptPrompter{}
 
 	out := captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, p); len(origins) != 0 {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, p); len(origins) != 0 {
 			t.Errorf("origins = %v; want none", origins)
 		}
 	})
@@ -874,7 +875,7 @@ func TestFetchOrigins_OnlyOwnLibraryCacheLoaded(t *testing.T) {
 			writeSibling(t, tc.otherCache(), `{"tmdb_ids":`)
 
 			out := captureStdout(t, func() {
-				fetchOrigins(paths, root, tc.libType, searchTMDB{}, &fakePrompter{answer: "y"})
+				fetchOrigins(t.Context(), paths, root, tc.libType, searchTMDB{}, &fakePrompter{answer: "y"})
 			})
 
 			if strings.Contains(out, "[WARN]") {
@@ -897,7 +898,7 @@ func TestFetchOrigins_NoConfigDirWarnsOnce(t *testing.T) {
 	}
 
 	out := captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"}); len(origins) != 2 {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"}); len(origins) != 2 {
 			t.Errorf("origins = %v; want both movies", origins)
 		}
 	})
@@ -923,7 +924,7 @@ func TestFetchOrigins_CacheCorruptedMidRunSaveHint(t *testing.T) {
 	}
 
 	out := captureStdout(t, func() {
-		fetchOrigins(paths, root, "movie", tmdb, &fakePrompter{answer: "y"})
+		fetchOrigins(t.Context(), paths, root, "movie", tmdb, &fakePrompter{answer: "y"})
 	})
 
 	if !strings.Contains(out, "could not save") || strings.Contains(strings.ToLower(out), "close any program") {
@@ -950,7 +951,7 @@ func TestFetchOrigins_LoadWarningSaysWhatHappens(t *testing.T) {
 			writeSibling(t, tc.cachePath(), `{`)
 
 			out := captureStdout(t, func() {
-				fetchOrigins(paths, root, tc.libType, searchTMDB{}, &fakePrompter{answer: "y"})
+				fetchOrigins(t.Context(), paths, root, tc.libType, searchTMDB{}, &fakePrompter{answer: "y"})
 			})
 
 			for _, w := range tc.want {
@@ -972,7 +973,7 @@ func TestFetchOrigins_UnreadableCacheNotCalledCorrupt(t *testing.T) {
 	}
 
 	out := captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"}); len(origins) != 1 {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, &fakePrompter{answer: "y"}); len(origins) != 1 {
 			t.Errorf("origins = %v; want the confirmed movie", origins)
 		}
 	})
@@ -995,7 +996,7 @@ func TestFetchOrigins_SameMovieKeyAskedOnce(t *testing.T) {
 	p := &scriptPrompter{answers: []string{"y", "y"}}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, p); len(origins) != 2 {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, p); len(origins) != 2 {
 			t.Errorf("origins = %v; want both roots", origins)
 		}
 	})
@@ -1046,7 +1047,7 @@ func TestFetchOrigins_CollectionUsesMostMappedID(t *testing.T) {
 			}
 
 			captureStdout(t, func() {
-				origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t})
+				origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t})
 				if got, want := origins["Kill Bill Collection"].OrigLang, tmdb.langs[tc.wantID]; got != want {
 					t.Errorf("origin = %q; want %q from ID %s", got, want, tc.wantID)
 				}
@@ -1068,7 +1069,7 @@ func TestFetchOrigins_TitleKeyHitMapsFiles(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"194": "fr"}}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr from the title key", origins)
 		}
 	})
@@ -1078,7 +1079,7 @@ func TestFetchOrigins_TitleKeyHitMapsFiles(t *testing.T) {
 		t.Errorf("tmdb_ids = %v, files = %v; want the title key kept and the .mkv → 194", ids, files)
 	}
 	before, _ := os.ReadFile(movieRatingCachePath())
-	captureStdout(t, func() { fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}) })
+	captureStdout(t, func() { fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}) })
 	if after, _ := os.ReadFile(movieRatingCachePath()); string(after) != string(before) {
 		t.Errorf("second run rewrote the cache:\n%s", after)
 	}
@@ -1095,7 +1096,7 @@ func TestFetchOrigins_UnloadableMovieCacheNotUsed(t *testing.T) {
 	p := &scriptPrompter{answers: []string{"y"}}
 
 	out := captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", tmdb, p); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, p); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr from the confirmed search result", origins)
 		}
 	})
@@ -1151,7 +1152,7 @@ func TestFetchOrigins_MovieFileMappingUsed(t *testing.T) {
 			tmdb := titleTMDB{langs: map[string]string{"1": "en", "5": "de", "194": "fr"}}
 
 			captureStdout(t, func() {
-				origins, _ := fetchOrigins([]string{path}, root, "movie", tmdb, noPrompter{t})
+				origins, _ := fetchOrigins(t.Context(), []string{path}, root, "movie", tmdb, noPrompter{t})
 				if len(origins) != 1 {
 					t.Fatalf("origins = %v; want one", origins)
 				}
@@ -1180,7 +1181,7 @@ func TestFetchOrigins_MappedFileMatchesAnySpelling(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"194": "fr"}}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr from the mapped file", origins)
 		}
 	})
@@ -1216,7 +1217,7 @@ func TestFetchOrigins_TitleKeyNotMappedToSeveralFiles(t *testing.T) {
 			tmdb := titleTMDB{langs: map[string]string{"194": "fr"}}
 
 			captureStdout(t, func() {
-				if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+				if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 					t.Errorf("origins = %v; want fr from the title key", origins)
 				}
 			})
@@ -1259,7 +1260,7 @@ func TestFetchOrigins_RootFilesBeatExtras(t *testing.T) {
 			tmdb := titleTMDB{langs: map[string]string{"5": "en", "194": "fr"}}
 
 			captureStdout(t, func() {
-				origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t})
+				origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t})
 				if got, want := origins["Amelie (2001)"].OrigLang, tmdb.langs[tc.wantID]; got != want {
 					t.Errorf("origin = %q; want %q from ID %s", got, want, tc.wantID)
 				}
@@ -1279,7 +1280,7 @@ func TestFetchOrigins_GoneFileMappingIgnored(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"5": "en", "194": "fr"}}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr from the file that exists", origins)
 		}
 	})
@@ -1297,7 +1298,7 @@ func TestFetchOrigins_GroupingFolderAsked(t *testing.T) {
 	p := &scriptPrompter{answers: []string{""}}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(append(amelie, coco...), root, "movie", tmdb, p); len(origins) != 0 {
+		if origins, _ := fetchOrigins(t.Context(), append(amelie, coco...), root, "movie", tmdb, p); len(origins) != 0 {
 			t.Errorf("origins = %v; want none, the question was skipped", origins)
 		}
 	})
@@ -1330,7 +1331,7 @@ func TestFetchOrigins_GroupingFolderMoviesGetOwnOrigins(t *testing.T) {
 			p := &scriptPrompter{answers: tc.answers}
 
 			captureStdout(t, func() {
-				origins, roots := fetchOrigins(append(amelie, coco...), root, "movie", tmdb, p)
+				origins, roots := fetchOrigins(t.Context(), append(amelie, coco...), root, "movie", tmdb, p)
 				if origins[amelieDir].OrigLang != "fr" || origins[cocoDir].OrigLang != "es" || len(origins) != 2 {
 					t.Errorf("origins = %v; want %s fr and %s es", origins, amelieDir, cocoDir)
 				}
@@ -1364,7 +1365,7 @@ func TestFetchOrigins_GroupingFolderOneMovieMapped(t *testing.T) {
 	p := &scriptPrompter{answers: []string{"y"}}
 
 	captureStdout(t, func() {
-		origins, _ := fetchOrigins(append(amelie, coco...), root, "movie", tmdb, p)
+		origins, _ := fetchOrigins(t.Context(), append(amelie, coco...), root, "movie", tmdb, p)
 		if origins[filepath.Join("A-M", "Amelie (2001)")].OrigLang != "fr" || origins[filepath.Join("A-M", "Coco (2017)")].OrigLang != "es" {
 			t.Errorf("origins = %v; want Amelie fr from its mapping and Coco es from the answer", origins)
 		}
@@ -1390,7 +1391,7 @@ func TestFetchOrigins_GroupingFolderMovieFolderRules(t *testing.T) {
 	tmdb := titleTMDB{ids: map[string]string{"Amelie": "42", "Kill Bill Collection": "24"}, langs: map[string]string{"42": "fr", "24": "en"}}
 
 	out := captureStdout(t, func() {
-		origins, _ := fetchOrigins(append(discs, collection...), root, "movie", tmdb, &scriptPrompter{answers: []string{"y", "y"}})
+		origins, _ := fetchOrigins(t.Context(), append(discs, collection...), root, "movie", tmdb, &scriptPrompter{answers: []string{"y", "y"}})
 		if origins[filepath.Join("A-M", "Amelie (2001)")].OrigLang != "fr" || origins[filepath.Join("A-M", "Kill Bill Collection")].OrigLang != "en" {
 			t.Errorf("origins = %v; want Amelie fr and the collection en", origins)
 		}
@@ -1467,7 +1468,7 @@ func TestFetchOrigins_MissingIDFallsBack(t *testing.T) {
 			tmdb := titleTMDB{langs: map[string]string{"194": "fr"}} // no 5
 
 			out := captureStdout(t, func() {
-				if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+				if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 					t.Errorf("origins = %v; want fr from ID 194", origins)
 				}
 			})
@@ -1490,7 +1491,7 @@ func TestFetchOrigins_EmptyMappingNotRewritten(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"194": "fr"}}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr from the title key", origins)
 		}
 	})
@@ -1532,7 +1533,7 @@ func TestFetchOrigins_BackfillSaveFailure(t *testing.T) {
 			beforeFinalSiblingSave = func() {}
 			t.Cleanup(func() { beforeFinalSiblingSave = old })
 
-			out := captureStdout(t, func() { fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}) })
+			out := captureStdout(t, func() { fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}) })
 
 			lost := strings.Contains(out, "lost, and the next run asks for them again: Amelie (2001) (id 194)")
 			unmapped := strings.Contains(out, "files aren't mapped to their IDs yet; the next run maps them, unless mkv-movie --clean drops the IDs first: Amelie (2001) (id 194)")
@@ -1593,7 +1594,7 @@ func TestFetchOrigins_AnswerForSeveralMoviesNotSaved(t *testing.T) {
 			before, _ := os.ReadFile(movieRatingCachePath())
 
 			out := captureStdout(t, func() {
-				if origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, &scriptPrompter{answers: []string{"y"}}); origins["A-M"].OrigLang != "fr" {
+				if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, &scriptPrompter{answers: []string{"y"}}); origins["A-M"].OrigLang != "fr" {
 					t.Errorf("origins = %v; want fr from the confirmed answer", origins)
 				}
 			})
@@ -1629,7 +1630,7 @@ func TestFetchOrigins_BackfillKeepsTypedID(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"194": "fr"}, onOrigin: func(id string) { looked = append(looked, id) }}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr", origins)
 		}
 	})
@@ -1653,7 +1654,7 @@ func TestFetchOrigins_TMDBErrorDoesNotFallBack(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"5": "", "194": "fr"}, onOrigin: func(id string) { looked = append(looked, id) }}
 
 	out := captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); len(origins) != 0 {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); len(origins) != 0 {
 			t.Errorf("origins = %v; want none after the error", origins)
 		}
 	})
@@ -1676,7 +1677,7 @@ func TestFetchOrigins_AllIDsMissing(t *testing.T) {
 	before, _ := os.ReadFile(movieRatingCachePath())
 
 	out := captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", titleTMDB{}, noPrompter{t}); len(origins) != 0 {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", titleTMDB{}, noPrompter{t}); len(origins) != 0 {
 			t.Errorf("origins = %v; want none", origins)
 		}
 	})
@@ -1696,14 +1697,16 @@ func TestFetchOrigins_MultiDiscMovieSaved(t *testing.T) {
 	paths := addEntry(t, root, filepath.Join("Amelie (2001)", "Disc1"), "a.mkv")
 	paths = append(paths, addEntry(t, root, filepath.Join("Amelie (2001)", "Disc2"), "b.mkv")...)
 
-	captureStdout(t, func() { fetchOrigins(paths, root, "movie", searchTMDB{}, &scriptPrompter{answers: []string{"y"}}) })
+	captureStdout(t, func() {
+		fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, &scriptPrompter{answers: []string{"y"}})
+	})
 
 	ids, files := readMovieSections(t)
 	if ids["Amelie:2001"] != "42" || files[paths[0]] != "42" || files[paths[1]] != "42" {
 		t.Errorf("tmdb_ids = %v, files = %v; want the answer saved for both discs", ids, files)
 	}
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("run 2 origins = %v; want fr without asking", origins)
 		}
 	})
@@ -1728,7 +1731,7 @@ func TestFetchOrigins_FlatCollectionFilesNotMapped(t *testing.T) {
 			before, _ := os.ReadFile(movieRatingCachePath())
 
 			out := captureStdout(t, func() {
-				if origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, &scriptPrompter{answers: []string{"y"}}); origins[tc.entry].OrigLang != "fr" {
+				if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, &scriptPrompter{answers: []string{"y"}}); origins[tc.entry].OrigLang != "fr" {
 					t.Errorf("origins = %v; want fr from the confirmed answer", origins)
 				}
 			})
@@ -1746,7 +1749,7 @@ func TestFetchOrigins_FlatCollectionFilesNotMapped(t *testing.T) {
 			}
 			saved, _ := os.ReadFile(movieRatingCachePath())
 			captureStdout(t, func() {
-				if origins, _ := fetchOrigins(paths, root, "movie", searchTMDB{}, noPrompter{t}); origins[tc.entry].OrigLang != "fr" {
+				if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", searchTMDB{}, noPrompter{t}); origins[tc.entry].OrigLang != "fr" {
 					t.Errorf("run 2 origins = %v; want fr from the title key without asking", origins)
 				}
 			})
@@ -1764,7 +1767,7 @@ func TestFetchOrigins_SingleNestedIDUsed(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"194": "fr"}}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr from the subfolder files' ID", origins)
 		}
 	})
@@ -1781,7 +1784,7 @@ func TestFetchOrigins_OfflineDriveMappingCounts(t *testing.T) {
 	tmdb := titleTMDB{langs: map[string]string{"194": "fr"}}
 
 	captureStdout(t, func() {
-		if origins, _ := fetchOrigins([]string{path}, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
+		if origins, _ := fetchOrigins(t.Context(), []string{path}, root, "movie", tmdb, noPrompter{t}); origins["Amelie (2001)"].OrigLang != "fr" {
 			t.Errorf("origins = %v; want fr from the offline file's ID", origins)
 		}
 	})
@@ -1817,7 +1820,7 @@ func TestFetchOrigins_GroupingFolderNoYearSubfolderNotSaved(t *testing.T) {
 	}
 
 	captureStdout(t, func() {
-		origins, _ := fetchOrigins(append(vol1, extras...), root, "movie", tmdb, &scriptPrompter{answers: []string{"a"}})
+		origins, _ := fetchOrigins(t.Context(), append(vol1, extras...), root, "movie", tmdb, &scriptPrompter{answers: []string{"a"}})
 		if origins[vol1Dir].OrigLang != "en" || origins[extrasDir].OrigLang != "ja" {
 			t.Errorf("origins = %v; want each folder's answer for the run", origins)
 		}
