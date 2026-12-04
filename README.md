@@ -144,7 +144,7 @@ cbz-fix --update-cover  # replace in-archive cover with a higher-res cover.jpg s
 Done — processed: 2  renamed: 0  errors: 0
 ```
 
-Ctrl+C stops before the next page conversion or file, or at the `--update-cover` prompt, prints the summary headed `Interrupted` and exits 130. A comic it stops part-way is left as it was. A second Ctrl+C also kills the conversion in progress, as closing the terminal or SIGTERM does. A third quits at once, which can leave a `cbzfix-*.tmp` (or a truncated `.bak` with `--backup`) beside the comic being written.
+Ctrl+C stops before the next page conversion or file, or at the `--update-cover` prompt, prints the summary headed `Interrupted` and exits 130. A comic it stops part-way is left as it was. A second Ctrl+C also kills the conversion in progress, as closing the terminal or SIGTERM does; after either, further SIGTERM or SIGHUP is ignored, so only Ctrl+C or SIGKILL ends a hung run. A third Ctrl+C quits at once, which can leave a `cbzfix-*.tmp` (or a truncated `.bak` with `--backup`) beside the comic being written.
 
 ---
 

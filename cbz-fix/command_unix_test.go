@@ -51,14 +51,16 @@ func init() {
 		waitFor(killContext(ctx), "killed")
 		interruptUntilDead()
 	}
-	helperModes["hup"] = func() {
+	helperModes["hup"] = func() { quitTwice(syscall.SIGHUP) } // a closed terminal
+	helperModes["sigterm"] = func() { quitTwice(syscall.SIGTERM) }
+	// Run with stdout and stderr on a broken pipe: Ctrl+C, then the notice
+	// and the summary's writes.
+	helperModes["broken-pipe"] = func() {
 		ctx := interruptContext()
-		raise(syscall.SIGHUP)
-		waitFor(killContext(ctx), "stopped and killed")
-		raise(syscall.SIGHUP) // a closed terminal's second hangup
-		time.Sleep(200 * time.Millisecond)
-		fmt.Println("absorbed")
-		interruptUntilDead()
+		raise(syscall.SIGINT)
+		waitFor(ctx, "stopped")
+		time.Sleep(100 * time.Millisecond) // the notice's write
+		fmt.Println("summary")
 	}
 	// nohup: an ignored hangup doesn't stop cbz-fix.
 	helperModes["ignored-hup"] = func() {
@@ -68,7 +70,8 @@ func init() {
 		sayStopped(ctx)
 	}
 	// A background job in a script: with SIGINT ignored, no other signal
-	// becomes an interrupt.
+	// becomes an interrupt, since notify doesn't Notify an empty list (which
+	// would relay every signal).
 	helperModes["ignored-int"] = func() {
 		signal.Ignore(syscall.SIGINT)
 		ctx := interruptContext()
@@ -95,6 +98,21 @@ func waitFor(ctx context.Context, done string) {
 	}
 }
 
+// quitTwice sends sig, then sends it again once the kill is requested, as a
+// closed terminal does, and checks Ctrl+C then quits. The repeats cover the
+// moment watchSignals restores the default handling.
+func quitTwice(sig syscall.Signal) {
+	ctx := interruptContext()
+	raise(sig)
+	waitFor(killContext(ctx), "stopped and killed")
+	for range 5 {
+		raise(sig)
+		time.Sleep(50 * time.Millisecond)
+	}
+	fmt.Println("absorbed")
+	interruptUntilDead()
+}
+
 // interruptUntilDead sends Ctrl+C until one gets the default handling.
 func interruptUntilDead() {
 	for range 100 {
@@ -115,8 +133,9 @@ func sayStopped(ctx context.Context) {
 }
 
 // The signal sequences interruptContext handles, run in a child that signals
-// itself: three Ctrl+Cs (the third quits), a hangup (a second is absorbed, and
-// Ctrl+C then quits), and signals the process started out ignoring.
+// itself: three Ctrl+Cs (the third quits), a quit (a second is absorbed, and
+// Ctrl+C then quits), Ctrl+C with output to a broken pipe, and signals the
+// process started out ignoring.
 func TestInterruptContext(t *testing.T) {
 	cases := []struct {
 		mode, want string
@@ -125,6 +144,7 @@ func TestInterruptContext(t *testing.T) {
 	}{
 		{"int3", "stopped\nkilled", syscall.SIGINT, []syscall.Signal{syscall.SIGINT}},
 		{"hup", "stopped and killed\nabsorbed", syscall.SIGINT, []syscall.Signal{syscall.SIGHUP, syscall.SIGINT}},
+		{"sigterm", "stopped and killed\nabsorbed", syscall.SIGINT, []syscall.Signal{syscall.SIGTERM, syscall.SIGINT}},
 		{"ignored-hup", "kept running", 0, nil},
 		{"ignored-int", "kept running", 0, nil},
 	}
@@ -132,7 +152,7 @@ func TestInterruptContext(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			for _, sig := range tc.needs {
 				if signal.Ignored(sig) {
-					t.Skipf("%v is ignored here (nohup?), so the child inherits that", sig)
+					t.Skipf("%v is ignored here (nohup, or a background job?), so the child inherits that", sig)
 				}
 			}
 			cmd := exec.CommandContext(t.Context(), os.Args[0])
@@ -153,6 +173,27 @@ func TestInterruptContext(t *testing.T) {
 				t.Errorf("ended with %v, want death by %v (stderr %q)", err, tc.diesBy, stderr)
 			}
 		})
+	}
+}
+
+// Ctrl+C in `cbz-fix 2>&1 | tee log` ends tee too, so the notice and the
+// summary go to a broken pipe: that mustn't end cbz-fix before it kills magick
+// and exits 130.
+func TestInterruptContext_BrokenPipe(t *testing.T) {
+	if signal.Ignored(syscall.SIGINT) {
+		t.Skip("SIGINT is ignored here, so the child inherits that")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0])
+	cmd.Env = append(os.Environ(), helperEnv+"=broken-pipe")
+	cmd.Stdout, cmd.Stderr = w, w
+	if err := cmd.Run(); err != nil {
+		t.Errorf("ended with %v, want success", err)
 	}
 }
 

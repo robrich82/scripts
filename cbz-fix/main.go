@@ -68,7 +68,8 @@ const eofGrace = 250 * time.Millisecond
 
 // newPrompt returns --update-cover's y/n prompt, writing questions to w and
 // reading answers from r. Once ctx is cancelled it returns ctx's error without
-// waiting for an answer.
+// waiting for an answer. On every platform, a read that ends in EOF first
+// waits up to eofGrace for an interrupt.
 func newPrompt(ctx context.Context, r io.Reader, w io.Writer) func(q string) (bool, error) {
 	br := bufio.NewReader(r)
 	type answer struct {

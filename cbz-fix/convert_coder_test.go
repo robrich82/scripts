@@ -136,8 +136,7 @@ func TestProcessCBZ_DryRunRejectsSVG(t *testing.T) {
 // tinyGIF is a 1×1 GIF, a page magickToPNG accepts.
 var tinyGIF = []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
 
-// magickToPNG lets magick finish after one interrupt; processCBZ stops before
-// the next conversion instead.
+// magickToPNG lets magick finish after one interrupt.
 func TestMagickToPNG_FinishesAfterInterrupt(t *testing.T) {
 	if _, err := exec.LookPath(magickBin); err != nil {
 		t.Skip("ImageMagick not installed")

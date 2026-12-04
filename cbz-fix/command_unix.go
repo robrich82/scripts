@@ -23,6 +23,11 @@ func isolate(cmd *exec.Cmd) {
 	}
 }
 
-// quitSignals end cbz-fix without reaching its isolated children, so it has to
-// kill them itself.
+// quitSignals would end cbz-fix by default without reaching its isolated
+// children, so it catches them and kills the children itself.
 var quitSignals = []os.Signal{syscall.SIGTERM, syscall.SIGHUP}
+
+// pipeSignals is SIGPIPE, which ends cbz-fix on a write to a broken stdout or
+// stderr unless caught. Caught (not ignored, which magick would inherit), the
+// write fails instead.
+var pipeSignals = []os.Signal{syscall.SIGPIPE}

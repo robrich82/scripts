@@ -18,6 +18,10 @@ func isolate(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 }
 
-// quitSignals end cbz-fix without reaching its isolated children: Go reports
-// a closed console, logoff or shutdown as SIGTERM.
+// quitSignals would end cbz-fix by default without reaching its isolated
+// children, so it catches them and kills the children itself. Go reports a
+// closed console, logoff or shutdown as SIGTERM.
 var quitSignals = []os.Signal{syscall.SIGTERM}
+
+// pipeSignals is empty: a write to a broken pipe fails without a signal.
+var pipeSignals []os.Signal
