@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -53,8 +54,14 @@ func init() {
 	}
 	helperModes["hup"] = func() { quitTwice(syscall.SIGHUP) } // a closed terminal
 	helperModes["sigterm"] = func() { quitTwice(syscall.SIGTERM) }
-	// Run with stdout and stderr on a broken pipe: Ctrl+C, then the notice
-	// and the summary's writes.
+	// The broken-pipe modes run with stdout and stderr on a broken pipe.
+	// Before a stop, a write ends the process by SIGPIPE as usual.
+	helperModes["broken-pipe-idle"] = func() {
+		interruptContext()
+		fmt.Println("x")
+		failHelper("survived a write to a broken pipe")
+	}
+	// After Ctrl+C, the notice's and the summary's writes fail instead.
 	helperModes["broken-pipe"] = func() {
 		ctx := interruptContext()
 		raise(syscall.SIGINT)
@@ -80,10 +87,25 @@ func init() {
 	}
 }
 
+// diagEnv names a file a helper reports its failure to instead of stderr, for
+// a child whose stderr is a broken pipe.
+const diagEnv = "CBZFIX_TEST_DIAG"
+
+// failHelper reports a helper's failure and exits 1.
+func failHelper(msg ...any) {
+	w := os.Stderr
+	if path := os.Getenv(diagEnv); path != "" {
+		if f, err := os.Create(path); err == nil {
+			w = f
+		}
+	}
+	fmt.Fprintln(w, msg...)
+	os.Exit(1)
+}
+
 func raise(sig syscall.Signal) {
 	if err := syscall.Kill(os.Getpid(), sig); err != nil {
-		fmt.Fprintln(os.Stderr, "kill:", err)
-		os.Exit(1)
+		failHelper("kill:", err)
 	}
 }
 
@@ -93,14 +115,14 @@ func waitFor(ctx context.Context, done string) {
 	case <-ctx.Done():
 		fmt.Println(done)
 	case <-time.After(5 * time.Second):
-		fmt.Fprintln(os.Stderr, "timed out before:", done)
-		os.Exit(1)
+		failHelper("timed out before:", done)
 	}
 }
 
-// quitTwice sends sig, then sends it again once the kill is requested, as a
-// closed terminal does, and checks Ctrl+C then quits. The repeats cover the
-// moment watchSignals restores the default handling.
+// quitTwice sends sig, then sends it five more times once the kill is
+// requested (a closed terminal sends SIGHUP twice), and checks they are
+// absorbed and Ctrl+C then quits. The repeats cover the moment watchSignals
+// restores the default handling.
 func quitTwice(sig syscall.Signal) {
 	ctx := interruptContext()
 	raise(sig)
@@ -134,8 +156,7 @@ func sayStopped(ctx context.Context) {
 
 // The signal sequences interruptContext handles, run in a child that signals
 // itself: three Ctrl+Cs (the third quits), a quit (a second is absorbed, and
-// Ctrl+C then quits), Ctrl+C with output to a broken pipe, and signals the
-// process started out ignoring.
+// Ctrl+C then quits), and signals the process started out ignoring.
 func TestInterruptContext(t *testing.T) {
 	cases := []struct {
 		mode, want string
@@ -144,7 +165,7 @@ func TestInterruptContext(t *testing.T) {
 	}{
 		{"int3", "stopped\nkilled", syscall.SIGINT, []syscall.Signal{syscall.SIGINT}},
 		{"hup", "stopped and killed\nabsorbed", syscall.SIGINT, []syscall.Signal{syscall.SIGHUP, syscall.SIGINT}},
-		{"sigterm", "stopped and killed\nabsorbed", syscall.SIGINT, []syscall.Signal{syscall.SIGTERM, syscall.SIGINT}},
+		{"sigterm", "stopped and killed\nabsorbed", syscall.SIGINT, []syscall.Signal{syscall.SIGINT}},
 		{"ignored-hup", "kept running", 0, nil},
 		{"ignored-int", "kept running", 0, nil},
 	}
@@ -176,24 +197,45 @@ func TestInterruptContext(t *testing.T) {
 	}
 }
 
-// Ctrl+C in `cbz-fix 2>&1 | tee log` ends tee too, so the notice and the
-// summary go to a broken pipe: that mustn't end cbz-fix before it kills magick
-// and exits 130.
+// Output to a broken pipe ends cbz-fix by SIGPIPE as usual (`cbz-fix | head`)
+// until Ctrl+C. After it, which in `cbz-fix 2>&1 | tee log` ends tee too, the
+// notice's and the summary's writes fail instead, so cbz-fix finishes stopping.
 func TestInterruptContext_BrokenPipe(t *testing.T) {
-	if signal.Ignored(syscall.SIGINT) {
-		t.Skip("SIGINT is ignored here, so the child inherits that")
+	cases := []struct {
+		mode   string
+		diesBy syscall.Signal // 0: exits normally
+		needs  []syscall.Signal
+	}{
+		{"broken-pipe-idle", syscall.SIGPIPE, nil},
+		{"broken-pipe", 0, []syscall.Signal{syscall.SIGINT}},
 	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Close()
-	defer w.Close()
-	cmd := exec.CommandContext(t.Context(), os.Args[0])
-	cmd.Env = append(os.Environ(), helperEnv+"=broken-pipe")
-	cmd.Stdout, cmd.Stderr = w, w
-	if err := cmd.Run(); err != nil {
-		t.Errorf("ended with %v, want success", err)
+	for _, tc := range cases {
+		t.Run(tc.mode, func(t *testing.T) {
+			for _, sig := range tc.needs {
+				if signal.Ignored(sig) {
+					t.Skipf("%v is ignored here, so the child inherits that", sig)
+				}
+			}
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+			defer w.Close()
+			diag := filepath.Join(t.TempDir(), "diag")
+			cmd := exec.CommandContext(t.Context(), os.Args[0])
+			cmd.Env = append(os.Environ(), helperEnv+"="+tc.mode, diagEnv+"="+diag)
+			cmd.Stdout, cmd.Stderr = w, w
+			err = cmd.Run()
+			said, _ := os.ReadFile(diag)
+			ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
+			if tc.diesBy == 0 && err != nil {
+				t.Errorf("ended with %v, want success (helper said %q)", err, said)
+			}
+			if tc.diesBy != 0 && (!ws.Signaled() || ws.Signal() != tc.diesBy) {
+				t.Errorf("ended with %v, want death by %v (helper said %q)", err, tc.diesBy, said)
+			}
+		})
 	}
 }
 

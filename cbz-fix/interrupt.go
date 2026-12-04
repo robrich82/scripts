@@ -14,9 +14,10 @@ import (
 // progress (see command), and a third Ctrl+C quits at once. A quit signal does
 // the first two at once, after which Ctrl+C quits at once.
 //
-// Quit signals stay caught, so after a stop or quit further ones are absorbed:
-// a closed terminal sends a second SIGHUP, which would otherwise end cbz-fix
-// before its children were killed. Once stopping, cbz-fix also catches
+// Quit signals stay caught (restore stops only the interrupts), so once the
+// children are killed further ones are absorbed: a closed terminal sends a
+// second SIGHUP, which would otherwise end cbz-fix before its children were
+// killed. Once stopping, cbz-fix also catches
 // pipeSignals, so a pipe reader that the same Ctrl+C ended can't end it.
 func interruptContext() context.Context {
 	ctx, cancel, kill := newInterruptContext()
@@ -33,7 +34,8 @@ func interruptContext() context.Context {
 }
 
 // notify relays sigs to c, except those the process started out ignoring,
-// such as SIGHUP under nohup: Notify would stop them being ignored.
+// such as SIGHUP under nohup: Notify would stop them being ignored. Go reports
+// that only for SIGHUP and SIGINT.
 func notify(c chan<- os.Signal, sigs ...os.Signal) {
 	sigs = slices.DeleteFunc(slices.Clone(sigs), signal.Ignored)
 	if len(sigs) > 0 { // Notify with no signals relays them all
@@ -51,7 +53,6 @@ func newInterruptContext() (ctx context.Context, stop, kill context.CancelFunc) 
 
 // watchSignals calls stop on the first interrupt, and kill then restore on the
 // second, so a third Ctrl+C gets the default handling. A quit calls all three.
-// restore stops only the interrupts, so quits stay caught.
 func watchSignals(w io.Writer, interrupts, quits <-chan os.Signal, stop, kill, restore func()) {
 	select {
 	case <-interrupts:
