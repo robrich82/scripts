@@ -48,7 +48,7 @@ func TestWatchSignals(t *testing.T) {
 		// kill comes before restore, so the kill is requested before a third
 		// Ctrl+C gets the default handling.
 		{[]string{"interrupt", "interrupt"}, "stop kill restore", 2},
-		// After a quit, the next Ctrl+C or quit gets the default handling too.
+		// A quit calls restore too, so a Ctrl+C after it quits at once.
 		{[]string{"quit"}, "stop kill restore", 0},
 		{[]string{"interrupt", "quit"}, "stop kill restore", 2},
 	}

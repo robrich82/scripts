@@ -12,17 +12,17 @@ import (
 // interruptContext returns a context the first Ctrl+C cancels, so run stops
 // before the next conversion or file. The second also kills any conversion in
 // progress (see command), and the third quits at once. A quit signal does the
-// first two at once.
+// first two at once, after which Ctrl+C quits at once.
+//
+// Quit signals stay caught: a closed terminal sends a second SIGHUP, which
+// would otherwise end cbz-fix before its children were killed.
 func interruptContext() context.Context {
 	ctx, stop, kill := newInterruptContext()
 	interrupts := make(chan os.Signal, 2)
 	quits := make(chan os.Signal, 1)
 	notify(interrupts, os.Interrupt)
 	notify(quits, quitSignals...)
-	go watchSignals(os.Stderr, interrupts, quits, stop, kill, func() {
-		signal.Stop(interrupts)
-		signal.Stop(quits)
-	})
+	go watchSignals(os.Stderr, interrupts, quits, stop, kill, func() { signal.Stop(interrupts) })
 	return ctx
 }
 

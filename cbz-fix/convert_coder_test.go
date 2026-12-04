@@ -136,8 +136,8 @@ func TestProcessCBZ_DryRunRejectsSVG(t *testing.T) {
 // tinyGIF is a 1×1 GIF, a page magickToPNG accepts.
 var tinyGIF = []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
 
-// magickToPNG lets magick finish after one interrupt; run stops before the
-// next conversion instead.
+// magickToPNG lets magick finish after one interrupt; processCBZ stops before
+// the next conversion instead.
 func TestMagickToPNG_FinishesAfterInterrupt(t *testing.T) {
 	if _, err := exec.LookPath(magickBin); err != nil {
 		t.Skip("ImageMagick not installed")
@@ -154,16 +154,16 @@ func TestMagickToPNG_FinishesAfterInterrupt(t *testing.T) {
 	}
 }
 
-// The second interrupt kills a running magick, and magickToPNG reports the
-// interrupt rather than magick's exit status. A sleeping helper stands in
-// for magick.
+// magick outlives the first interrupt, the second kills it, and magickToPNG
+// reports the interrupt rather than magick's exit status. A sleeping helper
+// stands in for magick.
 func TestMagickToPNG_KilledIsTheInterrupt(t *testing.T) {
 	bin := magickBin
 	magickBin = os.Args[0]
 	t.Cleanup(func() { magickBin = bin })
 	readyFile := filepath.Join(t.TempDir(), "ready")
 	t.Setenv(helperEnv, "sleep")
-	t.Setenv("CBZFIX_TEST_READY", readyFile)
+	t.Setenv(readyEnv, readyFile)
 
 	ctx, stop, kill := newInterruptContext()
 	t.Cleanup(kill)
@@ -172,9 +172,14 @@ func TestMagickToPNG_KilledIsTheInterrupt(t *testing.T) {
 		_, err := magickToPNG(ctx, tinyGIF)
 		result <- err
 	}()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); ; {
 		if _, err := os.Stat(readyFile); err == nil {
 			break
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("magickToPNG ended before the helper was ready: %v", err)
+		case <-time.After(20 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("helper never started")
@@ -182,6 +187,7 @@ func TestMagickToPNG_KilledIsTheInterrupt(t *testing.T) {
 	}
 
 	stop()
+	wantRunning(t, result)
 	kill()
 	wantKilled(t, result)
 }

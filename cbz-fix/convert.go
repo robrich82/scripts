@@ -12,7 +12,8 @@ import (
 	"strings"
 )
 
-// magickBin is the ImageMagick v7 CLI used to convert non-JPEG/PNG pages.
+// magickBin is the ImageMagick v7 CLI used to convert non-JPEG/PNG pages. It
+// is a variable so tests can substitute a stand-in.
 var magickBin = "magick"
 
 // convertImage converts arbitrary image bytes into a white-flattened PNG.

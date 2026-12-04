@@ -2,59 +2,38 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"os/signal"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
 
-// helperEnv names the helperModes entry a child started by these tests runs.
-const helperEnv = "CBZFIX_TEST_HELPER"
+const (
+	// helperEnv names the helperModes entry a child started by these tests runs.
+	helperEnv = "CBZFIX_TEST_HELPER"
+	// readyEnv names a file the helper creates once ready, for a child whose
+	// stdout the test can't read.
+	readyEnv = "CBZFIX_TEST_READY"
+)
 
 // helperModes are the children the command tests start: the test binary run
 // with helperEnv set, which TestMain hands to the mode instead of the tests.
+// Those startHelper runs say "ready" first.
 var helperModes = map[string]func(){
-	// sleep says it is ready, then sleeps for a minute or until killed.
+	// sleep sleeps for a minute or until killed.
 	"sleep": func() { ready(); time.Sleep(time.Minute) },
-	// group starts a sleeping grandchild in its process group and prints the
-	// grandchild's pid, then sleeps.
-	"group": func() {
-		gc := exec.CommandContext(context.Background(), os.Args[0])
-		gc.Env = append(os.Environ(), helperEnv+"=sleep")
-		if err := gc.Start(); err != nil {
-			fmt.Println("start grandchild:", err)
-			os.Exit(1)
-		}
-		fmt.Println(gc.Process.Pid)
-		ready()
-		time.Sleep(time.Minute)
-	},
-	// term says "term" when it gets SIGTERM, then exits.
-	"term": func() {
-		terms := make(chan os.Signal, 1)
-		signal.Notify(terms, syscall.SIGTERM)
-		ready()
-		select {
-		case <-terms:
-			fmt.Println("term")
-		case <-time.After(time.Minute):
-		}
-	},
 }
 
-// ready prints "ready", and creates the file CBZFIX_TEST_READY names for a
-// child whose stdout the test can't read.
+// ready prints "ready", and creates the file readyEnv names, if any.
 func ready() {
 	fmt.Println("ready")
-	if path := os.Getenv("CBZFIX_TEST_READY"); path != "" {
+	if path := os.Getenv(readyEnv); path != "" {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			fmt.Println("write ready file:", err)
+			fmt.Fprintln(os.Stderr, "write ready file:", err)
 			os.Exit(1)
 		}
 	}
@@ -62,20 +41,21 @@ func ready() {
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(helperEnv); mode != "" {
-		run, ok := helperModes[mode]
+		helper, ok := helperModes[mode]
 		if !ok {
-			fmt.Println("unknown helper mode", mode)
+			fmt.Fprintln(os.Stderr, "unknown helper mode", mode)
 			os.Exit(2)
 		}
-		run()
+		helper()
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
 
-// startHelper runs the helper mode through command, returning its stdout and
-// a channel that gets commandErr's verdict once it ends. Cleanup kills it, so
-// a failed test leaves nothing running.
+// startHelper runs the helper mode through command and waits for it to say
+// "ready", returning its stdout and a channel that gets commandErr's verdict
+// once it ends. Cleanup kills it, so a failed test leaves nothing running, and
+// logs its stderr if the test failed.
 func startHelper(ctx context.Context, t *testing.T, kill func(), mode string) (*bufio.Reader, <-chan error) {
 	t.Helper()
 	cmd := command(ctx, os.Args[0])
@@ -84,7 +64,8 @@ func startHelper(ctx context.Context, t *testing.T, kill func(), mode string) (*
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.Stdout = w
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = w, &stderr
 	result := make(chan error, 1)
 	finished := make(chan struct{})
 	go func() {
@@ -96,8 +77,15 @@ func startHelper(ctx context.Context, t *testing.T, kill func(), mode string) (*
 		kill()
 		<-finished
 		r.Close()
+		if t.Failed() && stderr.Len() > 0 {
+			t.Logf("helper stderr:\n%s", stderr.String())
+		}
 	})
-	return bufio.NewReader(r), result
+	out := bufio.NewReader(r)
+	if line := readLine(t, out); line != "ready" {
+		t.Fatalf("helper said %q, want ready", line)
+	}
+	return out, result
 }
 
 // readLine reads one line from the helper, failing the test on EOF.
@@ -123,6 +111,16 @@ func wantKilled(t *testing.T, result <-chan error) {
 	}
 }
 
+// wantRunning fails the test if the helper ends within a short wait.
+func wantRunning(t *testing.T, result <-chan error) {
+	t.Helper()
+	select {
+	case err := <-result:
+		t.Fatalf("child ended after the first interrupt: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
 // Without an interrupt context, command's processes are never killed.
 func TestKillContext_DefaultNeverCancels(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
@@ -132,21 +130,44 @@ func TestKillContext_DefaultNeverCancels(t *testing.T) {
 	}
 }
 
+// commandErr reports a failure as the kill only once the kill context, not
+// ctx, is cancelled, and never turns a success into an error.
+func TestCommandErr(t *testing.T) {
+	failed := errors.New("exit status 1")
+	cases := []struct {
+		name       string
+		stop, kill bool
+		in, want   error
+	}{
+		{"running", false, false, failed, failed},
+		{"stopped", true, false, failed, failed},
+		{"killed", true, true, failed, context.Canceled},
+		{"killed but succeeded", true, true, nil, nil},
+	}
+	for _, tc := range cases {
+		ctx, stop, kill := newInterruptContext()
+		if tc.stop {
+			stop()
+		}
+		if tc.kill {
+			kill()
+		}
+		if got := commandErr(ctx, tc.in); !errors.Is(got, tc.want) || (tc.want == nil) != (got == nil) {
+			t.Errorf("%s: commandErr = %v, want %v", tc.name, got, tc.want)
+		}
+		stop()
+		kill()
+	}
+}
+
 // A child outlives the first interrupt and is killed by the second, which
 // commandErr reports as the interrupt.
 func TestCommand_SecondInterruptKillsChild(t *testing.T) {
 	ctx, stop, kill := newInterruptContext()
-	out, result := startHelper(ctx, t, kill, "sleep")
-	if line := readLine(t, out); line != "ready" {
-		t.Fatalf("helper said %q", line)
-	}
+	_, result := startHelper(ctx, t, kill, "sleep")
 
 	stop()
-	select {
-	case err := <-result:
-		t.Fatalf("child ended after the first interrupt: %v", err)
-	case <-time.After(300 * time.Millisecond):
-	}
+	wantRunning(t, result)
 	kill()
 	wantKilled(t, result)
 }

@@ -75,7 +75,6 @@ func newPrompt(ctx context.Context, r io.Reader, w io.Writer) func(q string) (bo
 		line string
 		err  error
 	}
-	eofSeen := false
 	return func(q string) (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -95,10 +94,8 @@ func newPrompt(ctx context.Context, r io.Reader, w io.Writer) func(q string) (bo
 		case a = <-c:
 		}
 		// On Windows a Ctrl+C at the prompt ends the read with EOF, which can
-		// arrive before the signal does. Waiting for it is best-effort, and
-		// only the first EOF waits: every later read hits EOF at once.
-		if errors.Is(a.err, io.EOF) && !eofSeen {
-			eofSeen = true
+		// arrive before the signal does, so any EOF waits briefly for it.
+		if errors.Is(a.err, io.EOF) {
 			select {
 			case <-ctx.Done():
 			case <-time.After(eofGrace):

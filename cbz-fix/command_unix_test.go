@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,21 +17,95 @@ import (
 )
 
 func init() {
-	// hup and ignored-hup send themselves SIGHUP after interruptContext, the
-	// latter having ignored it first as nohup does, and say whether ctx ended.
-	helperModes["hup"] = func() { hangUp(false) }
-	helperModes["ignored-hup"] = func() { hangUp(true) }
+	// group starts a sleeping grandchild in its process group and prints the
+	// grandchild's pid, then sleeps.
+	helperModes["group"] = func() {
+		gc := exec.CommandContext(context.Background(), os.Args[0])
+		gc.Env = append(os.Environ(), helperEnv+"=sleep")
+		if err := gc.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "start grandchild:", err)
+			os.Exit(1)
+		}
+		ready()
+		fmt.Println(gc.Process.Pid)
+		time.Sleep(time.Minute)
+	}
+	// term says "term" when it gets SIGTERM, then exits.
+	helperModes["term"] = func() {
+		terms := make(chan os.Signal, 1)
+		signal.Notify(terms, syscall.SIGTERM)
+		ready()
+		select {
+		case <-terms:
+			fmt.Println("term")
+		case <-time.After(time.Minute):
+		}
+	}
+
+	// The modes below run interruptContext and signal themselves.
+	helperModes["int3"] = func() {
+		ctx := interruptContext()
+		raise(syscall.SIGINT)
+		waitFor(ctx, "stopped")
+		raise(syscall.SIGINT)
+		waitFor(killContext(ctx), "killed")
+		interruptUntilDead()
+	}
+	helperModes["hup"] = func() {
+		ctx := interruptContext()
+		raise(syscall.SIGHUP)
+		waitFor(killContext(ctx), "stopped and killed")
+		raise(syscall.SIGHUP) // a closed terminal's second hangup
+		time.Sleep(200 * time.Millisecond)
+		fmt.Println("absorbed")
+		interruptUntilDead()
+	}
+	// nohup: an ignored hangup doesn't stop cbz-fix.
+	helperModes["ignored-hup"] = func() {
+		signal.Ignore(syscall.SIGHUP)
+		ctx := interruptContext()
+		raise(syscall.SIGHUP)
+		sayStopped(ctx)
+	}
+	// A background job in a script: with SIGINT ignored, no other signal
+	// becomes an interrupt.
+	helperModes["ignored-int"] = func() {
+		signal.Ignore(syscall.SIGINT)
+		ctx := interruptContext()
+		raise(syscall.SIGWINCH)
+		sayStopped(ctx)
+	}
 }
 
-func hangUp(ignore bool) {
-	if ignore {
-		signal.Ignore(syscall.SIGHUP)
+func raise(sig syscall.Signal) {
+	if err := syscall.Kill(os.Getpid(), sig); err != nil {
+		fmt.Fprintln(os.Stderr, "kill:", err)
+		os.Exit(1)
 	}
-	ctx := interruptContext()
-	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
-		fmt.Println("kill:", err)
-		return
+}
+
+// waitFor prints done once ctx is cancelled, or exits if it takes too long.
+func waitFor(ctx context.Context, done string) {
+	select {
+	case <-ctx.Done():
+		fmt.Println(done)
+	case <-time.After(5 * time.Second):
+		fmt.Fprintln(os.Stderr, "timed out before:", done)
+		os.Exit(1)
 	}
+}
+
+// interruptUntilDead sends Ctrl+C until one gets the default handling.
+func interruptUntilDead() {
+	for range 100 {
+		raise(syscall.SIGINT)
+		time.Sleep(50 * time.Millisecond)
+	}
+	fmt.Println("survived Ctrl+C")
+}
+
+// sayStopped says whether ctx is cancelled after a short wait.
+func sayStopped(ctx context.Context) {
 	select {
 	case <-ctx.Done():
 		fmt.Println("stopped")
@@ -39,15 +114,45 @@ func hangUp(ignore bool) {
 	}
 }
 
-// A hangup stops cbz-fix, unless it was started ignoring hangups (nohup).
-func TestInterruptContext_HangUp(t *testing.T) {
-	for mode, want := range map[string]string{"hup": "stopped", "ignored-hup": "kept running"} {
-		cmd := exec.CommandContext(t.Context(), os.Args[0])
-		cmd.Env = append(os.Environ(), helperEnv+"="+mode)
-		out, err := cmd.Output()
-		if got := strings.TrimSpace(string(out)); err != nil || got != want {
-			t.Errorf("%s: said %q (%v), want %q", mode, got, err, want)
-		}
+// The signal sequences interruptContext handles, run in a child that signals
+// itself: three Ctrl+Cs (the third quits), a hangup (a second is absorbed, and
+// Ctrl+C then quits), and signals the process started out ignoring.
+func TestInterruptContext(t *testing.T) {
+	cases := []struct {
+		mode, want string
+		diesBy     syscall.Signal // 0: exits normally
+		needs      []syscall.Signal
+	}{
+		{"int3", "stopped\nkilled", syscall.SIGINT, []syscall.Signal{syscall.SIGINT}},
+		{"hup", "stopped and killed\nabsorbed", syscall.SIGINT, []syscall.Signal{syscall.SIGHUP, syscall.SIGINT}},
+		{"ignored-hup", "kept running", 0, nil},
+		{"ignored-int", "kept running", 0, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode, func(t *testing.T) {
+			for _, sig := range tc.needs {
+				if signal.Ignored(sig) {
+					t.Skipf("%v is ignored here (nohup?), so the child inherits that", sig)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), os.Args[0])
+			cmd.Env = append(os.Environ(), helperEnv+"="+tc.mode)
+			out, err := cmd.Output()
+			var stderr []byte
+			if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+				stderr = ee.Stderr
+			}
+			if got := strings.TrimSpace(string(out)); got != tc.want {
+				t.Errorf("said %q, want %q (stderr %q)", got, tc.want, stderr)
+			}
+			ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
+			if tc.diesBy == 0 && err != nil {
+				t.Errorf("exited with %v, want success (stderr %q)", err, stderr)
+			}
+			if tc.diesBy != 0 && (!ws.Signaled() || ws.Signal() != tc.diesBy) {
+				t.Errorf("ended with %v, want death by %v (stderr %q)", err, tc.diesBy, stderr)
+			}
+		})
 	}
 }
 
@@ -69,9 +174,6 @@ func TestCommand_KillReachesProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("helper said %q", pidLine)
 	}
-	if line := readLine(t, out); line != "ready" {
-		t.Fatalf("helper said %q", line)
-	}
 
 	stop()
 	kill()
@@ -88,9 +190,6 @@ func TestCommand_KillReachesProcessGroup(t *testing.T) {
 func TestCommand_KillIsSIGTERM(t *testing.T) {
 	ctx, stop, kill := newInterruptContext()
 	out, result := startHelper(ctx, t, kill, "term")
-	if line := readLine(t, out); line != "ready" {
-		t.Fatalf("helper said %q", line)
-	}
 
 	stop()
 	kill()
@@ -100,7 +199,8 @@ func TestCommand_KillIsSIGTERM(t *testing.T) {
 	wantKilled(t, result)
 }
 
-// Cancelling a child that has already exited is not an error.
+// Cancel maps a child that has already exited to os.ErrProcessDone, which
+// exec doesn't report as an error.
 func TestCommand_CancelAfterExit(t *testing.T) {
 	cmd := command(t.Context(), os.Args[0], "-test.run=^$")
 	if err := cmd.Run(); err != nil {

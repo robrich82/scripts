@@ -399,31 +399,6 @@ func TestNewPrompt_InterruptBeforeQuestion(t *testing.T) {
 	}
 }
 
-// Only the first EOF waits for an interrupt: later prompts on a closed stdin
-// fail at once.
-func TestNewPrompt_OnlyFirstEOFWaits(t *testing.T) {
-	prompt := newPrompt(t.Context(), strings.NewReader(""), io.Discard)
-	if _, err := prompt("q"); !errors.Is(err, io.EOF) {
-		t.Fatalf("first error = %v, want io.EOF", err)
-	}
-	start := time.Now()
-	if _, err := prompt("q"); !errors.Is(err, io.EOF) {
-		t.Fatalf("second error = %v, want io.EOF", err)
-	}
-	if d := time.Since(start); d >= eofGrace {
-		t.Errorf("second EOF took %v, want under %v", d, eofGrace)
-	}
-}
-
-// An answer that arrives after the interrupt is not acted on.
-func TestNewPrompt_AnswerAfterInterrupt(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if yes, err := newPrompt(ctx, strings.NewReader("y\n"), io.Discard)("q"); yes || !errors.Is(err, context.Canceled) {
-		t.Errorf("got %v, %v; want false, context.Canceled", yes, err)
-	}
-}
-
 // A walk error is reported as one even after an interrupt.
 func TestRun_WalkErrorAfterInterrupt(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
