@@ -13,7 +13,7 @@ import (
 )
 
 // magickBin is the ImageMagick v7 CLI used to convert non-JPEG/PNG pages.
-const magickBin = "magick"
+var magickBin = "magick"
 
 // convertImage converts arbitrary image bytes into a white-flattened PNG.
 // It is a package-level variable so tests can substitute a stub that does not

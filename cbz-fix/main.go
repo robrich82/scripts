@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"time"
@@ -76,7 +75,11 @@ func newPrompt(ctx context.Context, r io.Reader, w io.Writer) func(q string) (bo
 		line string
 		err  error
 	}
+	eofSeen := false
 	return func(q string) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		fmt.Fprint(w, q)
 		// The read can't be cancelled, so it runs on its own; after an
 		// interrupt it is left blocked, and nothing reads stdin again.
@@ -92,8 +95,10 @@ func newPrompt(ctx context.Context, r io.Reader, w io.Writer) func(q string) (bo
 		case a = <-c:
 		}
 		// On Windows a Ctrl+C at the prompt ends the read with EOF, which can
-		// arrive before the signal does. Waiting for it is best-effort.
-		if errors.Is(a.err, io.EOF) {
+		// arrive before the signal does. Waiting for it is best-effort, and
+		// only the first EOF waits: every later read hits EOF at once.
+		if errors.Is(a.err, io.EOF) && !eofSeen {
+			eofSeen = true
 			select {
 			case <-ctx.Done():
 			case <-time.After(eofGrace):
@@ -122,53 +127,8 @@ func printSummary(w io.Writer, label string, o options, t tally) {
 	}
 }
 
-// interruptContext returns a context the first Ctrl+C cancels, so run stops
-// at the next page or file. The second also kills any conversion in progress
-// (see command), and the third quits at once. A quit signal does the first
-// two at once.
-func interruptContext() context.Context {
-	ctx, stop, kill := newInterruptContext()
-	interrupts := make(chan os.Signal, 2)
-	signal.Notify(interrupts, os.Interrupt)
-	quits := make(chan os.Signal, 1)
-	if len(quitSignals) > 0 { // Notify with no signals relays them all
-		signal.Notify(quits, quitSignals...)
-	}
-	go watchSignals(os.Stderr, interrupts, quits, stop, kill, func() { signal.Stop(interrupts) })
-	return ctx
-}
-
-// newInterruptContext returns ctx, stop, which cancels it, and kill, which
-// cancels its kill context.
-func newInterruptContext() (ctx context.Context, stop, kill context.CancelFunc) {
-	killCtx, kill := context.WithCancel(context.Background())
-	ctx, stop = context.WithCancel(withKill(context.Background(), killCtx))
-	return ctx, stop, kill
-}
-
-// watchSignals calls stop on the first interrupt, and kill then restore on the
-// second, so a third gets the default handling. A quit calls stop and kill.
-func watchSignals(w io.Writer, interrupts, quits <-chan os.Signal, stop, kill, restore func()) {
-	select {
-	case <-interrupts:
-		stop()
-		fmt.Fprintln(w, "\ninterrupted: stopping before the next page or file (Ctrl+C again to stop sooner)")
-	case <-quits:
-		stop()
-		kill()
-		return
-	}
-	select {
-	case <-interrupts:
-	case <-quits:
-	}
-	kill()
-	restore()
-	fmt.Fprintln(w, "\ninterrupted: stopping any conversion in progress (Ctrl+C again to quit at once)")
-}
-
-// run processes every .cbz under dir. Once ctx is cancelled it stops at the
-// next page or walk entry and returns ctx's error.
+// run processes every .cbz under dir. Once ctx is cancelled it stops before
+// the next page conversion or walk entry and returns ctx's error.
 func run(ctx context.Context, dir string, o options, prompt func(q string) (bool, error)) (tally, error) {
 	// --check implies dry-run
 	impliedDryRun := o.dryRun || o.check
@@ -255,7 +215,7 @@ func run(ctx context.Context, dir string, o options, prompt func(q string) (bool
 		}
 		return nil
 	})
-	if err == nil { // a cancel during the last file
+	if err == nil { // a cancel after the last walk entry's check
 		err = ctx.Err()
 	}
 	return t, err

@@ -7,6 +7,23 @@ import (
 	"testing"
 )
 
+// stubConvert swaps convertImage for the test's duration.
+func stubConvert(t *testing.T, f func(context.Context, []byte) ([]byte, error)) {
+	t.Helper()
+	restore := convertImage
+	convertImage = f
+	t.Cleanup(func() { convertImage = restore })
+}
+
+// forbidConvert fails the test if convertImage is called.
+func forbidConvert(t *testing.T) {
+	t.Helper()
+	stubConvert(t, func(context.Context, []byte) ([]byte, error) {
+		t.Error("convertImage called")
+		return portrait, nil
+	})
+}
+
 // fakeNonImage returns bytes that are neither a JPEG nor a PNG (a stand-in for
 // a WebP/BMP/etc. page). Only the leading signature is inspected during
 // detection, so the payload can be arbitrary.

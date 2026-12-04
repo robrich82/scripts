@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestImageCoder(t *testing.T) {
@@ -130,4 +131,57 @@ func TestProcessCBZ_DryRunRejectsSVG(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unrecognised image format") {
 		t.Fatalf("processCBZ dry-run error = %v, want unrecognised image format", err)
 	}
+}
+
+// tinyGIF is a 1×1 GIF, a page magickToPNG accepts.
+var tinyGIF = []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+
+// magickToPNG lets magick finish after one interrupt; run stops before the
+// next conversion instead.
+func TestMagickToPNG_FinishesAfterInterrupt(t *testing.T) {
+	if _, err := exec.LookPath(magickBin); err != nil {
+		t.Skip("ImageMagick not installed")
+	}
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	stop()
+	out, err := magickToPNG(ctx, tinyGIF)
+	if err != nil {
+		t.Fatalf("magickToPNG: %v", err)
+	}
+	if _, err := png.Decode(bytes.NewReader(out)); err != nil {
+		t.Errorf("output is not a PNG: %v", err)
+	}
+}
+
+// The second interrupt kills a running magick, and magickToPNG reports the
+// interrupt rather than magick's exit status. A sleeping helper stands in
+// for magick.
+func TestMagickToPNG_KilledIsTheInterrupt(t *testing.T) {
+	bin := magickBin
+	magickBin = os.Args[0]
+	t.Cleanup(func() { magickBin = bin })
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	t.Setenv(helperEnv, "sleep")
+	t.Setenv("CBZFIX_TEST_READY", readyFile)
+
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	result := make(chan error, 1)
+	go func() {
+		_, err := magickToPNG(ctx, tinyGIF)
+		result <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(readyFile); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("helper never started")
+		}
+	}
+
+	stop()
+	kill()
+	wantKilled(t, result)
 }

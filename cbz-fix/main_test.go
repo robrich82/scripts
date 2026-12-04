@@ -1,16 +1,13 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"image/png"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,23 +44,6 @@ func readFile(t *testing.T, path string) []byte {
 }
 
 func noPrompt(string) (bool, error) { return false, nil }
-
-// stubConvert swaps convertImage for the test's duration.
-func stubConvert(t *testing.T, f func(context.Context, []byte) ([]byte, error)) {
-	t.Helper()
-	restore := convertImage
-	convertImage = f
-	t.Cleanup(func() { convertImage = restore })
-}
-
-// forbidConvert fails the test if convertImage is called.
-func forbidConvert(t *testing.T) {
-	t.Helper()
-	stubConvert(t, func(context.Context, []byte) ([]byte, error) {
-		t.Error("convertImage called")
-		return portrait, nil
-	})
-}
 
 // cancelOnConvert returns a context and a converter that cancels it on its
 // first call, then returns res and err; calls counts its calls.
@@ -130,10 +110,7 @@ func TestRun_InterruptStopsBeforeNextFile(t *testing.T) {
 
 // An interrupt during the only file still reports the interrupt.
 func TestRun_InterruptOnLastFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Rename(makeCBZ(t, onePage), filepath.Join(dir, "a.cbz")); err != nil {
-		t.Fatal(err)
-	}
+	dir := filepath.Dir(makeCBZ(t, onePage))
 	ctx, _ := cancelOnConvert(t, portrait, nil)
 
 	got, err := run(ctx, dir, options{}, noPrompt)
@@ -160,6 +137,25 @@ func TestRun_FailureDuringInterruptIsCounted(t *testing.T) {
 	}
 	if !bytes.Equal(readFile(t, second), secondBefore) {
 		t.Error("file after the interrupt was processed")
+	}
+}
+
+// A conversion the second Ctrl+C killed fails with the interrupt, wrapped by
+// magickToPNG and processCBZ: its comic is left unchanged and not counted.
+func TestRun_KilledConversionIsTheInterrupt(t *testing.T) {
+	dir, first, second := cbzDir(t, onePage, onePage)
+	firstBefore, secondBefore := readFile(t, first), readFile(t, second)
+	ctx, _ := cancelOnConvert(t, nil, fmt.Errorf("magick: %w: killed", context.Canceled))
+
+	got, err := run(ctx, dir, options{}, noPrompt)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("run error = %v, want context.Canceled", err)
+	}
+	if got != (tally{}) {
+		t.Errorf("tally = %+v, want zero", got)
+	}
+	if !bytes.Equal(readFile(t, first), firstBefore) || !bytes.Equal(readFile(t, second), secondBefore) {
+		t.Error("a comic was rewritten after the kill")
 	}
 }
 
@@ -390,6 +386,35 @@ func TestNewPrompt_EOFBeforeInterrupt(t *testing.T) {
 	}
 }
 
+// A prompt after the interrupt asks nothing.
+func TestNewPrompt_InterruptBeforeQuestion(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var w strings.Builder
+	if _, err := newPrompt(ctx, strings.NewReader("y\n"), &w)("q"); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+	if w.Len() != 0 {
+		t.Errorf("question written as %q after the interrupt", w.String())
+	}
+}
+
+// Only the first EOF waits for an interrupt: later prompts on a closed stdin
+// fail at once.
+func TestNewPrompt_OnlyFirstEOFWaits(t *testing.T) {
+	prompt := newPrompt(t.Context(), strings.NewReader(""), io.Discard)
+	if _, err := prompt("q"); !errors.Is(err, io.EOF) {
+		t.Fatalf("first error = %v, want io.EOF", err)
+	}
+	start := time.Now()
+	if _, err := prompt("q"); !errors.Is(err, io.EOF) {
+		t.Fatalf("second error = %v, want io.EOF", err)
+	}
+	if d := time.Since(start); d >= eofGrace {
+		t.Errorf("second EOF took %v, want under %v", d, eofGrace)
+	}
+}
+
 // An answer that arrives after the interrupt is not acted on.
 func TestNewPrompt_AnswerAfterInterrupt(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
@@ -405,186 +430,5 @@ func TestRun_WalkErrorAfterInterrupt(t *testing.T) {
 	cancel()
 	if _, err := run(ctx, filepath.Join(t.TempDir(), "missing"), options{}, noPrompt); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("run error = %v, want the missing directory's", err)
-	}
-}
-
-// watchSignalsOn runs watchSignals, sending it "interrupt" or "quit" for each
-// of sends, and returns the stop/kill/restore calls it made and its notices.
-func watchSignalsOn(t *testing.T, sends ...string) (calls, notices string) {
-	t.Helper()
-	interrupts, quits := make(chan os.Signal), make(chan os.Signal)
-	var w strings.Builder
-	var got []string
-	record := func(name string) func() { return func() { got = append(got, name) } }
-	done := make(chan struct{})
-	go func() {
-		watchSignals(&w, interrupts, quits, record("stop"), record("kill"), record("restore"))
-		close(done)
-	}()
-	for _, s := range sends {
-		ch := interrupts
-		if s == "quit" {
-			ch = quits
-		}
-		select {
-		case ch <- os.Interrupt:
-		case <-done:
-			t.Fatalf("watchSignals returned before %s", s)
-		}
-	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("watchSignals still running")
-	}
-	return strings.Join(got, " "), w.String()
-}
-
-func TestWatchSignals(t *testing.T) {
-	cases := []struct {
-		sends     []string
-		wantCalls string
-		notices   int
-	}{
-		// kill comes before restore, so a third Ctrl+C can't quit with a child running.
-		{[]string{"interrupt", "interrupt"}, "stop kill restore", 2},
-		{[]string{"quit"}, "stop kill", 0},
-		{[]string{"interrupt", "quit"}, "stop kill restore", 2},
-	}
-	for _, tc := range cases {
-		calls, notices := watchSignalsOn(t, tc.sends...)
-		if calls != tc.wantCalls {
-			t.Errorf("%v: calls %q, want %q", tc.sends, calls, tc.wantCalls)
-		}
-		if n := strings.Count(notices, "interrupted:"); n != tc.notices {
-			t.Errorf("%v: %d notices, want %d: %q", tc.sends, n, tc.notices, notices)
-		}
-	}
-}
-
-// The first stop leaves the kill context running; kill cancels it.
-func TestNewInterruptContext(t *testing.T) {
-	ctx, stop, kill := newInterruptContext()
-	killCtx := killContext(ctx)
-	stop()
-	if ctx.Err() == nil || killCtx.Err() != nil {
-		t.Fatalf("after stop: ctx %v, kill context %v; want ctx cancelled only", ctx.Err(), killCtx.Err())
-	}
-	kill()
-	if killCtx.Err() == nil {
-		t.Error("kill left the kill context running")
-	}
-}
-
-// Without an interrupt context, command's processes are never killed.
-func TestKillContext_DefaultNeverCancels(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := killContext(ctx).Err(); err != nil {
-		t.Errorf("killContext of a cancelled plain context: %v", err)
-	}
-}
-
-// magickToPNG lets magick finish after one interrupt; run stops between pages
-// instead.
-func TestMagickToPNG_FinishesAfterInterrupt(t *testing.T) {
-	if _, err := exec.LookPath(magickBin); err != nil {
-		t.Skip("ImageMagick not installed")
-	}
-	ctx, stop, kill := newInterruptContext()
-	t.Cleanup(kill)
-	stop()
-	gif := []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
-	out, err := magickToPNG(ctx, gif)
-	if err != nil {
-		t.Fatalf("magickToPNG: %v", err)
-	}
-	if _, err := png.Decode(bytes.NewReader(out)); err != nil {
-		t.Errorf("output is not a PNG: %v", err)
-	}
-}
-
-// TestHelperProcess is the child for the command tests, not a test. It says
-// it is ready, then sleeps until killed. In "group" mode it first starts a
-// sleeping grandchild in its process group and prints the grandchild's pid.
-func TestHelperProcess(t *testing.T) {
-	switch os.Getenv("CBZFIX_TEST_HELPER") {
-	case "sleep":
-	case "group":
-		gc := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHelperProcess$")
-		gc.Env = append(os.Environ(), "CBZFIX_TEST_HELPER=sleep")
-		if err := gc.Start(); err != nil {
-			fmt.Println("start grandchild:", err)
-			os.Exit(1)
-		}
-		fmt.Println(gc.Process.Pid)
-	default:
-		return
-	}
-	fmt.Println("ready")
-	time.Sleep(time.Minute)
-	os.Exit(0)
-}
-
-// startHelper runs TestHelperProcess in mode through command, returning its
-// stdout and a channel that gets commandErr's verdict once it ends. Cleanup
-// kills it, so a failed test leaves nothing running.
-func startHelper(ctx context.Context, t *testing.T, kill func(), mode string) (*bufio.Reader, <-chan error) {
-	t.Helper()
-	cmd := command(ctx, os.Args[0], "-test.run=^TestHelperProcess$")
-	cmd.Env = append(os.Environ(), "CBZFIX_TEST_HELPER="+mode)
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd.Stdout = w
-	result := make(chan error, 1)
-	finished := make(chan struct{})
-	go func() {
-		result <- commandErr(ctx, cmd.Run())
-		w.Close() // EOF for a reader still waiting on a helper that never spoke
-		close(finished)
-	}()
-	t.Cleanup(func() {
-		kill()
-		<-finished
-		r.Close()
-	})
-	return bufio.NewReader(r), result
-}
-
-// readLine reads one line from the helper, failing the test on EOF.
-func readLine(t *testing.T, r *bufio.Reader) string {
-	t.Helper()
-	line, err := r.ReadString('\n')
-	if err != nil {
-		t.Fatalf("helper said %q, then %v", line, err)
-	}
-	return strings.TrimSpace(line)
-}
-
-// A child outlives the first interrupt and is killed by the second, which
-// commandErr reports as the interrupt.
-func TestCommand_SecondInterruptKillsChild(t *testing.T) {
-	ctx, stop, kill := newInterruptContext()
-	out, result := startHelper(ctx, t, kill, "sleep")
-	if line := readLine(t, out); line != "ready" {
-		t.Fatalf("helper said %q", line)
-	}
-
-	stop()
-	select {
-	case err := <-result:
-		t.Fatalf("child ended after the first interrupt: %v", err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	kill()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("commandErr = %v, want context.Canceled", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("child still running after the second interrupt")
 	}
 }

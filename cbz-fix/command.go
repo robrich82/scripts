@@ -5,16 +5,11 @@ import (
 	"os/exec"
 )
 
-// killKey keys the context that kills command's processes.
+// killKey keys the kill context a ctx carries for command: cancelling ctx lets
+// command's processes finish, and cancelling the kill context kills them.
 type killKey struct{}
 
-// withKill returns ctx carrying kill: cancelling ctx alone lets command's
-// processes finish, and cancelling kill kills them.
-func withKill(ctx, kill context.Context) context.Context {
-	return context.WithValue(ctx, killKey{}, kill)
-}
-
-// killContext is the context withKill stored in ctx, or one never cancelled.
+// killContext is the kill context ctx carries, or one never cancelled.
 func killContext(ctx context.Context) context.Context {
 	if kill, ok := ctx.Value(killKey{}).(context.Context); ok {
 		return kill
@@ -22,8 +17,9 @@ func killContext(ctx context.Context) context.Context {
 	return context.WithoutCancel(ctx)
 }
 
-// command returns a Cmd for name that the console's Ctrl+C doesn't reach
-// (isolate) and that only ctx's kill context kills.
+// command returns a Cmd for name that the terminal's Ctrl+C doesn't reach
+// (isolate). Only ctx's kill context kills it: ctx's own cancellation and
+// deadline never do.
 func command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(killContext(ctx), name, args...)
 	isolate(cmd)
@@ -31,7 +27,7 @@ func command(ctx context.Context, name string, args ...string) *exec.Cmd {
 }
 
 // commandErr is err from running a command, or the kill context's error once
-// that is cancelled, since the command's exit status is then the kill's.
+// that is cancelled: any failure is then reported as the kill, its likely cause.
 func commandErr(ctx context.Context, err error) error {
 	if killErr := killContext(ctx).Err(); err != nil && killErr != nil {
 		return killErr

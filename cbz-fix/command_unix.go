@@ -23,6 +23,6 @@ func isolate(cmd *exec.Cmd) {
 	}
 }
 
-// quitSignals end cbz-fix without reaching its isolated children: a hangup
-// goes to the foreground group only.
+// quitSignals end cbz-fix without reaching its isolated children, so it has to
+// kill them itself.
 var quitSignals = []os.Signal{syscall.SIGTERM, syscall.SIGHUP}
