@@ -204,13 +204,13 @@ func (f *killingTagger) MKVDate(ctx context.Context, mkvPath string) (time.Time,
 // reported as left unchanged and listed in the summary, for the next run.
 func TestCopyTags_KilledIsNotAFailure(t *testing.T) {
 	for _, tc := range []struct {
-		at, notice string
-		upToDate   bool
+		at, step string
+		upToDate bool
 	}{
-		{"match", "[STOP] Interrupted; tags left unchanged", false},
-		{"copy", "[STOP] Interrupted; tags left unchanged", false},
-		{"date", "[STOP] Interrupted; timestamps left unchanged", false},
-		{"date", "[STOP] Interrupted; timestamps left unchanged", true},
+		{"match", "tags", false},
+		{"copy", "tags", false},
+		{"date", "timestamps", false},
+		{"date", "timestamps", true},
 	} {
 		t.Run(fmt.Sprintf("%s up-to-date=%v", tc.at, tc.upToDate), func(t *testing.T) {
 			ctx, stop, kill := newInterruptContext()
@@ -226,14 +226,15 @@ func TestCopyTags_KilledIsNotAFailure(t *testing.T) {
 			out := captureStdout(t, func() {
 				p.copyTagsIfConfigured(ctx, mkv, "01 - Foo", "01 - Foo - Foo", "", dir, mkv, map[string]string{"01 - Foo": "01 - Foo.flac"})
 			})
-			if got := p.Tags(); got.Copied != 0 || len(got.Failed) != 0 || !slices.Equal(got.Stopped, []string{mkv}) {
-				t.Errorf("outcome = %+v, want neither copied nor failed, and listed as stopped", got)
+			want := mkv + " (stopped: " + tc.step + ")"
+			if got := p.Tags(); got.Copied != 0 || len(got.Failed) != 0 || !slices.Equal(got.Stopped, []string{want}) {
+				t.Errorf("outcome = %+v, want neither copied nor failed, and listed as %q", got, want)
 			}
 			if tc.at == "match" && len(tagger.calls) != 0 {
 				t.Errorf("copied after a killed check: %v", tagger.calls)
 			}
-			if !strings.Contains(out, tc.notice) {
-				t.Errorf("output missing %q:\n%s", tc.notice, out)
+			if notice := "[STOP] Interrupted; " + tc.step + " left unchanged"; !strings.Contains(out, notice) {
+				t.Errorf("output missing %q:\n%s", notice, out)
 			}
 		})
 	}
@@ -241,10 +242,11 @@ func TestCopyTags_KilledIsNotAFailure(t *testing.T) {
 
 // fakePlex records the calls made to it. Like the real client, a call whose
 // ctx is done sends nothing and returns ctx's error. on runs for each call
-// sent, keyed by the call ("refresh A"), before it answers.
+// sent, keyed by the call ("refresh A"), before it answers; after runs once the
+// call has its answer, so a kill there follows a request that succeeded.
 type fakePlex struct {
-	calls []string
-	on    map[string]func()
+	calls     []string
+	on, after map[string]func()
 }
 
 func (f *fakePlex) call(ctx context.Context, name string) error {
@@ -255,7 +257,11 @@ func (f *fakePlex) call(ctx context.Context, name string) error {
 	if hook := f.on[name]; hook != nil {
 		hook()
 	}
-	return ctx.Err()
+	err := ctx.Err()
+	if hook := f.after[name]; hook != nil {
+		hook()
+	}
+	return err
 }
 
 func (f *fakePlex) FindArtistByTitle(ctx context.Context, title string) (string, error) {
@@ -272,7 +278,8 @@ func (f *fakePlex) AnalyzeMedia(ctx context.Context, key string) error {
 
 // The first Ctrl+C during the Plex refresh lets the artist in progress
 // finish; the second abandons it. Either way the artists left unrefreshed are
-// listed, and nothing is reported as a Plex failure.
+// listed, and nothing is reported as a Plex failure. A "kill after" lands just
+// after a call succeeded: a refresh or analyze that succeeded still counts.
 func TestRefreshPlexArtists_Interrupted(t *testing.T) {
 	refreshed := func(a string) string {
 		return `  [Plex] Refreshed artist: "` + a + `"` + "\n" + `  [Plex] Media analysis triggered for "` + a + `"` + "\n"
@@ -295,15 +302,24 @@ func TestRefreshPlexArtists_Interrupted(t *testing.T) {
 		{"find A", "kill", []string{"find A"}, notRefreshed("A", "B", "C")},
 		{"refresh A", "kill", []string{"find A", "refresh A"}, notRefreshed("A", "B", "C")},
 		{"analyze A", "kill", []string{"find A", "refresh A", "analyze A"}, `  [Plex] Refreshed artist: "A"` + "\n" + `  [Plex] Not analysed (interrupted): "A"` + "\n" + notRefreshed("B", "C")},
+		{"find B", "kill", []string{"find A", "refresh A", "analyze A", "find B"}, refreshed("A") + notRefreshed("B", "C")},
+		{"refresh B", "kill", []string{"find A", "refresh A", "analyze A", "find B", "refresh B"}, refreshed("A") + notRefreshed("B", "C")},
+		{"find A", "kill after", []string{"find A"}, notRefreshed("A", "B", "C")},
+		{"refresh A", "kill after", []string{"find A", "refresh A"}, `  [Plex] Refreshed artist: "A"` + "\n" + `  [Plex] Not analysed (interrupted): "A"` + "\n" + notRefreshed("B", "C")},
+		{"analyze A", "kill after", []string{"find A", "refresh A", "analyze A"}, refreshed("A") + notRefreshed("B", "C")},
 	} {
 		t.Run(tc.signal+" at "+tc.at, func(t *testing.T) {
 			ctx, stop, kill := newInterruptContext()
 			defer kill()
-			hook := stop
-			if tc.signal == "kill" {
-				hook = func() { stop(); kill() }
+			plex := &fakePlex{}
+			switch tc.signal {
+			case "stop":
+				plex.on = map[string]func(){tc.at: stop}
+			case "kill":
+				plex.on = map[string]func(){tc.at: func() { stop(); kill() }}
+			case "kill after":
+				plex.after = map[string]func(){tc.at: func() { stop(); kill() }}
 			}
-			plex := &fakePlex{on: map[string]func(){tc.at: hook}}
 			p := NewProcessor(t.TempDir(), "", nil)
 			p.plex = plex
 			for _, a := range []string{"C", "A", "B"} {
@@ -634,10 +650,14 @@ func TestRun_InterruptAfterRenameFinishesIt(t *testing.T) {
 	p.tagger, p.timer = tagger, &fakeFileTimer{}
 	p.renamer = func(from, to string) error { stop(); return os.Rename(from, to) }
 	var stats Stats
-	captureStdout(t, func() { stats, _, _ = p.Run(ctx) })
+	var skipped []string
+	out := captureStdout(t, func() { stats, skipped, _ = p.Run(ctx) })
 	renamed := filepath.Join(root, "A", "01 - Foo - Foo-video.mkv")
-	if stats.Renamed != 1 || !exists(t, root, "A/01 - Foo - Foo-video.mkv") || !exists(t, root, "B/01 - Barr.mkv") {
-		t.Errorf("stats = %+v; want only A's video renamed", stats)
+	if stats != (Stats{Renamed: 1}) || len(skipped) != 0 || !exists(t, root, "A/01 - Foo - Foo-video.mkv") || !exists(t, root, "B/01 - Barr.mkv") || exists(t, root, "B/01 - Bar - Bar-video.mkv") {
+		t.Errorf("stats = %+v, skipped %v; want only A's video renamed", stats, skipped)
+	}
+	if strings.Contains(out, "[STOP]") {
+		t.Errorf("output has a stop notice:\n%s", out)
 	}
 	if len(tagger.calls) != 1 || tagger.calls[0].mkvPath != renamed || p.Tags().Copied != 1 {
 		t.Errorf("copies = %v, outcome %+v; want the renamed video tagged", tagger.calls, p.Tags())
@@ -659,21 +679,108 @@ func TestRun_InterruptStopsWithinFolder(t *testing.T) {
 	p := NewProcessor(root, "", &stopAtPrompter{stopAt: -1})
 	p.tagger = tagger
 	captureStdout(t, func() { p.Run(ctx) })
-	if len(tagger.calls) != 1 {
+	first := filepath.Join(root, "A", "01 - Foo - Foo-video.mkv")
+	if len(tagger.calls) != 1 || tagger.calls[0].mkvPath != first {
 		t.Errorf("copies = %v, want the first video's only", tagger.calls)
+	}
+	if got := p.Tags(); got.Copied != 1 || len(got.Stopped) != 0 || len(got.Failed) != 0 {
+		t.Errorf("outcome = %+v, want one copied", got)
 	}
 }
 
-// The audio pass is skipped once the run is interrupted.
+// The audio pass is skipped once the run is interrupted, and says so.
 func TestSyncAudio_SkippedAfterInterrupt(t *testing.T) {
 	root := artistDirs(t, "A/01 - Foo.flac")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	timer := &fakeFileTimer{}
-	if out := captureStdout(t, func() { syncAudio(ctx, root, time.Time{}, timer, "exiftool", nil) }); out != "" {
-		t.Errorf("output = %q, want nothing", out)
+	if out := captureStdout(t, func() { syncAudio(ctx, root, time.Time{}, timer, "exiftool", nil) }); out != "\nAudio timestamp sync skipped (interrupted)\n" {
+		t.Errorf("output = %q, want only the skip notice", out)
 	}
 	if len(timer.setTimes) != 0 {
 		t.Errorf("timestamps set: %v", timer.setTimes)
+	}
+}
+
+// An audio pass the kill stops part-way reports its counts as interrupted.
+func TestSyncAudio_KilledMidPass(t *testing.T) {
+	exiftool, readyFile := helperTool(t, "sleep")
+	root := artistDirs(t, "A/01 - Foo.mka")
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	out := captureStdout(t, func() {
+		result := make(chan error, 1)
+		go func() {
+			syncAudio(ctx, root, time.Time{}, &fakeFileTimer{}, exiftool, nil)
+			result <- nil
+		}()
+		waitReady(t, readyFile, result)
+		stop()
+		kill()
+		_ = awaitErr(t, result)
+	})
+	if want := "\nAudio timestamps (interrupted): 0 updated, 0 no date, 0 failed, 0 skipped (old)\n"; !strings.HasSuffix(out, want) {
+		t.Errorf("output = %q, want it to end %q", out, want)
+	}
+}
+
+// dateFailingTagger is a fakeTagger whose date read fails on its own (a
+// corrupt header) while the kill fires.
+type dateFailingTagger struct {
+	fakeTagger
+	kill func()
+}
+
+func (f *dateFailingTagger) MKVDate(context.Context, string) (time.Time, bool, error) {
+	f.kill()
+	return time.Time{}, false, errors.New("mkvmerge: exit status 2")
+}
+
+// A date read that fails on its own is a failure, even if the kill fired
+// meanwhile: only the kill's own error is a stop.
+func TestSyncTimestamps_FailureDuringKillIsAFailure(t *testing.T) {
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	stop()
+	dir := t.TempDir()
+	p := NewProcessor(dir, "", nil)
+	p.tagger, p.timer = &dateFailingTagger{kill: kill}, &fakeFileTimer{}
+	mkv := filepath.Join(dir, "01 - Foo - Foo-video.mkv")
+	captureStdout(t, func() {
+		p.copyTagsIfConfigured(ctx, mkv, "01 - Foo", "01 - Foo - Foo", "", dir, mkv, map[string]string{"01 - Foo": "01 - Foo.flac"})
+	})
+	want := []string{mkv + " (failed: date)"}
+	if got := p.Tags(); !slices.Equal(got.Failed, want) || len(got.Stopped) != 0 || got.Copied != 0 {
+		t.Errorf("outcome = %+v, want failed %v", got, want)
+	}
+}
+
+// errPrompter fails every question with err.
+type errPrompter struct {
+	err   error
+	asked int
+}
+
+func (p *errPrompter) Ask(string) (string, error) {
+	p.asked++
+	return "", p.err
+}
+
+// A prompt that fails other than at the end of input skips its video, names
+// the error, and goes on to the next.
+func TestRun_PromptErrorSkips(t *testing.T) {
+	root := artistDirs(t, misnamed...)
+	prompter := &errPrompter{err: errors.New("read stdin: broken")}
+	var stats Stats
+	var skipped []string
+	out := captureStdout(t, func() { stats, skipped, _ = NewProcessor(root, "", prompter).Run(t.Context()) })
+	if stats != (Stats{Skipped: 2}) || len(skipped) != 2 || prompter.asked != 2 {
+		t.Errorf("stats = %+v, skipped %v, asked %d; want both skipped", stats, skipped, prompter.asked)
+	}
+	if !strings.Contains(out, "[SKIP] No answer (read stdin: broken); kept original name.") {
+		t.Errorf("output missing the skip notice:\n%s", out)
+	}
+	if !exists(t, root, "A/01 - Fooo.mkv") || !exists(t, root, "B/01 - Barr.mkv") {
+		t.Error("a video was renamed")
 	}
 }

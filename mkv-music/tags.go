@@ -22,7 +22,8 @@ import (
 type MusicVideoTagger interface {
 	// TagsMatchMKV returns true if the MKV at mkvPath already has tags
 	// identical to what CopyTagsToMKV would write from audioPath.
-	// Returns false (not true) on any error so the caller falls back to copying.
+	// Returns false (not true) on any error. The caller stops on the kill's
+	// context.Canceled and otherwise falls back to copying.
 	TagsMatchMKV(ctx context.Context, audioPath, mkvPath, titleSuffix string) (bool, error)
 	CopyTagsToMKV(ctx context.Context, audioPath, mkvPath, titleSuffix string) error
 	// MKVDate returns the date stored in the MKV container header and true,

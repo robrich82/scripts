@@ -289,6 +289,11 @@ func TestPrintTagSummary(t *testing.T) {
 			TagOutcome{Copied: 1, Failed: []string{`C:\m\a.mkv (failed: tags)`, `C:\m\b.mkv (failed: mtime)`}},
 			[]string{"--- TAGGING FAILURES (2) ---", `C:\m\a.mkv (failed: tags)`, `C:\m\b.mkv (failed: mtime)`, "Tags: 1 copied, 2 failed"},
 		},
+		{
+			"only stopped",
+			TagOutcome{Stopped: []string{`C:\m\a.mkv (stopped: timestamps)`}},
+			[]string{"--- TAGGING INTERRUPTED (1) ---", `C:\m\a.mkv (stopped: timestamps)`, "Tags: 0 copied, 0 failed, 1 stopped"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

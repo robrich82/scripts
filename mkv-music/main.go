@@ -105,8 +105,9 @@ func main() {
 func syncAudio(ctx context.Context, root string, cutoff time.Time, timer FileTimer, exiftoolPath string, exiftoolErr error) {
 	switch {
 	case ctx.Err() != nil:
+		fmt.Println("\nAudio timestamp sync skipped (interrupted)")
 	case exiftoolErr != nil:
-		fmt.Fprintln(os.Stderr, "Warning: exiftool not found in PATH — audio timestamp sync disabled")
+		fmt.Fprintf(os.Stderr, "Warning: audio timestamp sync disabled: %v\n", exiftoolErr)
 	default:
 		fmt.Printf("\n--- Syncing audio file timestamps in: %s ---\n\n", root)
 		aStats, err := SetAudioTimestamps(ctx, root, cutoff, timer, exiftoolPath)

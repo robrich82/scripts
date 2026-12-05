@@ -35,7 +35,7 @@ type Stats struct {
 type TagOutcome struct {
 	Copied  int      // MKVs whose tags were copied and, when they have a date header, timestamps synced
 	Failed  []string // "<path> (failed: …)" for each MKV a tagging step failed on
-	Stopped []string // MKVs whose tag copy or timestamp sync the kill stopped
+	Stopped []string // "<path> (stopped: tags|timestamps)" for each MKV whose step the kill stopped
 }
 
 // IgnoreData holds ignore patterns used when fuzzy-matching video filenames to
@@ -128,8 +128,9 @@ func (p *Processor) refreshPlexArtists(ctx context.Context) {
 			}
 			continue
 		}
+		// A request that succeeded just before the kill still counts.
 		err = p.plex.RefreshMetadata(req, ratingKey)
-		if req.Err() != nil {
+		if err != nil && req.Err() != nil {
 			notRefreshed(i)
 			return
 		}
@@ -139,7 +140,7 @@ func (p *Processor) refreshPlexArtists(ctx context.Context) {
 			fmt.Printf("  [Plex] Refreshed artist: %q\n", artist)
 		}
 		err = p.plex.AnalyzeMedia(req, ratingKey)
-		if req.Err() != nil {
+		if err != nil && req.Err() != nil {
 			fmt.Printf("  [Plex] Not analysed (interrupted): %q\n", artist)
 			notRefreshed(i + 1)
 			return
@@ -639,7 +640,7 @@ func (p *Processor) copyTagsIfConfigured(ctx context.Context, mkvPath, matchKey,
 	titleSuffix := strings.Join(parts, " ")
 	match, err := p.tagger.TagsMatchMKV(ctx, audioFullPath, mkvPath, titleSuffix)
 	if errors.Is(err, context.Canceled) {
-		p.tagsStopped(mkvPath, "tags")
+		p.stepStopped(mkvPath, "tags")
 		return
 	}
 	if err == nil && match {
@@ -650,7 +651,7 @@ func (p *Processor) copyTagsIfConfigured(ctx context.Context, mkvPath, matchKey,
 	}
 	if err := p.tagger.CopyTagsToMKV(ctx, audioFullPath, mkvPath, titleSuffix); err != nil {
 		if errors.Is(err, context.Canceled) { // the kill, before any edit
-			p.tagsStopped(mkvPath, "tags")
+			p.stepStopped(mkvPath, "tags")
 			return
 		}
 		fmt.Printf("    [ERROR] tag copy failed for %s: %v\n", filepath.Base(mkvPath), err)
@@ -666,11 +667,11 @@ func (p *Processor) copyTagsIfConfigured(ctx context.Context, mkvPath, matchKey,
 	}
 }
 
-// tagsStopped reports that the kill stopped mkvPath's step ("tags" or
+// stepStopped reports that the kill stopped mkvPath's step ("tags" or
 // "timestamps") before it changed anything, and lists mkvPath in the summary.
-func (p *Processor) tagsStopped(mkvPath, step string) {
+func (p *Processor) stepStopped(mkvPath, step string) {
 	fmt.Printf("    [STOP] Interrupted; %s left unchanged: %s\n", step, filepath.Base(mkvPath))
-	p.tags.Stopped = append(p.tags.Stopped, mkvPath)
+	p.tags.Stopped = append(p.tags.Stopped, fmt.Sprintf("%s (stopped: %s)", mkvPath, step))
 }
 
 // recordTagFailure adds mkvPath to the run's tagging failures, naming the
@@ -692,7 +693,7 @@ func (p *Processor) syncTimestamps(ctx context.Context, mkvPath string) (failed 
 	}
 	dt, ok, err := p.tagger.MKVDate(ctx, mkvPath)
 	if errors.Is(err, context.Canceled) {
-		p.tagsStopped(mkvPath, "timestamps")
+		p.stepStopped(mkvPath, "timestamps")
 		return nil, true
 	}
 	if err != nil {
@@ -1001,8 +1002,9 @@ func (p *Processor) Tags() TagOutcome {
 	return p.tags
 }
 
-// printTagSummary prints a run's tagging outcome and lists the MKVs a tagging
-// step failed on. Prints nothing when no MKV was copied or failed.
+// printTagSummary prints a run's tagging outcome and lists the MKVs whose
+// tagging step the kill stopped or that failed. Prints nothing when no MKV was
+// copied, stopped or failed.
 func printTagSummary(tags TagOutcome) {
 	if len(tags.Stopped) > 0 {
 		fmt.Printf("\n--- TAGGING INTERRUPTED (%d) ---\n", len(tags.Stopped))
@@ -1016,7 +1018,10 @@ func printTagSummary(tags TagOutcome) {
 			fmt.Println(f)
 		}
 	}
-	if tags.Copied > 0 || len(tags.Failed) > 0 {
+	switch {
+	case len(tags.Stopped) > 0:
+		fmt.Printf("\nTags: %d copied, %d failed, %d stopped\n", tags.Copied, len(tags.Failed), len(tags.Stopped))
+	case tags.Copied > 0 || len(tags.Failed) > 0:
 		fmt.Printf("\nTags: %d copied, %d failed\n", tags.Copied, len(tags.Failed))
 	}
 }
