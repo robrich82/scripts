@@ -127,17 +127,26 @@ func saveFailedCache(stateDir string, paths []string) error {
 // didn't retry: not in scanned, and outside root, inside a folder in
 // unreadable, or still on disk (e.g. skipped as older than the cutoff).
 func unscannedFailures(oldFails, scanned []string, root string, unreadable []string) []string {
-	seen := make(map[string]bool, len(scanned))
-	for _, p := range scanned {
+	var out []string
+	for _, p := range without(oldFails, scanned) {
+		_, err := os.Stat(p)
+		if !within(p, root) || slices.ContainsFunc(unreadable, func(dir string) bool { return within(p, dir) }) || !os.IsNotExist(err) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// without returns the entries of paths that aren't in drop, each path once.
+func without(paths, drop []string) []string {
+	seen := make(map[string]bool, len(drop)+len(paths))
+	for _, p := range drop {
 		seen[pathKey(p)] = true
 	}
 	var out []string
-	for _, p := range oldFails {
-		if seen[pathKey(p)] {
-			continue
-		}
-		_, err := os.Stat(p)
-		if !within(p, root) || slices.ContainsFunc(unreadable, func(dir string) bool { return within(p, dir) }) || !os.IsNotExist(err) {
+	for _, p := range paths {
+		if k := pathKey(p); !seen[k] {
+			seen[k] = true
 			out = append(out, p)
 		}
 	}
@@ -308,8 +317,8 @@ func fetchOrigins(ctx context.Context, filesToScan []string, libraryRoot, libTyp
 				break
 			}
 		}
-		if err != nil && ctx.Err() != nil {
-			break // the lookup was cut short
+		if ctx.Err() != nil && (err != nil || !found) {
+			break // the prompt, search or lookup was cut short
 		}
 		if err != nil {
 			fmt.Printf("[TMDB]   %s: %v\n", dir, err)
@@ -734,8 +743,8 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	sem := make(chan struct{}, runtime.NumCPU())
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	// finished lists the files the scan got through, which an interrupted run
-	// takes off the failure list.
+	// finished lists the files the main pass got through. An interrupted run
+	// takes them off the failure list, unless a later phase didn't finish them.
 	var finished []string
 
 	for _, path := range filesToScan {
@@ -921,11 +930,18 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	// whose language was just corrected here could be dropped as foreign).
 	appliedLangFixes := make(map[string][]langFix)
 
+	// The phases below stop at index langStop and trimStop on an interrupt.
+	// The files from there on, and any whose remux was killed, are unfinished
+	// and keep their earlier failures.
+	langStop, trimStop := len(langMismatches), len(trimCandidates)
+	var unfinished []string
+
 	// Sequential lang-mismatch fix phase: prompt per file, then apply.
 	if len(langMismatches) > 0 {
 		autoAll := false
-		for _, lm := range langMismatches {
+		for i, lm := range langMismatches {
 			if ctx.Err() != nil {
+				langStop = i
 				break
 			}
 			basename := filepath.Base(lm.path)
@@ -936,6 +952,7 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 				}
 				ans, _ := prompter.Ask(fmt.Sprintf("[LANGFIX] %s\n%s\n  Fix language? (y/n/a=all): ", basename, strings.Join(lines, "\n")))
 				if ctx.Err() != nil {
+					langStop = i
 					break
 				}
 				ans = strings.ToLower(strings.TrimSpace(ans))
@@ -968,8 +985,9 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	// Sequential trim phase: prompt per file, then remux.
 	if remuxer != nil {
 		autoAll, retagAll := false, false
-		for _, tc := range trimCandidates {
+		for i, tc := range trimCandidates {
 			if ctx.Err() != nil {
+				trimStop = i
 				break
 			}
 			// Reflect any lang fixes applied above so the plan doesn't drop a
@@ -993,7 +1011,8 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 				retagOnlyAudio(ctx, tc, plan.MismatchedAudio[0], editor, prompter, &retagAll, &stats)
 			}
 			if ctx.Err() != nil {
-				break // interrupted at the retag prompt
+				trimStop = i // interrupted at the retag prompt
+				break
 			}
 			if !plan.NeedsChange {
 				continue
@@ -1002,6 +1021,7 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 				summary := TrimSummary(plan)
 				ans, _ := prompter.Ask(fmt.Sprintf("[TRIM]   %s\n%s  Proceed? (y/n/a=all): ", basename, summary))
 				if ctx.Err() != nil {
+					trimStop = i
 					break
 				}
 				ans = strings.ToLower(strings.TrimSpace(ans))
@@ -1018,6 +1038,7 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 			fmt.Printf("[TRIMMING] %s...\n", basename)
 			if err := remuxer.Remux(ctx, tc.path, plan, tc.info); errors.Is(err, context.Canceled) {
 				fmt.Printf("[STOP]   %s: interrupted; left unchanged\n", basename)
+				unfinished = append(unfinished, tc.path)
 			} else if err != nil {
 				fmt.Printf("[ERR]    %s: remux: %v\n", basename, err)
 				stats.Failed++
@@ -1030,13 +1051,22 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	}
 
 	// Persist failure list and unknown codecs. Earlier failures a full scan
-	// didn't retry stay listed, as do those an interrupted run didn't finish.
+	// didn't retry stay listed, as do those an interrupted run didn't finish:
+	// it may not have walked far enough to tell a gone file from an offline
+	// drive, so it keeps them all.
 	failed := stats.FailedPaths
 	if ctx.Err() != nil {
-		failed = slices.Concat(failed, unscannedFailures(oldFails, finished, root, unreadable))
+		for _, lm := range langMismatches[langStop:] {
+			unfinished = append(unfinished, lm.path)
+		}
+		for _, tc := range trimCandidates[trimStop:] {
+			unfinished = append(unfinished, tc.path)
+		}
+		failed = slices.Concat(failed, without(oldFails, without(finished, unfinished)))
 	} else if fullScan {
 		failed = slices.Concat(failed, unscannedFailures(oldFails, slices.Concat(attempted, filesToScan), root, unreadable))
 	}
+	failed = without(failed, nil) // a file can fail in more than one phase
 	if len(failed) > 0 {
 		if err := saveFailedCache(stateDir, failed); err != nil {
 			fmt.Printf("[WARN]   could not save %s: %v\n", filepath.Join(stateDir, failedCacheFile), err)

@@ -11,7 +11,8 @@ import (
 )
 
 // Prompter prints a prompt and reads a line of user input. After an interrupt
-// the answer is meaningless, so callers check ctx rather than the error.
+// a blank answer would accept a default, so callers check ctx before acting
+// on the answer.
 type Prompter interface {
 	Ask(prompt string) (string, error)
 }

@@ -18,9 +18,9 @@ import (
 )
 
 func init() {
-	// The mkvmerge helper mode stands in for mkvmerge: it answers --identify with one video
-	// track, and otherwise starts its -o file, says it's ready and sleeps until
-	// killed.
+	// The mkvmerge helper stands in for mkvmerge: it answers --identify with one
+	// video track, and otherwise writes its -o file, reports ready and sleeps
+	// until killed.
 	helperModes["mkvmerge"] = func() {
 		if slices.Contains(os.Args, "--identify") {
 			fmt.Println(`{"tracks":[{"id":0,"type":"video"}]}`)
@@ -140,8 +140,8 @@ func TestFetchOrigins_InterruptAtPromptSavesNothing(t *testing.T) {
 			t.Errorf("origins = %v; want none", origins)
 		}
 	})
-	if p.asked != 1 || strings.Contains(out, "no input") {
-		t.Errorf("asked %d times; want 1, with no 'no input' line:\n%s", p.asked, out)
+	if p.asked != 1 || strings.Contains(out, "no input") || strings.Contains(out, "no match") {
+		t.Errorf("asked %d times; want 1, with no 'no input' or 'no match' line:\n%s", p.asked, out)
 	}
 	if _, err := os.Stat(tvShowCachePath()); !os.IsNotExist(err) {
 		t.Errorf("show cache saved; want nothing saved (%v)", err)
@@ -165,7 +165,7 @@ func TestRunAll_KilledIdentifyIsNotAFailure(t *testing.T) {
 
 	var stats Stats
 	var err error
-	captureStdout(t, func() {
+	out := captureStdout(t, func() {
 		stats, err = RunAll(ctx, dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "n"}, nil, nil, nil, time.Time{})
 	})
 	if !errors.Is(err, context.Canceled) {
@@ -173,6 +173,9 @@ func TestRunAll_KilledIdentifyIsNotAFailure(t *testing.T) {
 	}
 	if stats.Failed != 0 || stats.Scanned != 0 {
 		t.Errorf("Failed = %d, Scanned = %d; want 0 and 0", stats.Failed, stats.Scanned)
+	}
+	if !strings.Contains(out, "[STOP]   a.mkv: interrupted; left unchanged") {
+		t.Errorf("missing the stop line:\n%s", out)
 	}
 	if got := loadFailedCache(stateDir); !slices.Equal(got, old) {
 		t.Errorf("failure list = %v, want the untried %v", got, old)
@@ -204,35 +207,81 @@ func TestRunAll_NoEditAfterKill(t *testing.T) {
 	}
 }
 
-// An interrupted run takes the failures it got through off the list, and
-// those that are gone, but keeps the ones it never reached.
+// An interrupted run takes a failure off the list only once every phase has
+// finished that file. It keeps the rest, including one whose file is gone,
+// since a walk it cut short can't tell a gone file from an offline drive.
 func TestRunAll_InterruptKeepsOnlyUnfinishedFailures(t *testing.T) {
-	dir, lib, info := trimLibrary(t)
-	stateDir := t.TempDir()
-	fixed := filepath.Join(dir, "e1.mkv")
-	gone := filepath.Join(dir, "gone.mkv")
-	elsewhere := filepath.Join(t.TempDir(), "x.mkv") // outside the scan
-	if err := saveFailedCache(stateDir, []string{fixed, gone, elsewhere}); err != nil {
+	cases := []struct {
+		name string
+		// run stops the run in the trim phase and returns the files trimmed.
+		run func(ctx context.Context, stop, kill func(), dir, stateDir string, lib *Library, info *MKVInfo) []string
+	}{
+		{"stop at the trim prompt", func(ctx context.Context, stop, _ func(), dir, stateDir string, lib *Library, info *MKVInfo) []string {
+			_, _ = RunAll(ctx, dir, stateDir, lib, &fakeIdentifier{info: info}, &fakeEditor{}, &stopAtPrompter{prefix: "[TRIM]", stop: stop}, nil, &recordingRemuxer{}, nil, time.Time{})
+			return nil
+		}},
+		{"stop during a remux", func(ctx context.Context, stop, _ func(), dir, stateDir string, lib *Library, info *MKVInfo) []string {
+			r := &interruptingRemuxer{stop: stop}
+			_, _ = RunAll(ctx, dir, stateDir, lib, &fakeIdentifier{info: info}, &fakeEditor{}, &fakePrompter{answer: "a"}, nil, r, nil, time.Time{})
+			return r.paths
+		}},
+		{"kill during a remux", func(ctx context.Context, stop, kill func(), dir, stateDir string, lib *Library, info *MKVInfo) []string {
+			r := &interruptingRemuxer{stop: stop, kill: kill}
+			_, _ = RunAll(ctx, dir, stateDir, lib, &fakeIdentifier{info: info}, &fakeEditor{}, &fakePrompter{answer: "a"}, nil, r, nil, time.Time{})
+			return nil
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, lib, info := trimLibrary(t)
+			stateDir := t.TempDir()
+			e1, e2 := filepath.Join(dir, "e1.mkv"), filepath.Join(dir, "e2.mkv")
+			gone := filepath.Join(dir, "gone.mkv")
+			elsewhere := filepath.Join(t.TempDir(), "x.mkv") // outside the scan
+			if err := saveFailedCache(stateDir, []string{e1, e2, gone, elsewhere}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop, kill := newInterruptContext()
+			t.Cleanup(kill)
+
+			var trimmed []string
+			captureStdout(t, func() { trimmed = tc.run(ctx, stop, kill, dir, stateDir, lib, info) })
+			var want []string
+			for _, p := range []string{e1, e2, gone, elsewhere} {
+				if !slices.Contains(trimmed, p) {
+					want = append(want, p)
+				}
+			}
+			if got := loadFailedCache(stateDir); !slices.Equal(got, want) {
+				t.Errorf("failure list = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// A file that fails twice before the interrupt is listed once.
+func TestRunAll_InterruptListsAFailureOnce(t *testing.T) {
+	dir, stateDir := t.TempDir(), t.TempDir()
+	makeMKVFile(t, dir, "a.mkv")
+	a := filepath.Join(dir, "a.mkv")
+	if err := saveFailedCache(stateDir, []string{a}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop, kill := newInterruptContext()
 	t.Cleanup(kill)
-	// A full scan, stopped at the first trim prompt, after every file is read.
-	p := &stopAtPrompter{prefix: "[TRIM]", stop: stop}
-	remuxer := &recordingRemuxer{}
+	und := &MKVInfo{Tracks: []Track{{ID: 0, Type: "audio", Properties: TrackProperties{Language: "und", CodecID: "A_AC3", AudioChannels: 2}}}}
+	// The und edit fails, then the main pass's read (call 2) is killed.
+	ident := &interruptingIdentifier{info: und, at: 2, stop: stop, kill: kill}
+	editor := &fakeEditor{err: errors.New("locked")}
 
-	var err error
 	captureStdout(t, func() {
-		_, err = RunAll(ctx, dir, stateDir, lib, &fakeIdentifier{info: info}, &fakeEditor{}, p, nil, remuxer, nil, time.Time{})
+		_, _ = RunAll(ctx, dir, stateDir, nil, ident, editor, &fakePrompter{}, nil, nil, nil, time.Time{})
 	})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("err = %v, want context.Canceled", err)
+	if len(editor.calls) != 1 {
+		t.Fatalf("applied %v, want the one failing und edit", editor.calls)
 	}
-	if len(remuxer.plans) != 0 {
-		t.Errorf("remuxed %d files after the interrupt at the trim prompt", len(remuxer.plans))
-	}
-	if got := loadFailedCache(stateDir); !slices.Equal(got, []string{elsewhere}) {
-		t.Errorf("failure list = %v, want only the unreached %v", got, elsewhere)
+	if got := loadFailedCache(stateDir); !slices.Equal(got, []string{a}) {
+		t.Errorf("failure list = %v, want [%s]", got, a)
 	}
 }
 
@@ -258,12 +307,24 @@ func (p *stopAtPrompter) Ask(q string) (string, error) {
 	return "y", nil
 }
 
-// A Ctrl+C as a yes/no prompt is answered applies nothing, and asks nothing
-// more.
+// A Ctrl+C landing as a prompt is answered "y" applies nothing more, asks
+// nothing more, and keeps the earlier failures of the files it stopped.
 func TestRunAll_InterruptAtPromptAppliesNothing(t *testing.T) {
+	langFix := func(t *testing.T) (string, *Library, *MKVInfo) {
+		t.Helper()
+		// The folder's override says Japanese; the tracks say English.
+		dir := t.TempDir()
+		makeMKVFile(t, dir, "e1.mkv")
+		makeMKVFile(t, dir, "e2.mkv")
+		return dir, &Library{Path: dir, Overrides: []DirOverride{{Path: ".", IETF: map[string]string{"jpn": "ja-JP"}}}}, &MKVInfo{Tracks: []Track{
+			{ID: 0, Type: "video", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US"}},
+			{ID: 1, Type: "audio", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US", CodecID: "A_AC3", AudioChannels: 6, DefaultTrack: true}},
+		}}
+	}
 	cases := []struct {
 		prefix string
 		setup  func(t *testing.T) (dir string, lib *Library, info *MKVInfo)
+		noTrim bool // run with no remuxer, so no trim phase
 	}{
 		{"[RETAG]", func(t *testing.T) (string, *Library, *MKVInfo) {
 			t.Helper()
@@ -276,32 +337,36 @@ func TestRunAll_InterruptAtPromptAppliesNothing(t *testing.T) {
 				{ID: 1, Type: "audio", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US", CodecID: "A_AC3", AudioChannels: 6, DefaultTrack: true}},
 				{ID: 2, Type: "subtitles", Properties: TrackProperties{Language: "fre", LanguageIETF: "fr", CodecID: "S_TEXT/ASS"}},
 			}}
-		}},
-		{"[TRIM]", trimLibrary},
-		{"[LANGFIX]", func(t *testing.T) (string, *Library, *MKVInfo) {
-			t.Helper()
-			// The folder's override says Japanese; the tracks say English.
-			dir := t.TempDir()
-			makeMKVFile(t, dir, "e1.mkv")
-			makeMKVFile(t, dir, "e2.mkv")
-			return dir, &Library{Path: dir, Overrides: []DirOverride{{Path: ".", IETF: map[string]string{"jpn": "ja-JP"}}}}, &MKVInfo{Tracks: []Track{
-				{ID: 0, Type: "video", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US"}},
-				{ID: 1, Type: "audio", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US", CodecID: "A_AC3", AudioChannels: 6, DefaultTrack: true}},
-			}}
-		}},
+		}, false},
+		{"[TRIM]", trimLibrary, false},
+		{"[LANGFIX]", langFix, false},
+		{"[LANGFIX]", langFix, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.prefix, func(t *testing.T) {
 			dir, lib, info := tc.setup(t)
+			// Both files failed before; neither gets through this run.
+			stateDir := t.TempDir()
+			old := []string{filepath.Join(dir, "e1.mkv"), filepath.Join(dir, "e2.mkv")}
+			if err := saveFailedCache(stateDir, old); err != nil {
+				t.Fatal(err)
+			}
 			ctx, stop, kill := newInterruptContext()
 			t.Cleanup(kill)
 			editor := &fakeEditor{}
 			p := &stopAtPrompter{prefix: tc.prefix, stop: stop, editor: editor}
 			remuxer := &recordingRemuxer{}
+			var rm MKVRemuxer = remuxer
+			if tc.noTrim {
+				rm = nil
+			}
 
 			captureStdout(t, func() {
-				_, _ = RunAll(ctx, dir, t.TempDir(), lib, &fakeIdentifier{info: info}, editor, p, nil, remuxer, nil, time.Time{})
+				_, _ = RunAll(ctx, dir, stateDir, lib, &fakeIdentifier{info: info}, editor, p, nil, rm, nil, time.Time{})
 			})
+			if got := loadFailedCache(stateDir); !slices.Equal(got, old) {
+				t.Errorf("failure list = %v, want both kept", got)
+			}
 			var at int
 			for _, q := range p.asked {
 				if strings.HasPrefix(q, tc.prefix) {
@@ -322,27 +387,35 @@ func TestRunAll_InterruptAtPromptAppliesNothing(t *testing.T) {
 }
 
 // A Ctrl+C at the retry prompt stops before anything is read, and leaves the
-// failure list alone.
+// failure list alone, even when the library is offline.
 func TestRunAll_InterruptAtRetryPrompt(t *testing.T) {
-	dir, stateDir := t.TempDir(), t.TempDir()
-	makeMKVFile(t, dir, "a.mkv")
-	old := []string{filepath.Join(dir, "a.mkv")}
-	if err := saveFailedCache(stateDir, old); err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop, kill := newInterruptContext()
-	t.Cleanup(kill)
-	ident := &interruptingIdentifier{info: cleanAudio}
+	for _, offline := range []bool{false, true} {
+		t.Run(fmt.Sprintf("offline=%v", offline), func(t *testing.T) {
+			dir, stateDir := t.TempDir(), t.TempDir()
+			makeMKVFile(t, dir, "a.mkv")
+			old := []string{filepath.Join(dir, "a.mkv")}
+			if offline {
+				dir = filepath.Join(dir, "offline")
+				old = []string{filepath.Join(dir, "Show", "a.mkv")}
+			}
+			if err := saveFailedCache(stateDir, old); err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop, kill := newInterruptContext()
+			t.Cleanup(kill)
+			ident := &interruptingIdentifier{info: cleanAudio}
 
-	_, err := RunAll(ctx, dir, stateDir, nil, ident, &fakeEditor{}, &stopPrompter{stop: stop}, nil, nil, nil, time.Time{})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("err = %v, want context.Canceled", err)
-	}
-	if n := ident.calls.Load(); n != 0 {
-		t.Errorf("identified %d files, want none", n)
-	}
-	if got := loadFailedCache(stateDir); !slices.Equal(got, old) {
-		t.Errorf("failure list = %v, want it unchanged", got)
+			_, err := RunAll(ctx, dir, stateDir, nil, ident, &fakeEditor{}, &stopPrompter{stop: stop}, nil, nil, nil, time.Time{})
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("err = %v, want context.Canceled", err)
+			}
+			if n := ident.calls.Load(); n != 0 {
+				t.Errorf("identified %d files, want none", n)
+			}
+			if got := loadFailedCache(stateDir); !slices.Equal(got, old) {
+				t.Errorf("failure list = %v, want it unchanged", got)
+			}
+		})
 	}
 }
 
@@ -457,18 +530,19 @@ func TestRunAll_InterruptStopsStartingFiles(t *testing.T) {
 type interruptingRemuxer struct {
 	stop, kill func()
 	calls      int
+	paths      []string // the files it remuxed
 }
 
-func (r *interruptingRemuxer) Remux(context.Context, string, *TrimPlan, MKVInfo) error {
+func (r *interruptingRemuxer) Remux(_ context.Context, path string, _ *TrimPlan, _ MKVInfo) error {
 	r.calls++
-	if r.calls > 1 {
-		return nil
+	if r.calls == 1 {
+		r.stop()
+		if r.kill != nil {
+			r.kill()
+			return fmt.Errorf("mkvmerge: %w", context.Canceled)
+		}
 	}
-	r.stop()
-	if r.kill != nil {
-		r.kill()
-		return fmt.Errorf("mkvmerge: %w", context.Canceled)
-	}
+	r.paths = append(r.paths, path)
 	return nil
 }
 
@@ -690,22 +764,28 @@ func TestRunAll_InterruptStopsAutoAll(t *testing.T) {
 		prompt, match string
 		lib           func(dir string) *Library
 		info          *MKVInfo
+		kept          int // earlier failures still listed: those not finished
 	}{
 		{"[UND]", "language=eng", func(string) *Library { return nil }, &MKVInfo{Tracks: []Track{
 			{ID: 0, Type: "audio", Properties: TrackProperties{Language: "und", CodecID: "A_AC3", AudioChannels: 2}},
-		}}},
+		}}, 3},
 		{"[LANGFIX]", "language=jpn", func(dir string) *Library {
 			return &Library{Path: dir, Overrides: []DirOverride{{Path: ".", IETF: map[string]string{"jpn": "ja-JP"}}}}
 		}, &MKVInfo{Tracks: []Track{
 			{ID: 0, Type: "video", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US"}},
 			{ID: 1, Type: "audio", Properties: TrackProperties{Language: "eng", LanguageIETF: "en-US", CodecID: "A_AC3", AudioChannels: 6, DefaultTrack: true}},
-		}}},
+		}}, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.prompt, func(t *testing.T) {
-			dir := t.TempDir()
+			dir, stateDir := t.TempDir(), t.TempDir()
+			var old []string
 			for _, f := range []string{"a.mkv", "b.mkv", "c.mkv"} {
 				makeMKVFile(t, dir, f)
+				old = append(old, filepath.Join(dir, f))
+			}
+			if err := saveFailedCache(stateDir, old); err != nil {
+				t.Fatal(err)
 			}
 			ctx, stop, kill := newInterruptContext()
 			t.Cleanup(kill)
@@ -713,10 +793,13 @@ func TestRunAll_InterruptStopsAutoAll(t *testing.T) {
 			p := &prefixPrompter{answers: map[string]string{tc.prompt: "a"}}
 
 			captureStdout(t, func() {
-				_, _ = RunAll(ctx, dir, t.TempDir(), tc.lib(dir), &fakeIdentifier{info: tc.info}, ed, p, nil, nil, nil, time.Time{})
+				_, _ = RunAll(ctx, dir, stateDir, tc.lib(dir), &fakeIdentifier{info: tc.info}, ed, p, nil, nil, nil, time.Time{})
 			})
 			if p.count(tc.prompt) != 1 || ed.hits != 1 {
 				t.Errorf("asked %d %s prompts, made %d %s edits; want 1 and only the one in progress", p.count(tc.prompt), tc.prompt, ed.hits, tc.match)
+			}
+			if got := loadFailedCache(stateDir); len(got) != tc.kept {
+				t.Errorf("failure list = %v, want %d of %v", got, tc.kept, old)
 			}
 		})
 	}
@@ -811,7 +894,7 @@ func TestPrompter_Answers(t *testing.T) {
 	}
 }
 
-// EOF with no answer and no interrupt is an error, as it was.
+// EOF with no answer and no interrupt is an error.
 func TestPrompter_EOF(t *testing.T) {
 	if _, err := newPrompter(t.Context(), strings.NewReader(""), io.Discard).Ask("q"); !errors.Is(err, io.EOF) {
 		t.Errorf("error = %v, want io.EOF", err)

@@ -40,8 +40,9 @@ func isConvertible(path string) bool {
 
 // convertAll converts each convertible path in paths to MKV and returns a new
 // list with the MKV in its place. A source that is skipped, fails to convert
-// or is left by an interrupt is dropped; a failure is also recorded in stats. Each path appears
-// once, so a retry list holding both x.mp4 and x.mkv doesn't scan x.mkv twice.
+// or is left by an interrupt is dropped; a failure is also recorded in stats.
+// Each path appears once, so a retry list holding both x.mp4 and x.mkv
+// doesn't scan x.mkv twice.
 func convertAll(ctx context.Context, paths []string, converter MKVConverter, stats *Stats) []string {
 	out := make([]string, 0, len(paths))
 	seen := make(map[string]bool, len(paths))
@@ -103,7 +104,8 @@ func (r *realMKVRunner) ConvertToMKV(ctx context.Context, src string) (string, e
 // mux runs mkvmerge to copy every track of src into a new MKV at dst.
 func (r *realMKVRunner) mux(ctx context.Context, src, dst string) error {
 	out, err := command(ctx, r.mkvmerge, "-o", dst, src).CombinedOutput()
-	// First, since a killed mkvmerge exits 1 on Windows, like warnings.
+	// Before the exit-code-1 case: a killed mkvmerge exits 1 on Windows too,
+	// like a run with warnings.
 	if err = commandErr(ctx, err); errors.Is(err, context.Canceled) {
 		return err
 	}
