@@ -98,7 +98,8 @@ func (p *Processor) markArtistTouched(dir string) {
 // that was touched during this run. No-op when Plex is not configured. Once
 // ctx is cancelled it lists the artists left unrefreshed instead. The requests
 // run on ctx's kill context, so the first Ctrl+C lets the artist in progress
-// finish and the second abandons it.
+// finish and the second abandons it, though a refresh or analyze that already
+// succeeded still counts.
 func (p *Processor) refreshPlexArtists(ctx context.Context) {
 	if p.plex == nil || len(p.touchedArtists) == 0 {
 		return
@@ -128,7 +129,6 @@ func (p *Processor) refreshPlexArtists(ctx context.Context) {
 			}
 			continue
 		}
-		// A request that succeeded just before the kill still counts.
 		err = p.plex.RefreshMetadata(req, ratingKey)
 		if err != nil && req.Err() != nil {
 			notRefreshed(i)
@@ -668,7 +668,8 @@ func (p *Processor) copyTagsIfConfigured(ctx context.Context, mkvPath, matchKey,
 }
 
 // stepStopped reports that the kill stopped mkvPath's step ("tags" or
-// "timestamps") before it changed anything, and lists mkvPath in the summary.
+// "timestamps") before that step changed anything, and records it for the
+// summary as "<path> (stopped: <step>)".
 func (p *Processor) stepStopped(mkvPath, step string) {
 	fmt.Printf("    [STOP] Interrupted; %s left unchanged: %s\n", step, filepath.Base(mkvPath))
 	p.tags.Stopped = append(p.tags.Stopped, fmt.Sprintf("%s (stopped: %s)", mkvPath, step))

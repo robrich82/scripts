@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -279,7 +280,8 @@ func (f *fakePlex) AnalyzeMedia(ctx context.Context, key string) error {
 // The first Ctrl+C during the Plex refresh lets the artist in progress
 // finish; the second abandons it. Either way the artists left unrefreshed are
 // listed, and nothing is reported as a Plex failure. A "kill after" lands just
-// after a call succeeded: a refresh or analyze that succeeded still counts.
+// after a call succeeded: a refresh or analyze that succeeded still counts (a
+// find doesn't: its refresh never goes out).
 func TestRefreshPlexArtists_Interrupted(t *testing.T) {
 	refreshed := func(a string) string {
 		return `  [Plex] Refreshed artist: "` + a + `"` + "\n" + `  [Plex] Media analysis triggered for "` + a + `"` + "\n"
@@ -702,6 +704,30 @@ func TestSyncAudio_SkippedAfterInterrupt(t *testing.T) {
 	}
 }
 
+// Without a usable exiftool the audio pass is skipped with a warning naming
+// the error, unless the run was interrupted, which takes precedence.
+func TestSyncAudio_ExiftoolUnavailable(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		ctx            context.Context
+		stdout, stderr string
+	}{
+		{t.Context(), "", "Warning: audio timestamp sync disabled: " + exec.ErrDot.Error() + "\n"},
+		{cancelled, "\nAudio timestamp sync skipped (interrupted)\n", ""},
+	} {
+		root := artistDirs(t, "A/01 - Foo.flac")
+		timer := &fakeFileTimer{}
+		var stdout string
+		stderr := captureStderr(t, func() {
+			stdout = captureStdout(t, func() { syncAudio(tc.ctx, root, time.Time{}, timer, "", exec.ErrDot) })
+		})
+		if stdout != tc.stdout || stderr != tc.stderr || len(timer.setTimes) != 0 {
+			t.Errorf("stdout %q, stderr %q, set %v; want %q, %q, nothing set", stdout, stderr, timer.setTimes, tc.stdout, tc.stderr)
+		}
+	}
+}
+
 // An audio pass the kill stops part-way reports its counts as interrupted.
 func TestSyncAudio_KilledMidPass(t *testing.T) {
 	exiftool, readyFile := helperTool(t, "sleep")
@@ -724,8 +750,8 @@ func TestSyncAudio_KilledMidPass(t *testing.T) {
 	}
 }
 
-// dateFailingTagger is a fakeTagger whose date read fails on its own (a
-// corrupt header) while the kill fires.
+// dateFailingTagger is a fakeTagger whose date read fails on its own (output
+// it can't parse) while the kill fires.
 type dateFailingTagger struct {
 	fakeTagger
 	kill func()
@@ -733,7 +759,7 @@ type dateFailingTagger struct {
 
 func (f *dateFailingTagger) MKVDate(context.Context, string) (time.Time, bool, error) {
 	f.kill()
-	return time.Time{}, false, errors.New("mkvmerge: exit status 2")
+	return time.Time{}, false, errors.New("parse mkvmerge output: unexpected end of JSON input")
 }
 
 // A date read that fails on its own is a failure, even if the kill fired

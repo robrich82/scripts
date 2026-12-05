@@ -101,7 +101,8 @@ func main() {
 }
 
 // syncAudio runs the audio timestamp pass, which sets OS file timestamps from
-// embedded date tags, unless the run was interrupted first.
+// embedded date tags. It skips the pass, saying why, when the run was
+// interrupted first or exiftool is unavailable.
 func syncAudio(ctx context.Context, root string, cutoff time.Time, timer FileTimer, exiftoolPath string, exiftoolErr error) {
 	switch {
 	case ctx.Err() != nil:

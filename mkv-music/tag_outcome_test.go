@@ -306,6 +306,9 @@ func TestPrintTagSummary(t *testing.T) {
 					t.Errorf("output missing %q:\n%s", w, out)
 				}
 			}
+			if len(tt.tags.Stopped) == 0 && strings.Contains(out, "stopped") {
+				t.Errorf("output mentions stopped with nothing stopped:\n%s", out)
+			}
 		})
 	}
 }

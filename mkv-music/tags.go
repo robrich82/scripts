@@ -262,8 +262,7 @@ func (t *realMusicVideoTagger) MKVDate(ctx context.Context, mkvPath string) (tim
 
 // TagsMatchMKV implements MusicVideoTagger.
 // It reads tags from audioPath and the current tags embedded in mkvPath,
-// then compares all text fields and cover art.
-// Returns false on any error so the caller falls back to copying.
+// then compares all text fields and cover art. Returns false on any error.
 func (t *realMusicVideoTagger) TagsMatchMKV(ctx context.Context, audioPath, mkvPath, titleSuffix string) (bool, error) {
 	match, err := t.tagsMatchMKV(ctx, audioPath, mkvPath, titleSuffix)
 	if killErr := killContext(ctx).Err(); killErr != nil { // a killed read can look like a match
