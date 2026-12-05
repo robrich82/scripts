@@ -317,7 +317,7 @@ func fetchOrigins(ctx context.Context, filesToScan []string, libraryRoot, libTyp
 				break
 			}
 		}
-		if ctx.Err() != nil && (err != nil || !found) {
+		if ctx.Err() != nil && !found {
 			break // the prompt, search or lookup was cut short
 		}
 		if err != nil {
@@ -626,8 +626,9 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	// Convert other containers to MKV and scan the result in their place. An
 	// earlier failure on a source counts as retried even if it's skipped now.
 	attempted := filesToScan
+	var sources map[string]string
 	if converter != nil {
-		filesToScan = convertAll(ctx, filesToScan, converter, &stats)
+		filesToScan, sources = convertAll(ctx, filesToScan, converter, &stats)
 	}
 
 	// Pre-compute TMDB origin info sequentially before the concurrent phase.
@@ -1062,7 +1063,13 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 		for _, tc := range trimCandidates[trimStop:] {
 			unfinished = append(unfinished, tc.path)
 		}
-		failed = slices.Concat(failed, without(oldFails, without(finished, unfinished)))
+		done := without(finished, unfinished)
+		for _, p := range done {
+			if src, ok := sources[pathKey(p)]; ok {
+				done = append(done, src) // the run converted it, then finished the MKV
+			}
+		}
+		failed = slices.Concat(failed, without(oldFails, done))
 	} else if fullScan {
 		failed = slices.Concat(failed, unscannedFailures(oldFails, slices.Concat(attempted, filesToScan), root, unreadable))
 	}

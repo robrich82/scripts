@@ -259,7 +259,75 @@ func TestRunAll_InterruptKeepsOnlyUnfinishedFailures(t *testing.T) {
 	}
 }
 
-// A file that fails twice before the interrupt is listed once.
+// An earlier failure the run converted, then finished as an MKV, comes off
+// the list even if the run is interrupted afterwards.
+func TestRunAll_InterruptDropsAFinishedConversion(t *testing.T) {
+	dir, stateDir := t.TempDir(), t.TempDir()
+	src := filepath.Join(dir, "x.mp4")
+	if err := os.WriteFile(src, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveFailedCache(stateDir, []string{src}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	// Call 1 is the und pass; the Ctrl+C lands during the main pass's read.
+	ident := &interruptingIdentifier{info: cleanAudio, at: 2, stop: stop}
+
+	var err error
+	captureStdout(t, func() {
+		_, err = RunAll(ctx, dir, stateDir, nil, ident, &fakeEditor{}, &fakePrompter{answer: "y"}, nil, nil, &fakeConverter{}, time.Time{})
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if got := loadFailedCache(stateDir); len(got) != 0 {
+		t.Errorf("failure list = %v, want it empty", got)
+	}
+}
+
+// A failure from an interrupted run is listed.
+func TestRunAll_InterruptListsANewFailure(t *testing.T) {
+	dir, stateDir := t.TempDir(), t.TempDir()
+	makeMKVFile(t, dir, "a.mkv")
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	// The Ctrl+C lands during the main pass's read; the edit then fails.
+	ident := &interruptingIdentifier{info: needsLangFix, at: 2, stop: stop}
+	editor := &fakeEditor{err: errors.New("locked")}
+
+	captureStdout(t, func() {
+		_, _ = RunAll(ctx, dir, stateDir, nil, ident, editor, &fakePrompter{}, nil, nil, nil, time.Time{})
+	})
+	if len(editor.calls) != 1 {
+		t.Fatalf("applied %v, want the one failing edit", editor.calls)
+	}
+	if got, want := loadFailedCache(stateDir), filepath.Join(dir, "a.mkv"); !slices.Equal(got, []string{want}) {
+		t.Errorf("failure list = %v, want [%s]", got, want)
+	}
+}
+
+// A file that fails in two phases of one run is listed once.
+func TestRunAll_ListsAFailureOnce(t *testing.T) {
+	dir, stateDir := t.TempDir(), t.TempDir()
+	makeMKVFile(t, dir, "a.mkv")
+	und := &MKVInfo{Tracks: []Track{{ID: 0, Type: "audio", Properties: TrackProperties{Language: "und", CodecID: "A_AC3", AudioChannels: 2}}}}
+	editor := &fakeEditor{err: errors.New("locked")}
+
+	captureStdout(t, func() {
+		_, _ = RunAll(t.Context(), dir, stateDir, nil, &fakeIdentifier{info: und}, editor, &fakePrompter{}, nil, nil, nil, time.Time{})
+	})
+	if len(editor.calls) != 2 {
+		t.Fatalf("applied %v, want the und edit and the main-pass edit", editor.calls)
+	}
+	if got, want := loadFailedCache(stateDir), filepath.Join(dir, "a.mkv"); !slices.Equal(got, []string{want}) {
+		t.Errorf("failure list = %v, want [%s]", got, want)
+	}
+}
+
+// A file on the failure list that fails again before the interrupt is
+// listed once.
 func TestRunAll_InterruptListsAFailureOnce(t *testing.T) {
 	dir, stateDir := t.TempDir(), t.TempDir()
 	makeMKVFile(t, dir, "a.mkv")
@@ -618,7 +686,7 @@ func TestConvertAll_KilledIsNotAFailure(t *testing.T) {
 
 	var out []string
 	printed := captureStdout(t, func() {
-		out = convertAll(ctx, []string{"a.mp4", "b.mp4", "c.mkv"}, conv, &stats)
+		out, _ = convertAll(ctx, []string{"a.mp4", "b.mp4", "c.mkv"}, conv, &stats)
 	})
 	if conv.calls != 1 || stats.Failed != 0 || stats.Converted != 0 {
 		t.Errorf("conversions %d, Failed %d, Converted %d; want 1, 0, 0", conv.calls, stats.Failed, stats.Converted)

@@ -42,9 +42,10 @@ func isConvertible(path string) bool {
 // list with the MKV in its place. A source that is skipped, fails to convert
 // or is left by an interrupt is dropped; a failure is also recorded in stats.
 // Each path appears once, so a retry list holding both x.mp4 and x.mkv
-// doesn't scan x.mkv twice.
-func convertAll(ctx context.Context, paths []string, converter MKVConverter, stats *Stats) []string {
-	out := make([]string, 0, len(paths))
+// doesn't scan x.mkv twice. sources maps each new MKV's pathKey to its source.
+func convertAll(ctx context.Context, paths []string, converter MKVConverter, stats *Stats) (out []string, sources map[string]string) {
+	out = make([]string, 0, len(paths))
+	sources = make(map[string]string)
 	seen := make(map[string]bool, len(paths))
 	keep := func(p string) {
 		if k := pathKey(p); !seen[k] {
@@ -79,10 +80,11 @@ func convertAll(ctx context.Context, paths []string, converter MKVConverter, sta
 				fmt.Printf("[WARN]   %s: %v\n", base, err)
 			}
 			stats.Converted++
+			sources[pathKey(dst)] = p
 			keep(dst)
 		}
 	}
-	return out
+	return out, sources
 }
 
 // loggingConverter wraps an MKVConverter and prints the planned conversion.
