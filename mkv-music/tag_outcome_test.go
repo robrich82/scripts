@@ -254,7 +254,7 @@ func TestRun_TagOutcome_NonMKV_NotTagged(t *testing.T) {
 
 func TestPrintRunSummary_IncludesTagOutcome(t *testing.T) {
 	out := captureStdout(t, func() {
-		printRunSummary("Scan Complete", Stats{SkippedOld: 2}, []string{`C:\m\skipped.mkv`}, nil,
+		printRunSummary(false, Stats{SkippedOld: 2}, []string{`C:\m\skipped.mkv`}, nil,
 			TagOutcome{Copied: 1, Failed: []string{`C:\m\b.mkv (failed: tags)`}})
 	})
 	want := []string{

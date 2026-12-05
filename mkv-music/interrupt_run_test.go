@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -198,29 +200,34 @@ func (f *killingTagger) MKVDate(ctx context.Context, mkvPath string) (time.Time,
 	return f.fakeTagger.MKVDate(ctx, mkvPath)
 }
 
-// A tagging step the kill stops is neither a failure nor a copy, and is
-// reported as left unchanged; the next run redoes it.
+// A tagging step the kill stops is neither a failure nor a copy: it is
+// reported as left unchanged and listed in the summary, for the next run.
 func TestCopyTags_KilledIsNotAFailure(t *testing.T) {
-	for _, tc := range []struct{ at, notice string }{
-		{"match", "[STOP] Interrupted; tags left unchanged"},
-		{"copy", "[STOP] Interrupted; tags left unchanged"},
-		{"date", "[STOP] Interrupted; timestamps left unchanged"},
+	for _, tc := range []struct {
+		at, notice string
+		upToDate   bool
+	}{
+		{"match", "[STOP] Interrupted; tags left unchanged", false},
+		{"copy", "[STOP] Interrupted; tags left unchanged", false},
+		{"date", "[STOP] Interrupted; timestamps left unchanged", false},
+		{"date", "[STOP] Interrupted; timestamps left unchanged", true},
 	} {
-		t.Run(tc.at, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s up-to-date=%v", tc.at, tc.upToDate), func(t *testing.T) {
 			ctx, stop, kill := newInterruptContext()
 			defer kill()
 			stop()
 			dir := t.TempDir()
 			tagger := &killingTagger{at: tc.at, kill: kill}
 			tagger.date = time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
+			tagger.tagsMatch = tc.upToDate
 			p := NewProcessor(dir, "", nil)
 			p.tagger, p.timer = tagger, &fakeFileTimer{}
 			mkv := filepath.Join(dir, "01 - Foo - Foo-video.mkv")
 			out := captureStdout(t, func() {
 				p.copyTagsIfConfigured(ctx, mkv, "01 - Foo", "01 - Foo - Foo", "", dir, mkv, map[string]string{"01 - Foo": "01 - Foo.flac"})
 			})
-			if got := p.Tags(); got.Copied != 0 || len(got.Failed) != 0 {
-				t.Errorf("outcome = %+v, want neither copied nor failed", got)
+			if got := p.Tags(); got.Copied != 0 || len(got.Failed) != 0 || !slices.Equal(got.Stopped, []string{mkv}) {
+				t.Errorf("outcome = %+v, want neither copied nor failed, and listed as stopped", got)
 			}
 			if tc.at == "match" && len(tagger.calls) != 0 {
 				t.Errorf("copied after a killed check: %v", tagger.calls)
@@ -232,52 +239,84 @@ func TestCopyTags_KilledIsNotAFailure(t *testing.T) {
 	}
 }
 
-// fakePlex records the calls made to it.
+// fakePlex records the calls made to it. Like the real client, a call whose
+// ctx is done sends nothing and returns ctx's error. on runs for each call
+// sent, keyed by the call ("refresh A"), before it answers.
 type fakePlex struct {
-	calls     []string
-	find      func() // runs as FindArtistByTitle is called
-	onRefresh func() // runs as RefreshMetadata is called
+	calls []string
+	on    map[string]func()
 }
 
-func (f *fakePlex) FindArtistByTitle(_ context.Context, title string) (string, error) {
-	f.calls = append(f.calls, "find "+title)
-	if f.find != nil {
-		f.find()
+func (f *fakePlex) call(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return title, nil
-}
-
-func (f *fakePlex) RefreshMetadata(_ context.Context, key string) error {
-	f.calls = append(f.calls, "refresh "+key)
-	if f.onRefresh != nil {
-		f.onRefresh()
+	f.calls = append(f.calls, name)
+	if hook := f.on[name]; hook != nil {
+		hook()
 	}
-	return nil
+	return ctx.Err()
 }
 
-func (f *fakePlex) AnalyzeMedia(_ context.Context, key string) error {
-	f.calls = append(f.calls, "analyze "+key)
-	return nil
+func (f *fakePlex) FindArtistByTitle(ctx context.Context, title string) (string, error) {
+	return title, f.call(ctx, "find "+title)
 }
 
-// An interrupt during the Plex refresh lists the artists left unrefreshed,
-// the one in progress included, and sends nothing more.
+func (f *fakePlex) RefreshMetadata(ctx context.Context, key string) error {
+	return f.call(ctx, "refresh "+key)
+}
+
+func (f *fakePlex) AnalyzeMedia(ctx context.Context, key string) error {
+	return f.call(ctx, "analyze "+key)
+}
+
+// The first Ctrl+C during the Plex refresh lets the artist in progress
+// finish; the second abandons it. Either way the artists left unrefreshed are
+// listed, and nothing is reported as a Plex failure.
 func TestRefreshPlexArtists_Interrupted(t *testing.T) {
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	plex := &fakePlex{find: stop}
-	p := NewProcessor(t.TempDir(), "", nil)
-	p.plex = plex
-	for _, a := range []string{"C", "A", "B"} {
-		p.touchedArtists[a] = struct{}{}
+	refreshed := func(a string) string {
+		return `  [Plex] Refreshed artist: "` + a + `"` + "\n" + `  [Plex] Media analysis triggered for "` + a + `"` + "\n"
 	}
-	out := captureStdout(t, func() { p.refreshPlexArtists(ctx) })
-	if !slices.Equal(plex.calls, []string{"find A"}) {
-		t.Errorf("calls = %v, want only the first find", plex.calls)
+	notRefreshed := func(as ...string) string {
+		var s string
+		for _, a := range as {
+			s += `  [Plex] Not refreshed (interrupted): "` + a + `"` + "\n"
+		}
+		return s
 	}
-	want := "  [Plex] Not refreshed (interrupted): \"A\"\n  [Plex] Not refreshed (interrupted): \"B\"\n  [Plex] Not refreshed (interrupted): \"C\"\n"
-	if out != want {
-		t.Errorf("output = %q, want %q", out, want)
+	for _, tc := range []struct {
+		at, signal string
+		calls      []string
+		out        string
+	}{
+		{"find A", "stop", []string{"find A", "refresh A", "analyze A"}, refreshed("A") + notRefreshed("B", "C")},
+		{"refresh A", "stop", []string{"find A", "refresh A", "analyze A"}, refreshed("A") + notRefreshed("B", "C")},
+		{"analyze B", "stop", []string{"find A", "refresh A", "analyze A", "find B", "refresh B", "analyze B"}, refreshed("A") + refreshed("B") + notRefreshed("C")},
+		{"find A", "kill", []string{"find A"}, notRefreshed("A", "B", "C")},
+		{"refresh A", "kill", []string{"find A", "refresh A"}, notRefreshed("A", "B", "C")},
+		{"analyze A", "kill", []string{"find A", "refresh A", "analyze A"}, `  [Plex] Refreshed artist: "A"` + "\n" + `  [Plex] Not analysed (interrupted): "A"` + "\n" + notRefreshed("B", "C")},
+	} {
+		t.Run(tc.signal+" at "+tc.at, func(t *testing.T) {
+			ctx, stop, kill := newInterruptContext()
+			defer kill()
+			hook := stop
+			if tc.signal == "kill" {
+				hook = func() { stop(); kill() }
+			}
+			plex := &fakePlex{on: map[string]func(){tc.at: hook}}
+			p := NewProcessor(t.TempDir(), "", nil)
+			p.plex = plex
+			for _, a := range []string{"C", "A", "B"} {
+				p.touchedArtists[a] = struct{}{}
+			}
+			out := captureStdout(t, func() { p.refreshPlexArtists(ctx) })
+			if !slices.Equal(plex.calls, tc.calls) {
+				t.Errorf("calls = %v, want %v", plex.calls, tc.calls)
+			}
+			if out != tc.out {
+				t.Errorf("output = %q, want %q", out, tc.out)
+			}
+		})
 	}
 }
 
@@ -413,7 +452,8 @@ func TestSetAudioTimestamps_KilledIsTheInterrupt(t *testing.T) {
 	}
 }
 
-// An interrupted run's summary is headed INTERRUPTED, and it exits 130.
+// An interrupted run's summary is headed INTERRUPTED, never claims that
+// nothing was skipped, lists the videos whose tagging it stopped, and exits 130.
 func TestFinish(t *testing.T) {
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -429,6 +469,13 @@ func TestFinish(t *testing.T) {
 		out := captureStdout(t, func() { code = finish(tc.ctx, Stats{}, []string{"x.mkv"}, nil, TagOutcome{}) })
 		if code != tc.code || !strings.Contains(out, tc.heading) || !strings.Contains(out, "x.mkv") {
 			t.Errorf("exit %d, output %q; want %d under %q", code, out, tc.code, tc.heading)
+		}
+		out = captureStdout(t, func() { finish(tc.ctx, Stats{}, nil, nil, TagOutcome{Stopped: []string{"s.mkv"}}) })
+		if claims := strings.Contains(out, "No music videos were skipped or unmatched."); claims == (tc.code == 130) {
+			t.Errorf("exit %d: output %q; want the all-clear only when not interrupted", tc.code, out)
+		}
+		if !strings.Contains(out, "--- TAGGING INTERRUPTED (1) ---\ns.mkv") {
+			t.Errorf("output %q doesn't list the stopped video", out)
 		}
 	}
 }
@@ -457,23 +504,6 @@ func TestSetAudioTimestamps_InterruptedBeforeStart(t *testing.T) {
 	out := captureStdout(t, func() { stats, err = SetAudioTimestamps(ctx, root, time.Time{}, &fakeFileTimer{}, "") })
 	if stats != (AudioTimestampStats{}) || !errors.Is(err, context.Canceled) || out != "" {
 		t.Errorf("stats %+v, err %v, output %q; want nothing done", stats, err, out)
-	}
-}
-
-// An interrupt during an artist's refresh leaves the rest unrefreshed.
-func TestRefreshPlexArtists_InterruptedAfterFind(t *testing.T) {
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	plex := &fakePlex{onRefresh: stop}
-	p := NewProcessor(t.TempDir(), "", nil)
-	p.plex = plex
-	p.touchedArtists["A"], p.touchedArtists["B"] = struct{}{}, struct{}{}
-	out := captureStdout(t, func() { p.refreshPlexArtists(ctx) })
-	if !slices.Equal(plex.calls, []string{"find A", "refresh A", "analyze A"}) {
-		t.Errorf("calls = %v, want only A's", plex.calls)
-	}
-	if !strings.Contains(out, "Not refreshed (interrupted): \"B\"") || strings.Contains(out, "Not refreshed (interrupted): \"A\"") {
-		t.Errorf("output = %q, want only B listed", out)
 	}
 }
 
@@ -535,5 +565,115 @@ func TestTagger_KillReachesEveryRead(t *testing.T) {
 				t.Errorf("error = %v, want context.Canceled", err)
 			}
 		})
+	}
+}
+
+// failingTagger is a fakeTagger whose copy fails on its own (a locked file)
+// while the kill fires.
+type failingTagger struct {
+	fakeTagger
+	kill func()
+}
+
+func (f *failingTagger) CopyTagsToMKV(context.Context, string, string, string) error {
+	f.kill()
+	return errors.New("mkvpropedit: exit status 2")
+}
+
+// A copy that fails on its own is a failure, even if the kill fired meanwhile.
+func TestCopyTags_FailureDuringKillIsAFailure(t *testing.T) {
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	stop()
+	dir := t.TempDir()
+	p := NewProcessor(dir, "", nil)
+	p.tagger = &failingTagger{kill: kill}
+	mkv := filepath.Join(dir, "01 - Foo - Foo-video.mkv")
+	captureStdout(t, func() {
+		p.copyTagsIfConfigured(ctx, mkv, "01 - Foo", "01 - Foo - Foo", "", dir, mkv, map[string]string{"01 - Foo": "01 - Foo.flac"})
+	})
+	if got := p.Tags(); len(got.Failed) != 1 || len(got.Stopped) != 0 {
+		t.Errorf("outcome = %+v, want one failure", got)
+	}
+}
+
+// With input ended (stdin closed), each video offered a rename is skipped and
+// listed, as before the interrupt handling; so is one whose ignore-pattern
+// prompt finds input ended, and no pattern is saved for it.
+func TestRun_EndOfInputSkips(t *testing.T) {
+	for _, input := range []string{"", "i"} {
+		t.Run(fmt.Sprintf("input %q", input), func(t *testing.T) {
+			root := artistDirs(t, misnamed...)
+			ignoreFile := filepath.Join(t.TempDir(), "ignore.json")
+			p := NewProcessor(root, ignoreFile, newPrompter(t.Context(), strings.NewReader(input), io.Discard))
+			var stats Stats
+			var skipped []string
+			out := captureStdout(t, func() { stats, skipped, _ = p.Run(t.Context()) })
+			if stats.Skipped != 2 || len(skipped) != 2 || stats.Renamed != 0 {
+				t.Errorf("stats = %+v, skipped %v; want both skipped", stats, skipped)
+			}
+			if !strings.Contains(out, "[SKIP] No answer (EOF); kept original name.") {
+				t.Errorf("output missing the skip notice:\n%s", out)
+			}
+			if _, err := os.Stat(ignoreFile); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("ignore file written: %v", err)
+			}
+		})
+	}
+}
+
+// A rename the first Ctrl+C lands on is finished, tags and all; the next
+// video is not started.
+func TestRun_InterruptAfterRenameFinishesIt(t *testing.T) {
+	root := artistDirs(t, misnamed...)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	prompter := &stopAtPrompter{answers: []string{"r", "r"}, stopAt: -1}
+	p := NewProcessor(root, "", prompter)
+	tagger := &fakeTagger{}
+	p.tagger, p.timer = tagger, &fakeFileTimer{}
+	p.renamer = func(from, to string) error { stop(); return os.Rename(from, to) }
+	var stats Stats
+	captureStdout(t, func() { stats, _, _ = p.Run(ctx) })
+	renamed := filepath.Join(root, "A", "01 - Foo - Foo-video.mkv")
+	if stats.Renamed != 1 || !exists(t, root, "A/01 - Foo - Foo-video.mkv") || !exists(t, root, "B/01 - Barr.mkv") {
+		t.Errorf("stats = %+v; want only A's video renamed", stats)
+	}
+	if len(tagger.calls) != 1 || tagger.calls[0].mkvPath != renamed || p.Tags().Copied != 1 {
+		t.Errorf("copies = %v, outcome %+v; want the renamed video tagged", tagger.calls, p.Tags())
+	}
+	if len(prompter.asked) != 1 {
+		t.Errorf("asked %d questions, want 1", len(prompter.asked))
+	}
+	if _, ok := p.touchedArtists["A"]; !ok {
+		t.Error("artist A not marked for the Plex refresh")
+	}
+}
+
+// The first Ctrl+C stops the run before the next video in the same folder.
+func TestRun_InterruptStopsWithinFolder(t *testing.T) {
+	root := artistDirs(t, "A/01 - Foo.flac", "A/01 - Foo - Foo-video.mkv", "A/02 - Bar.flac", "A/02 - Bar - Bar-video.mkv")
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	tagger := &stoppingTagger{stop: stop}
+	p := NewProcessor(root, "", &stopAtPrompter{stopAt: -1})
+	p.tagger = tagger
+	captureStdout(t, func() { p.Run(ctx) })
+	if len(tagger.calls) != 1 {
+		t.Errorf("copies = %v, want the first video's only", tagger.calls)
+	}
+}
+
+// The audio pass is skipped once the run is interrupted.
+func TestSyncAudio_SkippedAfterInterrupt(t *testing.T) {
+	root := artistDirs(t, "A/01 - Foo.flac")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	timer := &fakeFileTimer{}
+	if out := captureStdout(t, func() { syncAudio(ctx, root, time.Time{}, timer, "exiftool", nil) }); out != "" {
+		t.Errorf("output = %q, want nothing", out)
+	}
+	if len(timer.setTimes) != 0 {
+		t.Errorf("timestamps set: %v", timer.setTimes)
 	}
 }

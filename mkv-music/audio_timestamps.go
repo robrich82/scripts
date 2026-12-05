@@ -28,10 +28,11 @@ type AudioTimestampStats struct {
 
 // SetAudioTimestamps walks root, reads each audio file's embedded date tag and
 // sets OS file timestamps. Files older than cutoffDate are skipped. Once ctx
-// is cancelled it starts no more files, and it returns ctx's error.
+// is cancelled it starts no more files; it returns ctx's error, or the kill
+// context's once that stopped exiftool.
 func SetAudioTimestamps(ctx context.Context, root string, cutoffDate time.Time, timer FileTimer, exiftoolPath string) (AudioTimestampStats, error) {
 	var stats AudioTimestampStats
-	// The callback returns only ctx's error.
+	// The callback returns only ctx's or the kill context's error.
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()

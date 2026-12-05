@@ -604,7 +604,7 @@ date header has no timestamps to sync; one already up to date isn't counted),
 and lists each one whose tag copy or timestamp sync failed, naming the step
 (`tags`, `date` when the header can't be read, `ctime`, `mtime`).
 
-Ctrl+C stops before the next video, and at a prompt without acting on the answer, then skips the audio timestamp sync, lists any artists it hasn't asked Plex to refresh, prints the summary headed `INTERRUPTED` and exits 130. A video in progress is finished. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge`, `mkvextract` or `exiftool` in progress, and that video's tags or timestamps are left as they were for the next run. `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once.
+Ctrl+C stops before the next video, and at a prompt without acting on the answer, then skips the audio timestamp sync, lists the artists Plex wasn't asked to refresh, prints the summary headed `INTERRUPTED` and exits 130. A video already past its prompt is finished, as is the Plex refresh of the artist in progress. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge`, `mkvextract` or `exiftool` in progress and abandons the Plex request; a tag copy or timestamp sync it stops is skipped and listed under `TAGGING INTERRUPTED` (rerun with a `--cutoff-date` that covers it). `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. With input ended (stdin closed), each prompt skips its video.
 
 ### Flags
 

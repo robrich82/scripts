@@ -33,8 +33,9 @@ type Stats struct {
 
 // TagOutcome is a run's tag-copying result.
 type TagOutcome struct {
-	Copied int      // MKVs whose tags were copied and, when they have a date header, timestamps synced
-	Failed []string // "<path> (failed: …)" for each MKV a tagging step failed on
+	Copied  int      // MKVs whose tags were copied and, when they have a date header, timestamps synced
+	Failed  []string // "<path> (failed: …)" for each MKV a tagging step failed on
+	Stopped []string // MKVs whose tag copy or timestamp sync the kill stopped
 }
 
 // IgnoreData holds ignore patterns used when fuzzy-matching video filenames to
@@ -95,21 +96,28 @@ func (p *Processor) markArtistTouched(dir string) {
 
 // refreshPlexArtists triggers a Plex metadata refresh for every artist dir
 // that was touched during this run. No-op when Plex is not configured. Once
-// ctx is cancelled it lists the artists left unrefreshed instead.
+// ctx is cancelled it lists the artists left unrefreshed instead. The requests
+// run on ctx's kill context, so the first Ctrl+C lets the artist in progress
+// finish and the second abandons it.
 func (p *Processor) refreshPlexArtists(ctx context.Context) {
 	if p.plex == nil || len(p.touchedArtists) == 0 {
 		return
 	}
+	req := killContext(ctx)
 	artists := slices.Sorted(maps.Keys(p.touchedArtists))
-	for i, artist := range artists {
-		ratingKey, err := "", ctx.Err()
-		if err == nil {
-			ratingKey, err = p.plex.FindArtistByTitle(ctx, artist)
+	notRefreshed := func(from int) {
+		for _, a := range artists[from:] {
+			fmt.Printf("  [Plex] Not refreshed (interrupted): %q\n", a)
 		}
+	}
+	for i, artist := range artists {
 		if ctx.Err() != nil {
-			for _, a := range artists[i:] {
-				fmt.Printf("  [Plex] Not refreshed (interrupted): %q\n", a)
-			}
+			notRefreshed(i)
+			return
+		}
+		ratingKey, err := p.plex.FindArtistByTitle(req, artist)
+		if req.Err() != nil {
+			notRefreshed(i)
 			return
 		}
 		if err != nil {
@@ -120,12 +128,23 @@ func (p *Processor) refreshPlexArtists(ctx context.Context) {
 			}
 			continue
 		}
-		if err := p.plex.RefreshMetadata(ctx, ratingKey); err != nil {
+		err = p.plex.RefreshMetadata(req, ratingKey)
+		if req.Err() != nil {
+			notRefreshed(i)
+			return
+		}
+		if err != nil {
 			fmt.Printf("  [Plex] Refresh failed for %q: %v\n", artist, err)
 		} else {
 			fmt.Printf("  [Plex] Refreshed artist: %q\n", artist)
 		}
-		if err := p.plex.AnalyzeMedia(ctx, ratingKey); err != nil {
+		err = p.plex.AnalyzeMedia(req, ratingKey)
+		if req.Err() != nil {
+			fmt.Printf("  [Plex] Not analysed (interrupted): %q\n", artist)
+			notRefreshed(i + 1)
+			return
+		}
+		if err != nil {
 			fmt.Printf("  [Plex] Analyze failed for %q: %v\n", artist, err)
 		} else {
 			fmt.Printf("  [Plex] Media analysis triggered for %q\n", artist)
@@ -619,8 +638,8 @@ func (p *Processor) copyTagsIfConfigured(ctx context.Context, mkvPath, matchKey,
 	}
 	titleSuffix := strings.Join(parts, " ")
 	match, err := p.tagger.TagsMatchMKV(ctx, audioFullPath, mkvPath, titleSuffix)
-	if err != nil && killContext(ctx).Err() != nil {
-		tagsStopped(mkvPath)
+	if errors.Is(err, context.Canceled) {
+		p.tagsStopped(mkvPath, "tags")
 		return
 	}
 	if err == nil && match {
@@ -630,8 +649,8 @@ func (p *Processor) copyTagsIfConfigured(ctx context.Context, mkvPath, matchKey,
 		return
 	}
 	if err := p.tagger.CopyTagsToMKV(ctx, audioFullPath, mkvPath, titleSuffix); err != nil {
-		if killContext(ctx).Err() != nil {
-			tagsStopped(mkvPath)
+		if errors.Is(err, context.Canceled) { // the kill, before any edit
+			p.tagsStopped(mkvPath, "tags")
 			return
 		}
 		fmt.Printf("    [ERROR] tag copy failed for %s: %v\n", filepath.Base(mkvPath), err)
@@ -647,10 +666,11 @@ func (p *Processor) copyTagsIfConfigured(ctx context.Context, mkvPath, matchKey,
 	}
 }
 
-// tagsStopped reports that the kill stopped reading mkvPath's tags, so they
-// were left as they were; the next run copies them.
-func tagsStopped(mkvPath string) {
-	fmt.Printf("    [STOP] Interrupted; tags left unchanged: %s\n", filepath.Base(mkvPath))
+// tagsStopped reports that the kill stopped mkvPath's step ("tags" or
+// "timestamps") before it changed anything, and lists mkvPath in the summary.
+func (p *Processor) tagsStopped(mkvPath, step string) {
+	fmt.Printf("    [STOP] Interrupted; %s left unchanged: %s\n", step, filepath.Base(mkvPath))
+	p.tags.Stopped = append(p.tags.Stopped, mkvPath)
 }
 
 // recordTagFailure adds mkvPath to the run's tagging failures, naming the
@@ -671,8 +691,8 @@ func (p *Processor) syncTimestamps(ctx context.Context, mkvPath string) (failed 
 		return nil, false
 	}
 	dt, ok, err := p.tagger.MKVDate(ctx, mkvPath)
-	if err != nil && killContext(ctx).Err() != nil {
-		fmt.Printf("    [STOP] Interrupted; timestamps left unchanged: %s\n", filepath.Base(mkvPath))
+	if errors.Is(err, context.Canceled) {
+		p.tagsStopped(mkvPath, "timestamps")
 		return nil, true
 	}
 	if err != nil {
@@ -820,7 +840,7 @@ func (p *Processor) processVideo(ctx context.Context, videoDir, videoFile string
 		return promptStopped()
 	}
 	if err != nil {
-		return ""
+		return noAnswer(err)
 	}
 	choice = strings.ToLower(strings.TrimSpace(choice))
 
@@ -860,7 +880,7 @@ func (p *Processor) processVideo(ctx context.Context, videoDir, videoFile string
 			return promptStopped()
 		}
 		if err != nil {
-			return ""
+			return noAnswer(err)
 		}
 		if strings.TrimSpace(pattern) == "" {
 			pattern = diff
@@ -890,6 +910,13 @@ func (p *Processor) processVideo(ctx context.Context, videoDir, videoFile string
 	return ""
 }
 
+// noAnswer reports a prompt that got no answer, such as at the end of input,
+// and skips the video.
+func noAnswer(err error) string {
+	fmt.Printf("    [SKIP] No answer (%v); kept original name.\n", err)
+	return "skipped"
+}
+
 // promptStopped reports an interrupt at a prompt, whose answer is ignored.
 func promptStopped() string {
 	fmt.Println("    [STOP] Interrupted; left unchanged.")
@@ -897,8 +924,8 @@ func promptStopped() string {
 }
 
 // Run walks root, groups files by directory, and processes each video file.
-// Once ctx is cancelled it starts no more files, and skips any it hadn't
-// started when the walk was cut short.
+// Once ctx is cancelled it starts no more files (a walk cut short processes
+// none), and refreshPlexArtists lists the artists it didn't refresh.
 func (p *Processor) Run(ctx context.Context) (Stats, []string, []string) {
 	var stats Stats
 	var skippedVideos []string
@@ -977,6 +1004,12 @@ func (p *Processor) Tags() TagOutcome {
 // printTagSummary prints a run's tagging outcome and lists the MKVs a tagging
 // step failed on. Prints nothing when no MKV was copied or failed.
 func printTagSummary(tags TagOutcome) {
+	if len(tags.Stopped) > 0 {
+		fmt.Printf("\n--- TAGGING INTERRUPTED (%d) ---\n", len(tags.Stopped))
+		for _, f := range tags.Stopped {
+			fmt.Println(f)
+		}
+	}
 	if len(tags.Failed) > 0 {
 		fmt.Printf("\n--- TAGGING FAILURES (%d) ---\n", len(tags.Failed))
 		for _, f := range tags.Failed {

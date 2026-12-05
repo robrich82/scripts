@@ -17,8 +17,8 @@ import (
 
 // MusicVideoTagger copies tags and cover art from a source audio file to a
 // destination MKV file, and can check whether the MKV tags already match.
-// Each returns the kill context's error once ctx's kill (see command) has
-// stopped a read, and CopyTagsToMKV then edits nothing.
+// Once ctx's kill (see command) has fired, each may return the kill
+// context's error, and CopyTagsToMKV then edits nothing.
 type MusicVideoTagger interface {
 	// TagsMatchMKV returns true if the MKV at mkvPath already has tags
 	// identical to what CopyTagsToMKV would write from audioPath.
