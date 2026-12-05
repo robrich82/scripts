@@ -287,6 +287,30 @@ func TestRunAll_InterruptDropsAFinishedConversion(t *testing.T) {
 	}
 }
 
+// An earlier failure the run converted stays listed if the interrupt stopped
+// the trim of its MKV.
+func TestRunAll_InterruptKeepsAnUnfinishedConversion(t *testing.T) {
+	dir, lib, info := trimLibrary(t)
+	stateDir := t.TempDir()
+	src := filepath.Join(dir, "x.mp4")
+	if err := os.WriteFile(src, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveFailedCache(stateDir, []string{src}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop, kill := newInterruptContext()
+	t.Cleanup(kill)
+	p := &stopAtPrompter{prefix: "[TRIM]", stop: stop}
+
+	captureStdout(t, func() {
+		_, _ = RunAll(ctx, dir, stateDir, lib, &fakeIdentifier{info: info}, &fakeEditor{}, p, nil, &recordingRemuxer{}, &fakeConverter{}, time.Time{})
+	})
+	if got := loadFailedCache(stateDir); !slices.Equal(got, []string{src}) {
+		t.Errorf("failure list = %v, want [%s]", got, src)
+	}
+}
+
 // A failure from an interrupted run is listed.
 func TestRunAll_InterruptListsANewFailure(t *testing.T) {
 	dir, stateDir := t.TempDir(), t.TempDir()
