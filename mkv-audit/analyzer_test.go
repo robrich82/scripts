@@ -209,6 +209,21 @@ func TestAnalyzeFile_BestSubByCodecBecomesDefault(t *testing.T) {
 	}
 }
 
+func TestAnalyzeFile_WebVTTCodecIDKnown(t *testing.T) {
+	info := MKVInfo{Tracks: []Track{
+		audioTrack(0, "eng", "A_AC3", 2, true),
+		subTrack(1, "eng", "S_TEXT/UTF8", "English", true, false),         // priority 5
+		subTrack(2, "eng", "D_WEBVTT/SUBTITLES", "English", false, false), // priority 6, should win
+	}}
+	res := AnalyzeFile(info, AnalyzeOptions{})
+	if len(res.UnknownCodecs) != 0 {
+		t.Errorf("D_WEBVTT/SUBTITLES should be a known codec; got %v", res.UnknownCodecs)
+	}
+	if !hasEdit(res.Edits, "flag-default=1") {
+		t.Errorf("WebVTT subtitle should outrank SRT and become default; edits: %v", res.Edits)
+	}
+}
+
 func TestAnalyzeFile_ForcedOnlySub_PromotedToMain(t *testing.T) {
 	// When a forced-keyword subtitle is the only track for its language (no
 	// main candidates), it is promoted to the main slot: default=1, forced=0.

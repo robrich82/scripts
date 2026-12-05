@@ -48,10 +48,12 @@ var subPriority = map[string]int{
 	"S_TEXT/SSA":    10,
 	"S_HDMV/PGS":    8,
 	"S_TEXT/WEBVTT": 6,
-	"S_TEXT/UTF8":   5,
-	"S_TEXT/ASCII":  5,
-	"S_DVBSUB":      3,
-	"S_VOBSUB":      3,
+	// Newer Matroska codec ID for WebVTT; mkvmerge muxes WebVTT under it.
+	"D_WEBVTT/SUBTITLES": 6,
+	"S_TEXT/UTF8":        5,
+	"S_TEXT/ASCII":       5,
+	"S_DVBSUB":           3,
+	"S_VOBSUB":           3,
 }
 
 // ietfMap converts ISO 639-2 codes to IETF/BCP-47 tags including region.
