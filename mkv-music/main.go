@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -63,7 +64,8 @@ func main() {
 	plexURL := os.Getenv("PLEX_URL")
 	plexToken := os.Getenv("PLEX_TOKEN")
 
-	prompter := newStdinPrompter()
+	ctx := interruptContext()
+	prompter := newPrompter(ctx, os.Stdin, os.Stdout)
 	processor := NewProcessor(root, ignoreFile, prompter)
 	processor.timer = &win32FileTimer{}
 	if plexURL != "" && plexToken != "" {
@@ -90,26 +92,39 @@ func main() {
 	}
 	fmt.Printf("--- Scanning and Matching in: %s ---\n\n", root)
 
-	stats, skippedVideos, unmatchedVideos := processor.Run()
+	stats, skippedVideos, unmatchedVideos := processor.Run(ctx)
 
 	// Audio timestamp pass: set OS file timestamps from embedded date tags.
 	exiftoolPath, exiftoolErr := exec.LookPath("exiftool")
-	if exiftoolErr != nil {
+	switch {
+	case ctx.Err() != nil: // interrupted: no next step
+	case exiftoolErr != nil:
 		fmt.Fprintln(os.Stderr, "Warning: exiftool not found in PATH — audio timestamp sync disabled")
-	} else {
+	default:
 		fmt.Printf("\n--- Syncing audio file timestamps in: %s ---\n\n", root)
-		aStats := SetAudioTimestamps(root, cutoff, &win32FileTimer{}, exiftoolPath)
+		aStats, _ := SetAudioTimestamps(ctx, root, cutoff, &win32FileTimer{}, exiftoolPath)
 		fmt.Printf("\nAudio timestamps: %d updated, %d no date, %d failed, %d skipped (old)\n",
 			aStats.Updated, aStats.NoDate, aStats.Failed, aStats.SkippedOld)
 	}
 
-	printRunSummary(stats, skippedVideos, unmatchedVideos, processor.Tags())
+	os.Exit(finish(ctx, stats, skippedVideos, unmatchedVideos, processor.Tags()))
 }
 
-// printRunSummary prints the end-of-run report: unmatched and skipped videos,
-// old files skipped, and the tagging outcome.
-func printRunSummary(stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome) {
-	fmt.Println("\n--- Scan Complete ---")
+// finish prints the run summary and returns the exit code: 130, under an
+// INTERRUPTED heading, once ctx is cancelled.
+func finish(ctx context.Context, stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome) int {
+	if ctx.Err() != nil {
+		printRunSummary("INTERRUPTED", stats, skippedVideos, unmatchedVideos, tags)
+		return 130
+	}
+	printRunSummary("Scan Complete", stats, skippedVideos, unmatchedVideos, tags)
+	return 0
+}
+
+// printRunSummary prints the end-of-run report under heading: unmatched and
+// skipped videos, old files skipped, and the tagging outcome.
+func printRunSummary(heading string, stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome) {
+	fmt.Printf("\n--- %s ---\n", heading)
 	if len(unmatchedVideos) > 0 {
 		fmt.Printf("\n--- UNMATCHED MUSIC VIDEOS (%d) ---\n", len(unmatchedVideos))
 		for _, path := range unmatchedVideos {

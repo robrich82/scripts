@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,16 +43,16 @@ type taggerCall struct {
 	titleSuffix string
 }
 
-func (f *fakeTagger) TagsMatchMKV(audioPath, mkvPath, titleSuffix string) (bool, error) {
+func (f *fakeTagger) TagsMatchMKV(_ context.Context, audioPath, mkvPath, titleSuffix string) (bool, error) {
 	return f.tagsMatch, nil
 }
 
-func (f *fakeTagger) CopyTagsToMKV(audioPath, mkvPath, titleSuffix string) error {
+func (f *fakeTagger) CopyTagsToMKV(_ context.Context, audioPath, mkvPath, titleSuffix string) error {
 	f.calls = append(f.calls, taggerCall{audioPath, mkvPath, titleSuffix})
 	return f.err
 }
 
-func (f *fakeTagger) MKVDate(mkvPath string) (time.Time, bool, error) {
+func (f *fakeTagger) MKVDate(_ context.Context, mkvPath string) (time.Time, bool, error) {
 	if f.dateErr != nil {
 		return time.Time{}, false, f.dateErr
 	}
@@ -143,7 +144,7 @@ func TestRun_SuffixKeywordInTitleStaysRenamed(t *testing.T) {
 	dir := musicDir(t, "01 - Long-lived.flac", "01 - Old - Old-video (Second Version).mkv")
 	assertTagsStable(t, dir, nil, "r")
 	assertFiles(t, dir, "01 - Long-lived - Long-lived-video.mkv")
-	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(); stats != (Stats{}) {
+	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(t.Context()); stats != (Stats{}) {
 		t.Errorf("third run stats = %+v, want none", stats)
 	}
 }
@@ -153,7 +154,7 @@ func TestRun_SuffixKeywordInTitleStaysRenamed(t *testing.T) {
 func TestProcessVideo_NoAudioData_Unmatched(t *testing.T) {
 	dir := t.TempDir()
 	p := NewProcessor(dir, "", &fakePrompter{})
-	result := p.processVideo(dir, "Unknown - Song-video.mkv", map[string]string{}, nil)
+	result := p.processVideo(t.Context(), dir, "Unknown - Song-video.mkv", map[string]string{}, nil)
 	if result != "unmatched" {
 		t.Errorf("got %q, want 'unmatched'", result)
 	}
@@ -164,7 +165,7 @@ func TestProcessVideo_AlreadyCorrect_NoAction(t *testing.T) {
 	p := NewProcessor(dir, "", &fakePrompter{})
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 	// Video is already named correctly.
-	result := p.processVideo(dir, "Artist - Song - Song-video.mkv", audioData, nil)
+	result := p.processVideo(t.Context(), dir, "Artist - Song - Song-video.mkv", audioData, nil)
 	if result != "" {
 		t.Errorf("got %q, want empty (already correct)", result)
 	}
@@ -179,7 +180,7 @@ func TestProcessVideo_RenameChosen_RenamesFile(t *testing.T) {
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}})
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 
-	result := p.processVideo(dir, "Artist - Song-video.mkv", audioData, nil)
+	result := p.processVideo(t.Context(), dir, "Artist - Song-video.mkv", audioData, nil)
 	if result != "renamed" {
 		t.Errorf("got %q, want 'renamed'", result)
 	}
@@ -193,7 +194,7 @@ func TestProcessVideo_SkipChosen_ReturnsSkipped(t *testing.T) {
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"s"}})
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 
-	result := p.processVideo(dir, "Artist - Song-video.mkv", audioData, nil)
+	result := p.processVideo(t.Context(), dir, "Artist - Song-video.mkv", audioData, nil)
 	if result != "skipped" {
 		t.Errorf("got %q, want 'skipped'", result)
 	}
@@ -212,7 +213,7 @@ func TestProcessVideo_IgnoreChosen_SavesPattern(t *testing.T) {
 	}
 
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
-	p.processVideo(dir, "Artist - Song OFFICIAL-video.mkv", audioData, nil)
+	p.processVideo(t.Context(), dir, "Artist - Song OFFICIAL-video.mkv", audioData, nil)
 
 	wantVideoPath := filepath.Join(dir, "Artist - Song OFFICIAL-video.mkv")
 	if savedPattern != " OFFICIAL" {
@@ -242,7 +243,7 @@ func TestProcessVideo_PostSuffix_PromptsAndIgnores(t *testing.T) {
 	}
 
 	audioData := map[string]string{"08 - Rise & Shine": "08 - Rise & Shine - Rise & Shine"}
-	p.processVideo(dir, mkvFile, audioData, nil)
+	p.processVideo(t.Context(), dir, mkvFile, audioData, nil)
 
 	if savedPattern != "(Second Version)" {
 		t.Errorf("saved pattern %q, want '(Second Version)'", savedPattern)
@@ -260,7 +261,7 @@ func TestProcessVideo_PostSuffix_AlreadyIgnored_NoPrompt(t *testing.T) {
 	p.ignoreData.FilePatterns = map[string][]string{filepath.Join(dir, mkvFile): {" (Second Version)"}}
 
 	audioData := map[string]string{"08 - Rise & Shine": "08 - Rise & Shine - Rise & Shine"}
-	result := p.processVideo(dir, mkvFile, audioData, nil)
+	result := p.processVideo(t.Context(), dir, mkvFile, audioData, nil)
 	if result != "" {
 		t.Errorf("got %q, want empty (already correct after ignore)", result)
 	}
@@ -271,7 +272,7 @@ func TestProcessVideo_DefaultSuffix_WhenNoKnownSuffix(t *testing.T) {
 	// Video has no known suffix → effective suffix defaults to "-video".
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"s"}})
-	result := p.processVideo(dir, "Artist - Song.mkv", audioData, nil)
+	result := p.processVideo(t.Context(), dir, "Artist - Song.mkv", audioData, nil)
 	if result != "skipped" {
 		t.Errorf("got %q, want 'skipped'", result)
 	}
@@ -289,7 +290,7 @@ func TestRun_AlreadyCorrect_NoStats(t *testing.T) {
 	}
 
 	p := NewProcessor(dir, "", &fakePrompter{})
-	stats, skipped, _ := p.Run()
+	stats, skipped, _ := p.Run(t.Context())
 	if stats.Renamed != 0 || stats.Skipped != 0 || len(skipped) != 0 {
 		t.Errorf("expected no actions, got %+v skipped=%v", stats, skipped)
 	}
@@ -305,7 +306,7 @@ func TestRun_SkipsNonVideoFiles(t *testing.T) {
 	}
 
 	p := NewProcessor(dir, "", &fakePrompter{})
-	stats, _, _ := p.Run()
+	stats, _, _ := p.Run(t.Context())
 	if stats.Renamed != 0 || stats.Skipped != 0 {
 		t.Errorf("non-video files should produce no stats, got %+v", stats)
 	}
@@ -322,7 +323,7 @@ func TestRun_CountsUnmatched(t *testing.T) {
 	}
 
 	p := NewProcessor(dir, "", &fakePrompter{})
-	stats, _, unmatched := p.Run()
+	stats, _, unmatched := p.Run(t.Context())
 	if stats.Unmatched != 1 {
 		t.Errorf("Unmatched=%d, want 1", stats.Unmatched)
 	}
@@ -342,7 +343,7 @@ func TestRun_CountsSkipped(t *testing.T) {
 	}
 
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"s"}})
-	stats, skipped, _ := p.Run()
+	stats, skipped, _ := p.Run(t.Context())
 	if stats.Skipped != 1 {
 		t.Errorf("Skipped=%d, want 1", stats.Skipped)
 	}
@@ -366,7 +367,7 @@ func TestRun_SuffixedVideoPromptedBeforeUnsuffixed(t *testing.T) {
 	}
 
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"r", "s"}})
-	p.Run()
+	p.Run(t.Context())
 	for _, name := range []string{"01 - foo - foo-video.mkv", "01 - bob - bob (Special Music Video).mkv"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("want %q to exist: %v", name, err)
@@ -391,7 +392,7 @@ func TestRun_TakenNameKeepsExtraText(t *testing.T) {
 	tagger := &fakeTagger{}
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"r", "r"}})
 	p.tagger = tagger
-	if stats, _, _ := p.Run(); stats.Renamed != 2 {
+	if stats, _, _ := p.Run(t.Context()); stats.Renamed != 2 {
 		t.Errorf("Renamed=%d, want 2", stats.Renamed)
 	}
 	special := filepath.Join(dir, "01 - foo - foo (Special Music Video)-video.mkv")
@@ -405,7 +406,7 @@ func TestRun_TakenNameKeepsExtraText(t *testing.T) {
 	}
 
 	// A second run finds both names correct: no prompts.
-	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(); stats != (Stats{}) {
+	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(t.Context()); stats != (Stats{}) {
 		t.Errorf("second run stats = %+v, want none", stats)
 	}
 }
@@ -418,9 +419,9 @@ func TestRun_PlainSuffixedVideoPromptedBeforeVersioned(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	NewProcessor(dir, "", &fakePrompter{answers: []string{"r", "r"}}).Run()
+	NewProcessor(dir, "", &fakePrompter{answers: []string{"r", "r"}}).Run(t.Context())
 	assertFiles(t, dir, "01 - New - New-video.mkv", "01 - New - New-video (Second Version).mkv")
-	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(); stats != (Stats{}) {
+	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(t.Context()); stats != (Stats{}) {
 		t.Errorf("second run stats = %+v, want none", stats)
 	}
 }
@@ -463,7 +464,7 @@ func assertTagsStable(t *testing.T, dir string, global []string, answers ...stri
 		p := NewProcessor(dir, "", &fakePrompter{answers: answers})
 		p.ignoreData.Global = global
 		p.tagger = tagger
-		p.Run()
+		p.Run(t.Context())
 		got := map[string]string{}
 		for _, c := range tagger.calls {
 			got[filepath.Base(c.mkvPath)] = c.titleSuffix
@@ -513,14 +514,14 @@ func TestRun_RenameTagsLikeNextRun(t *testing.T) {
 func TestRun_UnsuffixedPlainBeatsVersioned(t *testing.T) {
 	// A plain unsuffixed video owns the standard name over "-video (Second Version)".
 	dir := musicDir(t, "01 - New.flac", "01 - Old - Old.mkv", "01 - Old - Old-video (Second Version).mkv")
-	NewProcessor(dir, "", &fakePrompter{answers: []string{"r", "r"}}).Run()
+	NewProcessor(dir, "", &fakePrompter{answers: []string{"r", "r"}}).Run(t.Context())
 	assertFiles(t, dir, "01 - New - New-video.mkv", "01 - New - New-video (Second Version).mkv")
 }
 
 func TestRun_UnsuffixedHolderCountsAsTaken(t *testing.T) {
 	// "01 - foo - foo.mkv" is accepted as the "-video" file, so it holds the name.
 	dir := musicDir(t, "01 - foo.flac", "01 - foo - foo.mkv", "01 - bob - bob (Special Music Video).mkv")
-	NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	assertFiles(t, dir, "01 - foo - foo.mkv", "01 - foo - foo (Special Music Video)-video.mkv")
 }
 
@@ -529,11 +530,11 @@ func TestRun_OnlyIgnoredTextSetsApart(t *testing.T) {
 	dir := musicDir(t, "01 - New.flac", "01 - New - New-video.mkv", "01 - Old - Old-video [HD].mkv")
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}})
 	p.ignoreData.Global = []string{" [HD]"}
-	p.Run()
+	p.Run(t.Context())
 	assertFiles(t, dir, "01 - New - New-video [HD].mkv")
 	p2 := NewProcessor(dir, "", &fakePrompter{})
 	p2.ignoreData = p.ignoreData
-	if stats, _, _ := p2.Run(); stats != (Stats{}) {
+	if stats, _, _ := p2.Run(t.Context()); stats != (Stats{}) {
 		t.Errorf("second run stats = %+v, want none", stats)
 	}
 }
@@ -544,7 +545,7 @@ func TestRun_PlainBeatsIgnoredOnlyText(t *testing.T) {
 		dir := musicDir(t, "01 - New.flac", plain, "01 - Old - Old-video [HD].mkv")
 		p := NewProcessor(dir, "", &fakePrompter{answers: []string{"r", "r"}})
 		p.ignoreData.Global = []string{" [HD]"}
-		p.Run()
+		p.Run(t.Context())
 		assertFiles(t, dir, "01 - New - New-video.mkv", "01 - New - New-video [HD].mkv")
 	}
 }
@@ -554,7 +555,7 @@ func TestRun_RankAppliesIgnorePatterns(t *testing.T) {
 	dir := musicDir(t, "01 - New.flac", "01 - Old - Old (Live).mkv", "01 - Old - Old (Official Video).mkv")
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"r", "r"}})
 	p.ignoreData.Global = []string{" (Official Video)"}
-	p.Run()
+	p.Run(t.Context())
 	assertFiles(t, dir, "01 - New - New-video.mkv", "01 - New - New (Live)-video.mkv")
 }
 
@@ -566,7 +567,7 @@ func TestRun_TakenNameOtherExtension(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	if _, err := os.Stat(filepath.Join(dir, "01 - foo - foo (Special Music Video)-video.mkv")); err != nil {
 		t.Error(err)
 	}
@@ -580,7 +581,7 @@ func TestRun_TakenNameExtraAlreadyInTitle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(); stats.Skipped != 1 {
+	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context()); stats.Skipped != 1 {
 		t.Errorf("stats = %+v, want Skipped=1 (standard name taken)", stats)
 	}
 }
@@ -597,13 +598,13 @@ func TestRun_TakenNameIgnoredTextSettles(t *testing.T) {
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"i", " [HD]"}})
 	p.tagger = tagger
 	p.patternAppender = func(_, _, _ string) error { return nil }
-	p.Run()
+	p.Run(t.Context())
 	if last := tagger.calls[len(tagger.calls)-1]; filepath.Base(last.mkvPath) != "01 - New [HD] - New [HD] (Live)-video.mkv" || last.titleSuffix != "[HD] (Live)" {
 		t.Errorf("tag calls = %+v", tagger.calls)
 	}
 	p2 := NewProcessor(dir, "", &fakePrompter{})
 	p2.ignoreData = p.ignoreData
-	if stats, _, _ := p2.Run(); stats != (Stats{}) {
+	if stats, _, _ := p2.Run(t.Context()); stats != (Stats{}) {
 		t.Errorf("second run stats = %+v, want none", stats)
 	}
 }
@@ -617,7 +618,7 @@ func TestRun_RenameTagsFromRenameMatchWhenNewNameRematches(t *testing.T) {
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}})
 	p.ignoreData.Global = []string{" Love"}
 	p.tagger = tagger
-	p.Run()
+	p.Run(t.Context())
 	assertFiles(t, dir, "01 - Love - Love-video.mkv")
 	if len(tagger.calls) != 1 || filepath.Base(tagger.calls[0].mkvPath) != "01 - Love - Love-video.mkv" ||
 		filepath.Base(tagger.calls[0].audioPath) != "01 - Love.flac" {
@@ -629,9 +630,9 @@ func TestRun_RenamedVideoKeepsItsTrack(t *testing.T) {
 	// "01 - Love - Love" is closer to "01 - Love Love" by filename, but it is
 	// exactly the display name of "01 - Love": it must not move on run 2.
 	dir := musicDir(t, "01 - Love.flac", "01 - Love Love.flac", "01 - Old - Old (Live).mkv")
-	NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	assertFiles(t, dir, "01 - Love - Love-video.mkv")
-	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(); stats != (Stats{}) {
+	if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(t.Context()); stats != (Stats{}) {
 		t.Errorf("second run stats = %+v, want none", stats)
 	}
 }
@@ -643,7 +644,7 @@ func TestRun_TitleSuffixNotDoubled(t *testing.T) {
 	p := NewProcessor(dir, "", &fakePrompter{})
 	p.ignoreData.Global = []string{" (Official Video)"}
 	p.tagger = tagger
-	p.Run()
+	p.Run(t.Context())
 	last := tagger.calls[len(tagger.calls)-1]
 	if filepath.Base(last.mkvPath) != "01 - New - New (Live) (Official Video)-video.mkv" || last.titleSuffix != "(Official Video) (Live)" {
 		t.Errorf("tag calls = %+v", tagger.calls)
@@ -658,7 +659,7 @@ func TestCopyTags_ShortPostSuffixInsidePatternKept(t *testing.T) {
 	p.ignoreData.Global = []string{"(Take 2)"}
 	p.tagger = tagger
 	mkv := filepath.Join(dir, "v.mkv")
-	p.copyTagsIfConfigured(mkv, "k", "01 - New (Take 2) - New (Take 2)", "2", dir, mkv, map[string]string{"k": "a.flac"})
+	p.copyTagsIfConfigured(t.Context(), mkv, "k", "01 - New (Take 2) - New (Take 2)", "2", dir, mkv, map[string]string{"k": "a.flac"})
 	if len(tagger.calls) != 1 || tagger.calls[0].titleSuffix != "(Take 2) 2" {
 		t.Errorf("tag calls = %+v", tagger.calls)
 	}
@@ -672,7 +673,7 @@ func TestCopyTags_SamePatternTwiceTaggedOnce(t *testing.T) {
 	mkv := filepath.Join(dir, "v.mkv")
 	p.ignoreData = IgnoreData{Global: []string{"[HD]"}, FilePatterns: map[string][]string{mkv: {" [HD]"}}}
 	p.tagger = tagger
-	p.copyTagsIfConfigured(mkv, "k", "01 - Song [HD] - Song [HD]", "", dir, mkv, map[string]string{"k": "a.flac"})
+	p.copyTagsIfConfigured(t.Context(), mkv, "k", "01 - Song [HD] - Song [HD]", "", dir, mkv, map[string]string{"k": "a.flac"})
 	if len(tagger.calls) != 1 || tagger.calls[0].titleSuffix != "[HD]" {
 		t.Errorf("tag calls = %+v", tagger.calls)
 	}
@@ -697,7 +698,7 @@ func TestCopyTags_IgnoredPatternInPostSuffixNotRepeated(t *testing.T) {
 	p.ignoreData.Global = []string{" (Official Video)"}
 	p.tagger = tagger
 	mkv := filepath.Join(dir, "v.mkv")
-	p.copyTagsIfConfigured(mkv, "k", "01 - New - New (Official Video)", "(Official Video) (Live)", dir, mkv, map[string]string{"k": "a.flac"})
+	p.copyTagsIfConfigured(t.Context(), mkv, "k", "01 - New - New (Official Video)", "(Official Video) (Live)", dir, mkv, map[string]string{"k": "a.flac"})
 	if len(tagger.calls) != 1 || tagger.calls[0].titleSuffix != "(Official Video) (Live)" {
 		t.Errorf("tag calls = %+v", tagger.calls)
 	}
@@ -711,7 +712,7 @@ func TestRun_IgnoreOnUnsuffixedTakenNameStillNeedsRename(t *testing.T) {
 	p := NewProcessor(dir, "", &fakePrompter{answers: []string{"i", "zzz"}})
 	p.patternAppender = func(string, string, string) error { return nil }
 	p.tagger = tagger
-	p.Run()
+	p.Run(t.Context())
 	for _, c := range tagger.calls {
 		if filepath.Base(c.mkvPath) == "01 - foo - foo (Live).mkv" {
 			t.Errorf("tagged %s as matched after ignoring an unrelated pattern", c.mkvPath)
@@ -725,16 +726,16 @@ func TestRun_SkippedPlainVideoKeepsTheStandardName(t *testing.T) {
 		t.Run(versioned, func(t *testing.T) {
 			dir := musicDir(t, "01 - New.flac", "01 - Old - Old.mkv", versioned)
 			// Skip the plain video; the versioned one must keep its extra text.
-			NewProcessor(dir, "", &fakePrompter{answers: []string{"s", "r"}}).Run()
+			NewProcessor(dir, "", &fakePrompter{answers: []string{"s", "r"}}).Run(t.Context())
 			kept := map[string]string{
 				"01 - Old - Old (Special Music Video).mkv":  "01 - New - New (Special Music Video)-video.mkv",
 				"01 - Old - Old-video (Second Version).mkv": "01 - New - New-video (Second Version).mkv",
 			}[versioned]
 			assertFiles(t, dir, "01 - Old - Old.mkv", kept)
 			// The plain video can still take the standard name later.
-			NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+			NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 			assertFiles(t, dir, "01 - New - New-video.mkv", kept)
-			if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(); stats != (Stats{}) {
+			if stats, _, _ := NewProcessor(dir, "", &fakePrompter{}).Run(t.Context()); stats != (Stats{}) {
 				t.Errorf("third run stats = %+v, want none", stats)
 			}
 		})
@@ -777,7 +778,7 @@ func TestRun_RenameKeepsFilePatternText(t *testing.T) {
 					t.Fatal(err)
 				}
 				p.tagger = tagger
-				stats, _, _ := p.Run()
+				stats, _, _ := p.Run(t.Context())
 				return stats, tagger
 			}
 			tagOf := func(tg *fakeTagger) string {
@@ -849,7 +850,7 @@ func TestRun_RenameReportsFailedPatternMove(t *testing.T) {
 	}
 	p.tagger = tagger
 	p.patternMover = func(string, string, string) error { return os.ErrPermission }
-	out := captureStdout(t, func() { p.Run() })
+	out := captureStdout(t, func() { p.Run(t.Context()) })
 
 	assertFiles(t, dir, want)
 	if msg := fmt.Sprintf("[ERROR] Could not move ignore patterns in %s from %q to %q", ignoreFile, oldPath, newPath); !strings.Contains(out, msg) {
@@ -931,7 +932,7 @@ func TestProcessVideo_IgnoreWithKeptTextMatchesNow(t *testing.T) {
 	p.ignoreData.FilePatterns = map[string][]string{filepath.Join(dir, video): {" (Alt)"}}
 	p.patternAppender = func(string, string, string) error { return nil }
 	p.tagger = tagger
-	out := captureStdout(t, func() { p.Run() })
+	out := captureStdout(t, func() { p.Run(t.Context()) })
 
 	if !strings.Contains(out, "File now matches after ignoring pattern!") {
 		t.Errorf("output:\n%s", out)
@@ -976,7 +977,7 @@ func TestRun_FreeNameStillGetsStandardName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	if _, err := os.Stat(filepath.Join(dir, "01 - foo - foo-video.mkv")); err != nil {
 		t.Error(err)
 	}
@@ -1018,7 +1019,7 @@ func TestRun_CaseOnlyRename(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	if stats.Renamed != 1 {
 		t.Errorf("stats = %+v, want Renamed=1", stats)
 	}
@@ -1045,7 +1046,7 @@ func TestRun_DifferentFileWithSameNameStillProtected(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	if stats.Skipped != 1 {
 		t.Errorf("stats = %+v, want Skipped=1", stats)
 	}
@@ -1069,7 +1070,7 @@ func TestRun_SymlinkToTargetNotRenamedOverIt(t *testing.T) {
 		t.Skipf("cannot create symlink: %v", err)
 	}
 
-	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	if stats.Skipped != 1 {
 		t.Errorf("stats = %+v, want Skipped=1", stats)
 	}
@@ -1102,7 +1103,7 @@ func TestRun_FoldEqualDifferentFileProtected(t *testing.T) {
 		t.Skip("filesystem treats the two names as one")
 	}
 
-	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	if stats.Skipped != 1 {
 		t.Errorf("stats = %+v, want Skipped=1", stats)
 	}
@@ -1124,7 +1125,7 @@ func TestRun_FoldEqualSymlinkNotRenamedOverTarget(t *testing.T) {
 		t.Skipf("cannot create symlink: %v", err)
 	}
 
-	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run()
+	stats, _, _ := NewProcessor(dir, "", &fakePrompter{answers: []string{"r"}}).Run(t.Context())
 	if stats.Skipped != 1 {
 		t.Errorf("stats = %+v, want Skipped=1", stats)
 	}
@@ -1215,7 +1216,7 @@ func TestProcessVideo_AlreadyCorrect_CopiesTags(t *testing.T) {
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 	audioPaths := map[string]string{"Artist - Song": "Artist - Song.flac"}
 
-	result := p.processVideo(dir, mkvFile, audioData, audioPaths)
+	result := p.processVideo(t.Context(), dir, mkvFile, audioData, audioPaths)
 	if result != "" {
 		t.Errorf("got %q, want empty (already correct)", result)
 	}
@@ -1246,7 +1247,7 @@ func TestProcessVideo_Renamed_CopiesTagsToNewPath(t *testing.T) {
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 	audioPaths := map[string]string{"Artist - Song": "Artist - Song.flac"}
 
-	result := p.processVideo(dir, "Artist - Song-video.mkv", audioData, audioPaths)
+	result := p.processVideo(t.Context(), dir, "Artist - Song-video.mkv", audioData, audioPaths)
 	if result != "renamed" {
 		t.Errorf("got %q, want 'renamed'", result)
 	}
@@ -1269,7 +1270,7 @@ func TestProcessVideo_Skipped_NoTagCopy(t *testing.T) {
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 	audioPaths := map[string]string{"Artist - Song": "Artist - Song.flac"}
 
-	result := p.processVideo(dir, "Artist - Song-video.mkv", audioData, audioPaths)
+	result := p.processVideo(t.Context(), dir, "Artist - Song-video.mkv", audioData, audioPaths)
 	if result != "skipped" {
 		t.Errorf("got %q, want 'skipped'", result)
 	}
@@ -1336,7 +1337,7 @@ func TestProcessVideo_AlreadyCorrect_TagsUpToDate_SkipsCopy(t *testing.T) {
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 	audioPaths := map[string]string{"Artist - Song": "Artist - Song.flac"}
 
-	p.processVideo(dir, mkvFile, audioData, audioPaths)
+	p.processVideo(t.Context(), dir, mkvFile, audioData, audioPaths)
 
 	if len(ft.calls) != 0 {
 		t.Errorf("expected no CopyTagsToMKV call when tags already match, got %d", len(ft.calls))
@@ -1363,7 +1364,7 @@ func TestProcessVideo_Ignore_MatchesAfterPattern_CopiesTags(t *testing.T) {
 	audioData := map[string]string{"Artist - Song": "Artist - Song - Song"}
 	audioPaths := map[string]string{"Artist - Song": "Artist - Song.flac"}
 
-	p.processVideo(dir, mkvFile, audioData, audioPaths)
+	p.processVideo(t.Context(), dir, mkvFile, audioData, audioPaths)
 
 	if len(ft.calls) != 1 {
 		t.Fatalf("expected 1 tagger call after ignore match, got %d", len(ft.calls))
@@ -1392,7 +1393,7 @@ func TestProcessVideo_IgnorePatternInFilename_PassesTitleSuffix(t *testing.T) {
 	audioData := map[string]string{"09 - On My Way": "09 - On My Way - On My Way"}
 	audioPaths := map[string]string{"09 - On My Way": "09 - On My Way.flac"}
 
-	p.processVideo(dir, mkvFile, audioData, audioPaths)
+	p.processVideo(t.Context(), dir, mkvFile, audioData, audioPaths)
 
 	if len(ft.calls) != 1 {
 		t.Fatalf("expected 1 tagger call, got %d", len(ft.calls))
@@ -1518,7 +1519,7 @@ func TestRun_UnreadableRootWarns(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing")
 	p := NewProcessor(root, filepath.Join(t.TempDir(), "ignore.json"), &fakePrompter{})
 
-	out := captureStdout(t, func() { p.Run() })
+	out := captureStdout(t, func() { p.Run(t.Context()) })
 	if want := "[WARN] Skipping unreadable " + root; !strings.Contains(out, want) {
 		t.Errorf("output missing %q:\n%s", want, out)
 	}
@@ -1528,7 +1529,7 @@ func TestSetAudioTimestamps_UnreadableRootWarns(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing")
 
 	var stats AudioTimestampStats
-	out := captureStdout(t, func() { stats = SetAudioTimestamps(root, time.Time{}, nil, "") })
+	out := captureStdout(t, func() { stats, _ = SetAudioTimestamps(t.Context(), root, time.Time{}, nil, "") })
 	if stats != (AudioTimestampStats{}) {
 		t.Errorf("stats = %+v, want zero", stats)
 	}

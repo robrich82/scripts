@@ -15,7 +15,7 @@ func TestHTTPPlexClient_RefreshMetadata_PutsCorrectPath(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if err := newHTTPPlexClient(srv.URL, "token").RefreshMetadata("42"); err != nil {
+	if err := newHTTPPlexClient(srv.URL, "token").RefreshMetadata(t.Context(), "42"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if gotMethod != http.MethodPut {
@@ -30,7 +30,7 @@ func TestHTTPPlexClient_RefreshMetadata_Non2xxIsError(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
 
-	err := newHTTPPlexClient(srv.URL, "token").RefreshMetadata("42")
+	err := newHTTPPlexClient(srv.URL, "token").RefreshMetadata(t.Context(), "42")
 	if err == nil || !strings.Contains(err.Error(), "PUT") || !strings.Contains(err.Error(), "404") {
 		t.Errorf("err = %v; want a PUT 404 error", err)
 	}
@@ -57,7 +57,7 @@ func TestHTTPPlexClient_RefreshMetadata_Redirects(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusOK)
 		}))
-		err := newHTTPPlexClient(srv.URL, "token").RefreshMetadata("42")
+		err := newHTTPPlexClient(srv.URL, "token").RefreshMetadata(t.Context(), "42")
 		srv.Close()
 		if tc.wantErr {
 			if err == nil || !strings.Contains(err.Error(), "refusing a redirect that would send PUT as GET") {

@@ -75,9 +75,9 @@ func TestHTTPPlexClient_FindArtistByTitle_ReusesSectionListing(t *testing.T) {
 	f, c := newFakeArtistServer(t, map[string][]string{"1": {"Alpha", "Beta"}, "2": {"Gamma"}})
 
 	for title, want := range map[string]string{"Gamma": "20", "alpha": "10", "Beta": "11"} {
-		got, err := c.FindArtistByTitle(title)
+		got, err := c.FindArtistByTitle(t.Context(), title)
 		if err != nil || got != want {
-			t.Errorf("FindArtistByTitle(%q) = %q, %v; want %q", title, got, err, want)
+			t.Errorf("FindArtistByTitle(t.Context(), %q) = %q, %v; want %q", title, got, err, want)
 		}
 	}
 	wantListings(t, f, "after three hits", map[string]int{"1": 1, "2": 1})
@@ -88,11 +88,11 @@ func TestHTTPPlexClient_FindArtistByTitle_ReusesSectionListing(t *testing.T) {
 func TestHTTPPlexClient_FindArtistByTitle_MissListsEachSectionOnce(t *testing.T) {
 	f, c := newFakeArtistServer(t, map[string][]string{"1": {"Alpha"}, "2": {"Gamma"}})
 
-	if _, err := c.FindArtistByTitle("Nobody"); !errors.Is(err, ErrArtistNotFound) {
+	if _, err := c.FindArtistByTitle(t.Context(), "Nobody"); !errors.Is(err, ErrArtistNotFound) {
 		t.Fatalf("err = %v; want ErrArtistNotFound", err)
 	}
 	wantListings(t, f, "first miss", map[string]int{"1": 1, "2": 1})
-	if _, err := c.FindArtistByTitle("Nobody"); !errors.Is(err, ErrArtistNotFound) {
+	if _, err := c.FindArtistByTitle(t.Context(), "Nobody"); !errors.Is(err, ErrArtistNotFound) {
 		t.Fatalf("err = %v; want ErrArtistNotFound", err)
 	}
 	wantListings(t, f, "second miss", map[string]int{"1": 2, "2": 2})
@@ -102,14 +102,14 @@ func TestHTTPPlexClient_FindArtistByTitle_MissListsEachSectionOnce(t *testing.T)
 // pass, which caches the new listing for later lookups.
 func TestHTTPPlexClient_FindArtistByTitle_FreshPassFindsAddedArtist(t *testing.T) {
 	f, c := newFakeArtistServer(t, map[string][]string{"1": {"Alpha"}, "2": {"Gamma"}})
-	if _, err := c.FindArtistByTitle("Gamma"); err != nil { // lists both sections
-		t.Fatalf("FindArtistByTitle(Gamma): %v", err)
+	if _, err := c.FindArtistByTitle(t.Context(), "Gamma"); err != nil { // lists both sections
+		t.Fatalf("FindArtistByTitle(t.Context(), Gamma): %v", err)
 	}
 	f.set(func() { f.artists["2"] = append(f.artists["2"], "Delta") })
 
 	for range 2 {
-		if got, err := c.FindArtistByTitle("Delta"); err != nil || got != "21" {
-			t.Errorf("FindArtistByTitle(Delta) = %q, %v; want 21", got, err)
+		if got, err := c.FindArtistByTitle(t.Context(), "Delta"); err != nil || got != "21" {
+			t.Errorf("FindArtistByTitle(t.Context(), Delta) = %q, %v; want 21", got, err)
 		}
 	}
 	wantListings(t, f, "after the fresh hit and a repeat", map[string]int{"1": 2, "2": 2})
@@ -118,13 +118,13 @@ func TestHTTPPlexClient_FindArtistByTitle_FreshPassFindsAddedArtist(t *testing.T
 // A cached match wins over a copy Plex added to another section since.
 func TestHTTPPlexClient_FindArtistByTitle_CachedMatchWins(t *testing.T) {
 	f, c := newFakeArtistServer(t, map[string][]string{"2": {"Alpha"}})
-	if _, err := c.FindArtistByTitle("Alpha"); err != nil { // lists both sections
-		t.Fatalf("FindArtistByTitle(Alpha): %v", err)
+	if _, err := c.FindArtistByTitle(t.Context(), "Alpha"); err != nil { // lists both sections
+		t.Fatalf("FindArtistByTitle(t.Context(), Alpha): %v", err)
 	}
 	f.set(func() { f.artists["1"] = []string{"Alpha"} })
 
-	if got, err := c.FindArtistByTitle("Alpha"); err != nil || got != "20" {
-		t.Errorf("FindArtistByTitle(Alpha) = %q, %v; want the cached 20", got, err)
+	if got, err := c.FindArtistByTitle(t.Context(), "Alpha"); err != nil || got != "20" {
+		t.Errorf("FindArtistByTitle(t.Context(), Alpha) = %q, %v; want the cached 20", got, err)
 	}
 	wantListings(t, f, "after the cached hit", map[string]int{"1": 1, "2": 1})
 }
@@ -134,7 +134,7 @@ func TestHTTPPlexClient_FindArtistByTitle_ListingError(t *testing.T) {
 	f, c := newFakeArtistServer(t, nil)
 	f.listErr = true
 
-	_, err := c.FindArtistByTitle("Alpha")
+	_, err := c.FindArtistByTitle(t.Context(), "Alpha")
 	if err == nil || errors.Is(err, ErrArtistNotFound) || !strings.Contains(err.Error(), "list section 1") {
 		t.Errorf("err = %v; want the section 1 listing error", err)
 	}
@@ -144,17 +144,17 @@ func TestHTTPPlexClient_FindArtistByTitle_ListingError(t *testing.T) {
 // serves later hits.
 func TestHTTPPlexClient_FindArtistByTitle_FreshPassListingError(t *testing.T) {
 	f, c := newFakeArtistServer(t, map[string][]string{"1": {"Alpha"}})
-	if _, err := c.FindArtistByTitle("Alpha"); err != nil {
-		t.Fatalf("FindArtistByTitle(Alpha): %v", err)
+	if _, err := c.FindArtistByTitle(t.Context(), "Alpha"); err != nil {
+		t.Fatalf("FindArtistByTitle(t.Context(), Alpha): %v", err)
 	}
 	f.set(func() { f.listErr = true })
 
-	_, err := c.FindArtistByTitle("Nobody")
+	_, err := c.FindArtistByTitle(t.Context(), "Nobody")
 	if err == nil || errors.Is(err, ErrArtistNotFound) || !strings.Contains(err.Error(), "list section") {
 		t.Errorf("miss: err = %v; want a section listing error", err)
 	}
-	if got, err := c.FindArtistByTitle("Alpha"); err != nil || got != "10" {
-		t.Errorf("FindArtistByTitle(Alpha) after the error = %q, %v; want the cached 10", got, err)
+	if got, err := c.FindArtistByTitle(t.Context(), "Alpha"); err != nil || got != "10" {
+		t.Errorf("FindArtistByTitle(t.Context(), Alpha) after the error = %q, %v; want the cached 10", got, err)
 	}
 }
 
@@ -164,13 +164,13 @@ func TestHTTPPlexClient_FindArtistByTitle_NonASCIITitle(t *testing.T) {
 	_, c := newFakeArtistServer(t, map[string][]string{"1": {"椎名林檎", "宇多田ヒカル", "ÉÈ"}})
 
 	for title, want := range map[string]string{"宇多田ヒカル": "11", "éè": "12"} {
-		if got, err := c.FindArtistByTitle(title); err != nil || got != want {
-			t.Errorf("FindArtistByTitle(%q) = %q, %v; want %s", title, got, err, want)
+		if got, err := c.FindArtistByTitle(t.Context(), title); err != nil || got != want {
+			t.Errorf("FindArtistByTitle(t.Context(), %q) = %q, %v; want %s", title, got, err, want)
 		}
 	}
 	for _, title := range []string{"浜崎あゆみ", " "} {
-		if got, err := c.FindArtistByTitle(title); !errors.Is(err, ErrArtistNotFound) {
-			t.Errorf("FindArtistByTitle(%q) = %q, %v; want ErrArtistNotFound", title, got, err)
+		if got, err := c.FindArtistByTitle(t.Context(), title); !errors.Is(err, ErrArtistNotFound) {
+			t.Errorf("FindArtistByTitle(t.Context(), %q) = %q, %v; want ErrArtistNotFound", title, got, err)
 		}
 	}
 }

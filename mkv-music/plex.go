@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,15 +24,15 @@ type PlexClient interface {
 	// FindArtistByTitle searches all "artist" (music) library sections for an
 	// item whose normalised title matches title. Returns the ratingKey on
 	// success, or ErrArtistNotFound if no match exists.
-	FindArtistByTitle(title string) (string, error)
+	FindArtistByTitle(ctx context.Context, title string) (string, error)
 	// RefreshMetadata triggers a metadata refresh for the item identified by
 	// ratingKey, causing Plex to re-read embedded metadata from the files.
-	RefreshMetadata(ratingKey string) error
+	RefreshMetadata(ctx context.Context, ratingKey string) error
 	// AnalyzeMedia triggers a media analysis for the item and all its children,
 	// causing Plex to re-read codec, resolution, and other stream properties.
 	// This is needed when a file's codec changes (e.g. AV1 → HEVC) so Plex
 	// stops transcoding using the old codec profile.
-	AnalyzeMedia(ratingKey string) error
+	AnalyzeMedia(ctx context.Context, ratingKey string) error
 }
 
 // httpPlexClient is the production PlexClient that communicates with a real
@@ -85,9 +86,9 @@ func newHTTPPlexClient(baseURL, token string) *httpPlexClient {
 // plexGet performs a GET request to path (relative to baseURL) with an
 // Accept: application/json header. The Plex token goes in a header, not the
 // URL, so transport errors (which print the URL) can't leak it.
-func (c *httpPlexClient) plexGet(path string) (*http.Response, error) {
+func (c *httpPlexClient) plexGet(ctx context.Context, path string) (*http.Response, error) {
 	u := c.baseURL + path
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -104,12 +105,12 @@ func (c *httpPlexClient) plexGet(path string) (*http.Response, error) {
 // It searches the section listings fetched earlier in this run, then fresh
 // listings, as Plex may have added the artist since; a cached match in any
 // section wins over a copy newly added to another.
-func (c *httpPlexClient) FindArtistByTitle(title string) (string, error) {
+func (c *httpPlexClient) FindArtistByTitle(ctx context.Context, title string) (string, error) {
 	matches := titleMatcher(title)
 	if matches == nil {
 		return "", ErrArtistNotFound
 	}
-	sections, err := c.artistSectionKeys()
+	sections, err := c.artistSectionKeys(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -119,7 +120,7 @@ func (c *httpPlexClient) FindArtistByTitle(title string) (string, error) {
 			if fresh && fetched[section] {
 				continue
 			}
-			items, wasFetched, err := c.sectionListing(section, fresh)
+			items, wasFetched, err := c.sectionListing(ctx, section, fresh)
 			if err != nil {
 				return "", err
 			}
@@ -135,8 +136,8 @@ func (c *httpPlexClient) FindArtistByTitle(title string) (string, error) {
 }
 
 // artistSectionKeys returns the keys of Plex's music library sections.
-func (c *httpPlexClient) artistSectionKeys() ([]string, error) {
-	resp, err := c.plexGet("/library/sections")
+func (c *httpPlexClient) artistSectionKeys(ctx context.Context) ([]string, error) {
+	resp, err := c.plexGet(ctx, "/library/sections")
 	if err != nil {
 		return nil, fmt.Errorf("plex: list sections: %w", err)
 	}
@@ -165,11 +166,11 @@ func (c *httpPlexClient) artistSectionKeys() ([]string, error) {
 // sectionListing returns the artists in a Plex section: the listing fetched
 // earlier in this run, unless fresh or there is none. fetched reports a
 // request.
-func (c *httpPlexClient) sectionListing(sectionKey string, fresh bool) (items []plexArtistItem, fetched bool, err error) {
+func (c *httpPlexClient) sectionListing(ctx context.Context, sectionKey string, fresh bool) (items []plexArtistItem, fetched bool, err error) {
 	if items, ok := c.sectionItems[sectionKey]; ok && !fresh {
 		return items, false, nil
 	}
-	resp, err := c.plexGet("/library/sections/" + sectionKey + "/all?type=8")
+	resp, err := c.plexGet(ctx, "/library/sections/"+sectionKey+"/all?type=8")
 	if err != nil {
 		return nil, false, fmt.Errorf("plex: list section %s: %w", sectionKey, err)
 	}
@@ -189,9 +190,9 @@ func (c *httpPlexClient) sectionListing(sectionKey string, fresh bool) (items []
 
 // plexPut performs a PUT request to path (relative to baseURL), sending the
 // Plex token in a header.
-func (c *httpPlexClient) plexPut(path string) (*http.Response, error) {
+func (c *httpPlexClient) plexPut(ctx context.Context, path string) (*http.Response, error) {
 	u := c.baseURL + path
-	req, err := http.NewRequest(http.MethodPut, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -218,8 +219,8 @@ func doPlexRequest(client *http.Client, req *http.Request, path string) (*http.R
 
 // RefreshMetadata implements PlexClient. It sends a PUT, the only method the
 // Plex API defines for the item refresh endpoint.
-func (c *httpPlexClient) RefreshMetadata(ratingKey string) error {
-	resp, err := c.plexPut("/library/metadata/" + ratingKey + "/refresh")
+func (c *httpPlexClient) RefreshMetadata(ctx context.Context, ratingKey string) error {
+	resp, err := c.plexPut(ctx, "/library/metadata/"+ratingKey+"/refresh")
 	if err != nil {
 		return fmt.Errorf("plex: refresh metadata %s: %w", ratingKey, err)
 	}
@@ -230,8 +231,8 @@ func (c *httpPlexClient) RefreshMetadata(ratingKey string) error {
 // AnalyzeMedia implements PlexClient. It sends a PUT to the analyze endpoint,
 // causing Plex to re-read codec and stream properties for the item and all
 // its children (albums and tracks under an artist).
-func (c *httpPlexClient) AnalyzeMedia(ratingKey string) error {
-	resp, err := c.plexPut("/library/metadata/" + ratingKey + "/analyze")
+func (c *httpPlexClient) AnalyzeMedia(ctx context.Context, ratingKey string) error {
+	resp, err := c.plexPut(ctx, "/library/metadata/"+ratingKey+"/analyze")
 	if err != nil {
 		return fmt.Errorf("plex: analyze media %s: %w", ratingKey, err)
 	}

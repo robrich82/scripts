@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -16,15 +17,17 @@ import (
 
 // MusicVideoTagger copies tags and cover art from a source audio file to a
 // destination MKV file, and can check whether the MKV tags already match.
+// Each returns the kill context's error once ctx's kill (see command) has
+// stopped a read, and CopyTagsToMKV then edits nothing.
 type MusicVideoTagger interface {
 	// TagsMatchMKV returns true if the MKV at mkvPath already has tags
 	// identical to what CopyTagsToMKV would write from audioPath.
 	// Returns false (not true) on any error so the caller falls back to copying.
-	TagsMatchMKV(audioPath, mkvPath, titleSuffix string) (bool, error)
-	CopyTagsToMKV(audioPath, mkvPath, titleSuffix string) error
+	TagsMatchMKV(ctx context.Context, audioPath, mkvPath, titleSuffix string) (bool, error)
+	CopyTagsToMKV(ctx context.Context, audioPath, mkvPath, titleSuffix string) error
 	// MKVDate returns the date stored in the MKV container header and true,
 	// false when the header has no date, or an error when it can't be read.
-	MKVDate(mkvPath string) (time.Time, bool, error)
+	MKVDate(ctx context.Context, mkvPath string) (time.Time, bool, error)
 }
 
 // AudioTags holds the metadata extracted from an audio file.
@@ -252,19 +255,27 @@ func newRealMusicVideoTagger() (*realMusicVideoTagger, error) {
 }
 
 // MKVDate implements MusicVideoTagger.
-func (t *realMusicVideoTagger) MKVDate(mkvPath string) (time.Time, bool, error) {
-	return readMKVHeaderDate(t.mkvmergePath, mkvPath)
+func (t *realMusicVideoTagger) MKVDate(ctx context.Context, mkvPath string) (time.Time, bool, error) {
+	return readMKVHeaderDate(ctx, t.mkvmergePath, mkvPath)
 }
 
 // TagsMatchMKV implements MusicVideoTagger.
 // It reads tags from audioPath and the current tags embedded in mkvPath,
 // then compares all text fields and cover art.
 // Returns false on any error so the caller falls back to copying.
-func (t *realMusicVideoTagger) TagsMatchMKV(audioPath, mkvPath, titleSuffix string) (bool, error) {
+func (t *realMusicVideoTagger) TagsMatchMKV(ctx context.Context, audioPath, mkvPath, titleSuffix string) (bool, error) {
+	match, err := t.tagsMatchMKV(ctx, audioPath, mkvPath, titleSuffix)
+	if killErr := killContext(ctx).Err(); killErr != nil { // a killed read can look like a match
+		return false, killErr
+	}
+	return match, err
+}
+
+func (t *realMusicVideoTagger) tagsMatchMKV(ctx context.Context, audioPath, mkvPath, titleSuffix string) (bool, error) {
 	var want AudioTags
 	var err error
 	if strings.EqualFold(filepath.Ext(audioPath), ".mka") {
-		want, err = readAudioTagsFromMKA(audioPath, t.mkvextractPath, t.mkvmergePath)
+		want, err = readAudioTagsFromMKA(ctx, audioPath, t.mkvextractPath, t.mkvmergePath)
 	} else {
 		want, err = readAudioTags(audioPath)
 	}
@@ -282,7 +293,7 @@ func (t *realMusicVideoTagger) TagsMatchMKV(audioPath, mkvPath, titleSuffix stri
 	xmlTmp.Close()
 	defer os.Remove(xmlTmp.Name())
 
-	cmd := exec.Command(t.mkvextractPath, mkvPath, "tags", xmlTmp.Name())
+	cmd := command(ctx, t.mkvextractPath, mkvPath, "tags", xmlTmp.Name())
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	_ = cmd.Run() // a failed extract leaves the XML empty, which parseMKVTagsXML reads as no tags
@@ -305,13 +316,13 @@ func (t *realMusicVideoTagger) TagsMatchMKV(audioPath, mkvPath, titleSuffix stri
 		return false, nil
 	}
 
-	if readMKVHeaderTitle(t.mkvmergePath, mkvPath) != buildHeaderTitle(want, "") {
+	if readMKVHeaderTitle(ctx, t.mkvmergePath, mkvPath) != buildHeaderTitle(want, "") {
 		return false, nil
 	}
 
 	// Check MKV header date matches the audio date.
 	if wantDt, ok := parseAudioDate(want.Date); ok {
-		mkvDate, hasMKVDate, _ := readMKVHeaderDate(t.mkvmergePath, mkvPath) // unreadable → no match → copy
+		mkvDate, hasMKVDate, _ := readMKVHeaderDate(ctx, t.mkvmergePath, mkvPath) // unreadable → no match → copy
 		if !hasMKVDate || mkvDate.UTC().Format("2006-01-02") != wantDt.UTC().Format("2006-01-02") {
 			return false, nil
 		}
@@ -319,18 +330,19 @@ func (t *realMusicVideoTagger) TagsMatchMKV(audioPath, mkvPath, titleSuffix stri
 
 	// Compare cover art: extract the current attachment from the MKV and check
 	// it byte-for-byte against the source.
-	mkvCover, _ := extractMKACover(t.mkvextractPath, t.mkvmergePath, mkvPath)
+	mkvCover, _ := extractMKACover(ctx, t.mkvextractPath, t.mkvmergePath, mkvPath)
 	return bytes.Equal(want.CoverData, mkvCover), nil
 }
 
 // CopyTagsToMKV implements MusicVideoTagger.
 // It reads tags from audioPath, optionally appends titleSuffix to the title
 // (with a space separator), then writes tags and cover art to mkvPath.
-func (t *realMusicVideoTagger) CopyTagsToMKV(audioPath, mkvPath, titleSuffix string) error {
+// mkvpropedit edits in place, so it is never killed.
+func (t *realMusicVideoTagger) CopyTagsToMKV(ctx context.Context, audioPath, mkvPath, titleSuffix string) error {
 	var tags AudioTags
 	var err error
 	if strings.EqualFold(filepath.Ext(audioPath), ".mka") {
-		tags, err = readAudioTagsFromMKA(audioPath, t.mkvextractPath, t.mkvmergePath)
+		tags, err = readAudioTagsFromMKA(ctx, audioPath, t.mkvextractPath, t.mkvmergePath)
 	} else {
 		tags, err = readAudioTags(audioPath)
 	}
@@ -343,7 +355,11 @@ func (t *realMusicVideoTagger) CopyTagsToMKV(audioPath, mkvPath, titleSuffix str
 
 	// Preserve ReplayGain tags already on the MKV — they differ from the source
 	// audio file because loudness normalisation is run separately on the video.
-	extra50, extra30 := extractReplayGainTags(t.mkvextractPath, mkvPath)
+	extra50, extra30 := extractReplayGainTags(ctx, t.mkvextractPath, mkvPath)
+	// A killed read leaves tags or ReplayGain out, which the edit would drop.
+	if err := killContext(ctx).Err(); err != nil {
+		return err
+	}
 
 	// Write tags XML to a temp file.
 	xmlFile, err := os.CreateTemp("", "mkv-musicvideo-tags-*.xml")
@@ -382,7 +398,7 @@ func (t *realMusicVideoTagger) CopyTagsToMKV(audioPath, mkvPath, titleSuffix str
 		// fine — we swallow the error intentionally.  Stdout/stderr are
 		// discarded to suppress the "The file is being analyzed." progress line.
 		deleteAttachment := func(name string) {
-			cmd := exec.Command(t.mkvpropeditPath, mkvPath, "--delete-attachment", "name:"+name)
+			cmd := command(context.Background(), t.mkvpropeditPath, mkvPath, "--delete-attachment", "name:"+name)
 			cmd.Stdout = io.Discard
 			cmd.Stderr = io.Discard
 			_ = cmd.Run()
@@ -412,7 +428,7 @@ func (t *realMusicVideoTagger) CopyTagsToMKV(audioPath, mkvPath, titleSuffix str
 			"--add-attachment", coverTmpPath,
 		)
 	}
-	cmd := exec.Command(t.mkvpropeditPath, args...)
+	cmd := command(context.Background(), t.mkvpropeditPath, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

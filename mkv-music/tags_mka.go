@@ -2,12 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -102,9 +102,9 @@ type mkvmergeIdentify struct {
 
 // readMKVHeaderTitle returns the file-header title stored in an MKV, or ""
 // when the title is absent or the identify call fails.
-func readMKVHeaderTitle(mkvmergePath, mkvPath string) string {
+func readMKVHeaderTitle(ctx context.Context, mkvmergePath, mkvPath string) string {
 	var buf bytes.Buffer
-	cmd := exec.Command(mkvmergePath, "--identify", "--identification-format", "json", mkvPath)
+	cmd := command(ctx, mkvmergePath, "--identify", "--identification-format", "json", mkvPath)
 	cmd.Stdout = &buf
 	cmd.Stderr = io.Discard
 	if cmd.Run() != nil {
@@ -119,15 +119,20 @@ func readMKVHeaderTitle(mkvmergePath, mkvPath string) string {
 
 // readMKVHeaderDate returns the date stored in the MKV container header.
 // Returns false when the header has no date, and an error when mkvmerge
-// can't read the file.
-func readMKVHeaderDate(mkvmergePath, mkvPath string) (time.Time, bool, error) {
+// can't read the file, or the kill context's error once that killed it.
+func readMKVHeaderDate(ctx context.Context, mkvmergePath, mkvPath string) (time.Time, bool, error) {
 	var buf bytes.Buffer
-	cmd := exec.Command(mkvmergePath, "--identify", "--identification-format", "json", mkvPath)
+	cmd := command(ctx, mkvmergePath, "--identify", "--identification-format", "json", mkvPath)
 	cmd.Stdout = &buf
 	cmd.Stderr = io.Discard
-	// Exit code 1 means warnings only.
-	if err := cmd.Run(); err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1) {
-		return time.Time{}, false, fmt.Errorf("mkvmerge --identify: %w", err)
+	// Exit code 1 means warnings only, unless the kill made it (Windows).
+	if err := cmd.Run(); err != nil {
+		if killErr := killContext(ctx).Err(); killErr != nil {
+			return time.Time{}, false, killErr
+		}
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+			return time.Time{}, false, fmt.Errorf("mkvmerge --identify: %w", err)
+		}
 	}
 	var info mkvmergeIdentify
 	if err := json.Unmarshal(buf.Bytes(), &info); err != nil {
@@ -141,9 +146,9 @@ func readMKVHeaderDate(mkvmergePath, mkvPath string) (time.Time, bool, error) {
 
 // extractMKACover finds the first image attachment in mkaPath and returns its
 // raw bytes and MIME type.  Returns nil, "" when no image attachment exists.
-func extractMKACover(mkvextractPath, mkvmergePath, mkaPath string) ([]byte, string) {
+func extractMKACover(ctx context.Context, mkvextractPath, mkvmergePath, mkaPath string) ([]byte, string) {
 	var identBuf bytes.Buffer
-	idCmd := exec.Command(mkvmergePath, "--identify", "--identification-format", "json", mkaPath)
+	idCmd := command(ctx, mkvmergePath, "--identify", "--identification-format", "json", mkaPath)
 	idCmd.Stdout = &identBuf
 	idCmd.Stderr = io.Discard
 	if idCmd.Run() != nil {
@@ -166,7 +171,7 @@ func extractMKACover(mkvextractPath, mkvmergePath, mkaPath string) ([]byte, stri
 		tmp.Close()
 		defer os.Remove(tmp.Name())
 
-		extract := exec.Command(mkvextractPath, mkaPath, "attachments",
+		extract := command(ctx, mkvextractPath, mkaPath, "attachments",
 			fmt.Sprintf("%d:%s", att.ID, tmp.Name()))
 		extract.Stdout = io.Discard
 		extract.Stderr = io.Discard
@@ -184,7 +189,7 @@ func extractMKACover(mkvextractPath, mkvmergePath, mkaPath string) ([]byte, stri
 // readAudioTagsFromMKA reads metadata from a Matroska Audio (.mka) file using
 // mkvextract (for global tags) and mkvmerge (for attachment discovery).
 // dhowden/tag does not support the Matroska container format.
-func readAudioTagsFromMKA(path, mkvextractPath, mkvmergePath string) (AudioTags, error) {
+func readAudioTagsFromMKA(ctx context.Context, path, mkvextractPath, mkvmergePath string) (AudioTags, error) {
 	xmlTmp, err := os.CreateTemp("", "mka-tags-*.xml")
 	if err != nil {
 		return AudioTags{}, fmt.Errorf("create temp tags file: %w", err)
@@ -193,7 +198,7 @@ func readAudioTagsFromMKA(path, mkvextractPath, mkvmergePath string) (AudioTags,
 	defer os.Remove(xmlTmp.Name())
 
 	// A failed extract leaves the XML empty, which parseMKVTagsXML reads as no tags.
-	cmd := exec.Command(mkvextractPath, path, "tags", xmlTmp.Name())
+	cmd := command(ctx, mkvextractPath, path, "tags", xmlTmp.Name())
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	_ = cmd.Run()
@@ -210,7 +215,7 @@ func readAudioTagsFromMKA(path, mkvextractPath, mkvmergePath string) (AudioTags,
 	}
 	// Fall back to the MKV container header date when DATE_RECORDED is absent.
 	if dateStr == "" {
-		if dt, ok, _ := readMKVHeaderDate(mkvmergePath, path); ok {
+		if dt, ok, _ := readMKVHeaderDate(ctx, mkvmergePath, path); ok {
 			dateStr = dt.UTC().Format("2006-01-02")
 		}
 	}
@@ -219,7 +224,7 @@ func readAudioTagsFromMKA(path, mkvextractPath, mkvmergePath string) (AudioTags,
 		year = dt.Year()
 	}
 
-	coverData, coverMIME := extractMKACover(mkvextractPath, mkvmergePath, path)
+	coverData, coverMIME := extractMKACover(ctx, mkvextractPath, mkvmergePath, path)
 
 	return AudioTags{
 		Title:       lvl30["TITLE"],
@@ -238,7 +243,7 @@ func readAudioTagsFromMKA(path, mkvextractPath, mkvmergePath string) (AudioTags,
 
 // extractReplayGainTags reads existing ReplayGain/R128 tags from mkvPath and
 // returns them keyed by level. Returns empty maps on any error.
-func extractReplayGainTags(mkvextractPath, mkvPath string) (extra50, extra30 map[string]string) {
+func extractReplayGainTags(ctx context.Context, mkvextractPath, mkvPath string) (extra50, extra30 map[string]string) {
 	extra50 = make(map[string]string)
 	extra30 = make(map[string]string)
 
@@ -249,7 +254,7 @@ func extractReplayGainTags(mkvextractPath, mkvPath string) (extra50, extra30 map
 	tmp.Close()
 	defer os.Remove(tmp.Name())
 
-	cmd := exec.Command(mkvextractPath, mkvPath, "tags", tmp.Name())
+	cmd := command(ctx, mkvextractPath, mkvPath, "tags", tmp.Name())
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	_ = cmd.Run() // a failed extract leaves the XML empty, which parseMKVTagsXML reads as no tags

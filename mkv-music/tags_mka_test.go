@@ -277,7 +277,7 @@ func TestParseMKVTagsXML_FirstValueWins(t *testing.T) {
 
 func TestReadMKVHeaderDate_MissingMkvmerge_Errors(t *testing.T) {
 	dir := t.TempDir()
-	_, ok, err := readMKVHeaderDate(filepath.Join(dir, "no-mkvmerge.exe"), filepath.Join(dir, "a.mkv"))
+	_, ok, err := readMKVHeaderDate(t.Context(), filepath.Join(dir, "no-mkvmerge.exe"), filepath.Join(dir, "a.mkv"))
 	if err == nil || ok {
 		t.Errorf("ok = %v, err = %v; want false and an error", ok, err)
 	}
@@ -291,7 +291,7 @@ func TestReadMKVHeaderDate_RealMkvmerge(t *testing.T) {
 	}
 	dir := t.TempDir()
 
-	if _, ok, err := readMKVHeaderDate(mkvmerge, filepath.Join(dir, "gone.mkv")); err == nil || ok {
+	if _, ok, err := readMKVHeaderDate(t.Context(), mkvmerge, filepath.Join(dir, "gone.mkv")); err == nil || ok {
 		t.Errorf("missing file: ok = %v, err = %v; want false and an error", ok, err)
 	}
 
@@ -299,7 +299,7 @@ func TestReadMKVHeaderDate_RealMkvmerge(t *testing.T) {
 	if err := os.WriteFile(notMKV, []byte("not a matroska file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := readMKVHeaderDate(mkvmerge, notMKV); err != nil || ok {
+	if _, ok, err := readMKVHeaderDate(t.Context(), mkvmerge, notMKV); err != nil || ok {
 		t.Errorf("unrecognised file: ok = %v, err = %v; want false and no error (no date header)", ok, err)
 	}
 }

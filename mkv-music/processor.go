@@ -2,10 +2,12 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,13 +94,24 @@ func (p *Processor) markArtistTouched(dir string) {
 }
 
 // refreshPlexArtists triggers a Plex metadata refresh for every artist dir
-// that was touched during this run. No-op when Plex is not configured.
-func (p *Processor) refreshPlexArtists() {
+// that was touched during this run. No-op when Plex is not configured. Once
+// ctx is cancelled it lists the artists left unrefreshed instead.
+func (p *Processor) refreshPlexArtists(ctx context.Context) {
 	if p.plex == nil || len(p.touchedArtists) == 0 {
 		return
 	}
-	for artist := range p.touchedArtists {
-		ratingKey, err := p.plex.FindArtistByTitle(artist)
+	artists := slices.Sorted(maps.Keys(p.touchedArtists))
+	for i, artist := range artists {
+		ratingKey, err := "", ctx.Err()
+		if err == nil {
+			ratingKey, err = p.plex.FindArtistByTitle(ctx, artist)
+		}
+		if ctx.Err() != nil {
+			for _, a := range artists[i:] {
+				fmt.Printf("  [Plex] Not refreshed (interrupted): %q\n", a)
+			}
+			return
+		}
 		if err != nil {
 			if errors.Is(err, ErrArtistNotFound) {
 				fmt.Printf("  [Plex] Artist not found in library: %q\n", artist)
@@ -107,12 +120,12 @@ func (p *Processor) refreshPlexArtists() {
 			}
 			continue
 		}
-		if err := p.plex.RefreshMetadata(ratingKey); err != nil {
+		if err := p.plex.RefreshMetadata(ctx, ratingKey); err != nil {
 			fmt.Printf("  [Plex] Refresh failed for %q: %v\n", artist, err)
 		} else {
 			fmt.Printf("  [Plex] Refreshed artist: %q\n", artist)
 		}
-		if err := p.plex.AnalyzeMedia(ratingKey); err != nil {
+		if err := p.plex.AnalyzeMedia(ctx, ratingKey); err != nil {
 			fmt.Printf("  [Plex] Analyze failed for %q: %v\n", artist, err)
 		} else {
 			fmt.Printf("  [Plex] Media analysis triggered for %q\n", artist)
@@ -580,7 +593,7 @@ func dropContained(ts []string) []string {
 // stripping; postSuffix is extra title text (" (Second Version)" after the
 // suffix, or kept "(Special Music Video)"). Both build the MKV title suffix.
 // Other video formats are skipped: mkvpropedit only edits MKVs.
-func (p *Processor) copyTagsIfConfigured(mkvPath, matchKey, cleanVideo, postSuffix, videoDir, videoPath string, audioPaths map[string]string) {
+func (p *Processor) copyTagsIfConfigured(ctx context.Context, mkvPath, matchKey, cleanVideo, postSuffix, videoDir, videoPath string, audioPaths map[string]string) {
 	if p.tagger == nil || audioPaths == nil || !strings.EqualFold(filepath.Ext(mkvPath), ".mkv") {
 		return
 	}
@@ -605,23 +618,39 @@ func (p *Processor) copyTagsIfConfigured(mkvPath, matchKey, cleanVideo, postSuff
 		parts = append(parts, t)
 	}
 	titleSuffix := strings.Join(parts, " ")
-	if match, err := p.tagger.TagsMatchMKV(audioFullPath, mkvPath, titleSuffix); err == nil && match {
-		fmt.Printf("    [TAG] Already up to date: %s\n", filepath.Base(mkvPath))
-		p.recordTagFailure(mkvPath, p.syncTimestamps(mkvPath))
+	match, err := p.tagger.TagsMatchMKV(ctx, audioFullPath, mkvPath, titleSuffix)
+	if err != nil && killContext(ctx).Err() != nil {
+		tagsStopped(mkvPath)
 		return
 	}
-	if err := p.tagger.CopyTagsToMKV(audioFullPath, mkvPath, titleSuffix); err != nil {
+	if err == nil && match {
+		fmt.Printf("    [TAG] Already up to date: %s\n", filepath.Base(mkvPath))
+		failed, _ := p.syncTimestamps(ctx, mkvPath)
+		p.recordTagFailure(mkvPath, failed)
+		return
+	}
+	if err := p.tagger.CopyTagsToMKV(ctx, audioFullPath, mkvPath, titleSuffix); err != nil {
+		if killContext(ctx).Err() != nil {
+			tagsStopped(mkvPath)
+			return
+		}
 		fmt.Printf("    [ERROR] tag copy failed for %s: %v\n", filepath.Base(mkvPath), err)
 		p.recordTagFailure(mkvPath, []string{"tags"})
 		return
 	}
 	fmt.Printf("    [TAG] Copied tags from %s\n", audioFilename)
 	p.markArtistTouched(videoDir)
-	if failed := p.syncTimestamps(mkvPath); len(failed) > 0 {
+	if failed, stopped := p.syncTimestamps(ctx, mkvPath); len(failed) > 0 {
 		p.recordTagFailure(mkvPath, failed)
-	} else {
+	} else if !stopped {
 		p.tags.Copied++
 	}
+}
+
+// tagsStopped reports that the kill stopped reading mkvPath's tags, so they
+// were left as they were; the next run copies them.
+func tagsStopped(mkvPath string) {
+	fmt.Printf("    [STOP] Interrupted; tags left unchanged: %s\n", filepath.Base(mkvPath))
 }
 
 // recordTagFailure adds mkvPath to the run's tagging failures, naming the
@@ -635,18 +664,23 @@ func (p *Processor) recordTagFailure(mkvPath string, failed []string) {
 // syncTimestamps sets mkvPath's modified and created timestamps to match the
 // date stored in the MKV container header, and returns the steps that failed
 // ("date" when the header can't be read, "ctime", "mtime"). No-op if timer or
-// tagger is nil, or if the MKV has no date header.
-func (p *Processor) syncTimestamps(mkvPath string) (failed []string) {
+// tagger is nil, or if the MKV has no date header. stopped reports that the
+// kill stopped the header read, leaving the timestamps as they were.
+func (p *Processor) syncTimestamps(ctx context.Context, mkvPath string) (failed []string, stopped bool) {
 	if p.timer == nil || p.tagger == nil {
-		return nil
+		return nil, false
 	}
-	dt, ok, err := p.tagger.MKVDate(mkvPath)
+	dt, ok, err := p.tagger.MKVDate(ctx, mkvPath)
+	if err != nil && killContext(ctx).Err() != nil {
+		fmt.Printf("    [STOP] Interrupted; timestamps left unchanged: %s\n", filepath.Base(mkvPath))
+		return nil, true
+	}
 	if err != nil {
 		fmt.Printf("    [ERROR] read date failed for %s: %v\n", filepath.Base(mkvPath), err)
-		return []string{"date"}
+		return []string{"date"}, false
 	}
 	if !ok {
-		return nil
+		return nil, false
 	}
 	dt = dt.Local()
 	if p.timer.CreationTimeNeedsUpdate(mkvPath, dt.Unix()) {
@@ -659,7 +693,7 @@ func (p *Processor) syncTimestamps(mkvPath string) (failed []string) {
 		fmt.Printf("    [ERROR] set mtime failed for %s: %v\n", filepath.Base(mkvPath), err)
 		failed = append(failed, "mtime")
 	}
-	return failed
+	return failed, false
 }
 
 // videoPlan is what processVideo decides for one video filename.
@@ -757,8 +791,9 @@ func (p *Processor) planVideo(videoDir, videoFile string, audioData map[string]s
 
 // processVideo handles one video file: matches it to audio data, prints a
 // mismatch if needed, and interactively renames/ignores/skips.
-// Returns "renamed", "skipped", or "" (no action / no match).
-func (p *Processor) processVideo(videoDir, videoFile string, audioData, audioPaths map[string]string) string {
+// Returns "renamed", "skipped", "unmatched", "stopped" (interrupted at a
+// prompt) or "" (no action).
+func (p *Processor) processVideo(ctx context.Context, videoDir, videoFile string, audioData, audioPaths map[string]string) string {
 	videoPath := filepath.Join(videoDir, videoFile)
 	ext := filepath.Ext(videoFile)
 	plan, ok := p.planVideo(videoDir, videoFile, audioData)
@@ -771,7 +806,7 @@ func (p *Processor) processVideo(videoDir, videoFile string, audioData, audioPat
 	fullPath := videoPath
 	if plan.correct {
 		// Filename is already correct — just copy tags.
-		p.copyTagsIfConfigured(fullPath, matchKey, cleanVideo, tagPost, videoDir, videoPath, audioPaths)
+		p.copyTagsIfConfigured(ctx, fullPath, matchKey, cleanVideo, tagPost, videoDir, videoPath, audioPaths)
 		return ""
 	}
 
@@ -781,6 +816,9 @@ func (p *Processor) processVideo(videoDir, videoFile string, audioData, audioPat
 	fmt.Printf("    Expected: %s\n", matchedBase)
 
 	choice, err := p.prompter.Ask("    (r)ename, (i)gnore pattern, (s)kip: ")
+	if ctx.Err() != nil { // the Ctrl+C may land just after an answer
+		return promptStopped()
+	}
 	if err != nil {
 		return ""
 	}
@@ -806,9 +844,9 @@ func (p *Processor) processVideo(videoDir, videoFile string, audioData, audioPat
 			p.moveFilePatterns(videoPath, newPath)
 			// Tag from the new name, as the next run will, so the tag settles now.
 			if next, ok := p.planVideo(videoDir, targetName+ext, audioData); ok && next.correct {
-				p.copyTagsIfConfigured(newPath, next.matchKey, next.cleanVideo, next.tagPost, videoDir, newPath, audioPaths)
+				p.copyTagsIfConfigured(ctx, newPath, next.matchKey, next.cleanVideo, next.tagPost, videoDir, newPath, audioPaths)
 			} else {
-				p.copyTagsIfConfigured(newPath, matchKey, cleanVideo, tagPost, videoDir, newPath, audioPaths) // the patterns moved there
+				p.copyTagsIfConfigured(ctx, newPath, matchKey, cleanVideo, tagPost, videoDir, newPath, audioPaths) // the patterns moved there
 			}
 			return "renamed"
 		}
@@ -818,6 +856,9 @@ func (p *Processor) processVideo(videoDir, videoFile string, audioData, audioPat
 			diff = strings.TrimSpace(plan.postSuffixIgnored)
 		}
 		pattern, err := p.prompter.Ask(fmt.Sprintf("    Enter the part to ignore (default: '%s'): ", diff))
+		if ctx.Err() != nil {
+			return promptStopped()
+		}
 		if err != nil {
 			return ""
 		}
@@ -837,7 +878,7 @@ func (p *Processor) processVideo(videoDir, videoFile string, audioData, audioPat
 			// Re-plan as the next run will, since the target may now keep this text.
 			if next, ok := p.planVideo(videoDir, videoFile, audioData); ok && next.correct {
 				fmt.Println("    [OK] File now matches after ignoring pattern!")
-				p.copyTagsIfConfigured(fullPath, next.matchKey, next.cleanVideo, next.tagPost, videoDir, videoPath, audioPaths)
+				p.copyTagsIfConfigured(ctx, fullPath, next.matchKey, next.cleanVideo, next.tagPost, videoDir, videoPath, audioPaths)
 			} else {
 				fmt.Println("    Still doesn't match after ignoring")
 			}
@@ -849,16 +890,27 @@ func (p *Processor) processVideo(videoDir, videoFile string, audioData, audioPat
 	return ""
 }
 
+// promptStopped reports an interrupt at a prompt, whose answer is ignored.
+func promptStopped() string {
+	fmt.Println("    [STOP] Interrupted; left unchanged.")
+	return "stopped"
+}
+
 // Run walks root, groups files by directory, and processes each video file.
-func (p *Processor) Run() (Stats, []string, []string) {
+// Once ctx is cancelled it starts no more files, and skips any it hadn't
+// started when the walk was cut short.
+func (p *Processor) Run(ctx context.Context) (Stats, []string, []string) {
 	var stats Stats
 	var skippedVideos []string
 	var unmatchedVideos []string
 
 	dirOrder := []string{}
 	dirFiles := map[string][]string{}
-	// The callback never returns an error, so neither does WalkDir.
-	_ = filepath.WalkDir(p.root, func(path string, d fs.DirEntry, err error) error {
+	// The callback returns only ctx's error, which leaves nothing to process.
+	if filepath.WalkDir(p.root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			fmt.Printf("[WARN] Skipping unreadable %s: %v\n", path, err)
 			return nil
@@ -872,8 +924,11 @@ func (p *Processor) Run() (Stats, []string, []string) {
 		}
 		dirFiles[dir] = append(dirFiles[dir], d.Name())
 		return nil
-	})
+	}) != nil {
+		return stats, nil, nil
+	}
 
+scan:
 	for _, dir := range dirOrder {
 		files := dirFiles[dir]
 		audioData := buildAudioData(files)
@@ -883,6 +938,9 @@ func (p *Processor) Run() (Stats, []string, []string) {
 			return cmp.Compare(p.videoRank(dir, a), p.videoRank(dir, b))
 		})
 		for _, f := range files {
+			if ctx.Err() != nil {
+				break scan
+			}
 			ext := strings.ToLower(filepath.Ext(f))
 			if !containsStr(videoExts, ext) {
 				continue
@@ -894,7 +952,7 @@ func (p *Processor) Run() (Stats, []string, []string) {
 					continue
 				}
 			}
-			result := p.processVideo(dir, f, audioData, audioPaths)
+			result := p.processVideo(ctx, dir, f, audioData, audioPaths)
 			switch result {
 			case "renamed":
 				stats.Renamed++
@@ -907,7 +965,7 @@ func (p *Processor) Run() (Stats, []string, []string) {
 			}
 		}
 	}
-	p.refreshPlexArtists()
+	p.refreshPlexArtists(ctx)
 	return stats, skippedVideos, unmatchedVideos
 }
 

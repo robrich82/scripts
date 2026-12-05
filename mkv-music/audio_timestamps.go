@@ -1,9 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -27,11 +27,15 @@ type AudioTimestampStats struct {
 }
 
 // SetAudioTimestamps walks root, reads each audio file's embedded date tag and
-// sets OS file timestamps. Files older than cutoffDate are skipped.
-func SetAudioTimestamps(root string, cutoffDate time.Time, timer FileTimer, exiftoolPath string) AudioTimestampStats {
+// sets OS file timestamps. Files older than cutoffDate are skipped. Once ctx
+// is cancelled it starts no more files, and it returns ctx's error.
+func SetAudioTimestamps(ctx context.Context, root string, cutoffDate time.Time, timer FileTimer, exiftoolPath string) (AudioTimestampStats, error) {
 	var stats AudioTimestampStats
-	// The callback never returns an error, so neither does WalkDir.
-	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	// The callback returns only ctx's error.
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			fmt.Printf("[AUDIO] Skipping unreadable %s: %v\n", path, err)
 			return nil
@@ -50,7 +54,10 @@ func SetAudioTimestamps(root string, cutoffDate time.Time, timer FileTimer, exif
 				return nil
 			}
 		}
-		dt, ok := readAudioFileDate(path, ext, exiftoolPath)
+		dt, ok, err := readAudioFileDate(ctx, path, ext, exiftoolPath)
+		if err != nil { // the kill stopped exiftool: no verdict on this file
+			return err
+		}
 		if !ok {
 			fmt.Printf("[AUDIO] No date tag: %s\n", filepath.Base(path))
 			stats.NoDate++
@@ -65,21 +72,22 @@ func SetAudioTimestamps(root string, cutoffDate time.Time, timer FileTimer, exif
 		stats.Updated++
 		return nil
 	})
-	return stats
+	return stats, err
 }
 
 // readAudioFileDate returns the embedded date for an audio file.
 // Non-MKA formats are read via go-taglib (supports WMA, FLAC, MP3, M4A, DSF, etc.).
-// MKA uses exiftool via stdin since TagLib doesn't support Matroska.
-func readAudioFileDate(path, ext, exiftoolPath string) (time.Time, bool) {
+// MKA uses exiftool via stdin since TagLib doesn't support Matroska. err is
+// the kill context's error once that stopped exiftool.
+func readAudioFileDate(ctx context.Context, path, ext, exiftoolPath string) (time.Time, bool, error) {
 	if ext != ".mka" {
 		tags, err := readAudioTags(path)
 		if err == nil && tags.Date != "" {
 			if dt, ok := parseAudioDate(tags.Date); ok {
-				return dt, true
+				return dt, true, nil
 			}
 		}
-		return time.Time{}, false
+		return time.Time{}, false, nil
 	}
 	for _, tagName := range []string{
 		"Matroska:DateTimeOriginal-en-US",
@@ -89,23 +97,26 @@ func readAudioFileDate(path, ext, exiftoolPath string) (time.Time, bool) {
 		"Date",
 		"Year",
 	} {
-		dt, ok := exiftoolReadTag(exiftoolPath, path, tagName)
+		dt, ok := exiftoolReadTag(ctx, exiftoolPath, path, tagName)
+		if err := killContext(ctx).Err(); err != nil {
+			return time.Time{}, false, err
+		}
 		if ok {
-			return dt, true
+			return dt, true, nil
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}, false, nil
 }
 
 // exiftoolReadTag runs exiftool on path for a single tag, piping the file via
 // stdin to avoid filename encoding issues on Windows.
-func exiftoolReadTag(exiftoolPath, path, tagName string) (time.Time, bool) {
+func exiftoolReadTag(ctx context.Context, exiftoolPath, path, tagName string) (time.Time, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return time.Time{}, false
 	}
 	defer f.Close()
-	cmd := exec.Command(exiftoolPath, "-s3", "-"+tagName, "-")
+	cmd := command(ctx, exiftoolPath, "-s3", "-"+tagName, "-")
 	cmd.Stdin = f
 	out, err := cmd.Output()
 	if err != nil {
