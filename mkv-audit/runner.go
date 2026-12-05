@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,14 +22,16 @@ const (
 )
 
 // MKVIdentifier reads track metadata from an MKV file.
+// ctx's kill context (see command) kills a read in progress.
 type MKVIdentifier interface {
-	Identify(filePath string) (*MKVInfo, error)
+	Identify(ctx context.Context, filePath string) (*MKVInfo, error)
 	// ReadTagDate returns the DATE_RECORDED Matroska tag value and true when
 	// present. Returns zero time and false when absent or unsupported.
-	ReadTagDate(filePath string) (time.Time, bool)
+	ReadTagDate(ctx context.Context, filePath string) (time.Time, bool)
 }
 
-// MKVEditor applies edits to an MKV file via mkvpropedit.
+// MKVEditor applies edits to an MKV file via mkvpropedit. It takes no ctx:
+// mkvpropedit edits the file in place, so it is never killed part-way.
 type MKVEditor interface {
 	Apply(filePath string, edits []string) error
 }
@@ -51,15 +55,18 @@ func newRealMKVRunner() (*realMKVRunner, error) {
 	return &realMKVRunner{mkvmerge: merge, mkvpropedit: prop, mkvextract: extract}, nil
 }
 
-func (r *realMKVRunner) ReadTagDate(filePath string) (time.Time, bool) {
+func (r *realMKVRunner) ReadTagDate(ctx context.Context, filePath string) (time.Time, bool) {
 	if r.mkvextract == "" {
 		return time.Time{}, false
 	}
-	return readTagDateFromMKA(r.mkvextract, filePath)
+	return readTagDateFromMKA(ctx, r.mkvextract, filePath)
 }
 
-func (r *realMKVRunner) Identify(filePath string) (*MKVInfo, error) {
-	out, err := exec.Command(r.mkvmerge, "--identify", "--identification-format", "json", filePath).Output()
+func (r *realMKVRunner) Identify(ctx context.Context, filePath string) (*MKVInfo, error) {
+	out, err := command(ctx, r.mkvmerge, "--identify", "--identification-format", "json", filePath).Output()
+	if err = commandErr(ctx, err); errors.Is(err, context.Canceled) {
+		return nil, err // killed: its partial output isn't worth parsing
+	}
 	if err != nil {
 		// mkvmerge exits non-zero on warnings; try parsing anyway.
 		if len(out) == 0 {
@@ -75,7 +82,8 @@ func (r *realMKVRunner) Identify(filePath string) (*MKVInfo, error) {
 
 func (r *realMKVRunner) Apply(filePath string, edits []string) error {
 	args := append([]string{filePath}, edits...)
-	cmd := exec.Command(r.mkvpropedit, args...)
+	// Background: no kill context, so an in-place edit always finishes.
+	cmd := command(context.Background(), r.mkvpropedit, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if len(out) > 0 {
@@ -115,21 +123,30 @@ func saveFailedCache(stateDir string, paths []string) error {
 	return writeStateJSON(stateDir, failedCacheFile, paths)
 }
 
-// unscannedFailures returns the entries of oldFails that a full scan of root
+// unscannedFailures returns the entries of oldFails that a scan of root
 // didn't retry: not in scanned, and outside root, inside a folder in
 // unreadable, or still on disk (e.g. skipped as older than the cutoff).
 func unscannedFailures(oldFails, scanned []string, root string, unreadable []string) []string {
-	seen := make(map[string]bool, len(scanned))
-	for _, p := range scanned {
+	var out []string
+	for _, p := range without(oldFails, scanned) {
+		_, err := os.Stat(p)
+		if !within(p, root) || slices.ContainsFunc(unreadable, func(dir string) bool { return within(p, dir) }) || !os.IsNotExist(err) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// without returns the entries of paths that aren't in drop, each path once.
+func without(paths, drop []string) []string {
+	seen := make(map[string]bool, len(drop)+len(paths))
+	for _, p := range drop {
 		seen[pathKey(p)] = true
 	}
 	var out []string
-	for _, p := range oldFails {
-		if seen[pathKey(p)] {
-			continue
-		}
-		_, err := os.Stat(p)
-		if !within(p, root) || slices.ContainsFunc(unreadable, func(dir string) bool { return within(p, dir) }) || !os.IsNotExist(err) {
+	for _, p := range paths {
+		if k := pathKey(p); !seen[k] {
+			seen[k] = true
 			out = append(out, p)
 		}
 	}
@@ -236,7 +253,7 @@ func groupsMovieFolders(libraryRoot, rel string, memo map[string]bool) bool {
 // and the user is prompted to accept it, enter a manual TMDB ID, or skip. An
 // ID whose origin TMDB returns is saved back to the sibling cache so future
 // runs (and mkv-tvshow / mkv-movie) can skip the search step.
-func fetchOrigins(filesToScan []string, libraryRoot, libType string, tmdb TMDBOriginClient, prompter Prompter) (origins map[string]OriginInfo, roots map[string]string) {
+func fetchOrigins(ctx context.Context, filesToScan []string, libraryRoot, libType string, tmdb TMDBOriginClient, prompter Prompter) (origins map[string]OriginInfo, roots map[string]string) {
 	origins = make(map[string]OriginInfo)
 	if tmdb == nil || libraryRoot == "" || (libType != "tv" && libType != "movie") {
 		return origins, nil
@@ -260,6 +277,9 @@ func fetchOrigins(filesToScan []string, libraryRoot, libType string, tmdb TMDBOr
 		dirFiles[dir] = append(dirFiles[dir], path)
 	}
 	for _, dir := range dirs {
+		if ctx.Err() != nil {
+			break
+		}
 		title, year := dirTitleYear(filepath.Base(dir))
 		if title == "" {
 			continue
@@ -279,7 +299,7 @@ func fetchOrigins(filesToScan []string, libraryRoot, libType string, tmdb TMDBOr
 		}
 		cached := len(ids) > 0
 		if !cached && !skipAll {
-			if id := resolveTMDBID(dir, title, year, libType, tmdb, prompter, &autoAll, &skipAll); id != "" {
+			if id := resolveTMDBID(ctx, dir, title, year, libType, tmdb, prompter, &autoAll, &skipAll); id != "" {
 				ids = []string{id}
 			}
 		}
@@ -293,9 +313,12 @@ func fetchOrigins(filesToScan []string, libraryRoot, libType string, tmdb TMDBOr
 				fmt.Printf("[TMDB]   %s: no original language from TMDB for id %s, trying id %s\n", dir, id, next)
 			}
 			id = next
-			if info, found, err = getOrigin(id); err != nil || found {
+			if info, found, err = getOrigin(ctx, id); err != nil || found {
 				break
 			}
+		}
+		if ctx.Err() != nil && !found {
+			break // the prompt, search or lookup was cut short
 		}
 		if err != nil {
 			fmt.Printf("[TMDB]   %s: %v\n", dir, err)
@@ -347,9 +370,10 @@ func fetchOrigins(filesToScan []string, libraryRoot, libType string, tmdb TMDBOr
 
 // resolveTMDBID searches TMDB for dir and prompts the user to confirm the top
 // result or enter a manual ID, and returns the confirmed ID.
-// Returns "" when the user skips or no prompter is available. When the
-// prompter fails (stdin closed), it sets skipAll, so no more are asked.
-func resolveTMDBID(dir, title, year, libType string, tmdb TMDBOriginClient, prompter Prompter, autoAll, skipAll *bool) string {
+// Returns "" when the user skips, no prompter is available or ctx is
+// cancelled. When the prompter fails (stdin closed), it sets skipAll, so no
+// more are asked.
+func resolveTMDBID(ctx context.Context, dir, title, year, libType string, tmdb TMDBOriginClient, prompter Prompter, autoAll, skipAll *bool) string {
 	if prompter == nil || *skipAll {
 		return ""
 	}
@@ -358,7 +382,10 @@ func resolveTMDBID(dir, title, year, libType string, tmdb TMDBOriginClient, prom
 
 	switch libType {
 	case "tv":
-		candidates, err := tmdb.SearchTV(title, year)
+		candidates, err := tmdb.SearchTV(ctx, title, year)
+		if ctx.Err() != nil {
+			return ""
+		}
 		if err != nil {
 			fmt.Printf("[TMDB]   %s: search error: %v\n", dir, err)
 			return ""
@@ -369,7 +396,10 @@ func resolveTMDBID(dir, title, year, libType string, tmdb TMDBOriginClient, prom
 			topYear = candidates[0].Year
 		}
 	case "movie":
-		candidates, err := tmdb.SearchMovie(title, year)
+		candidates, err := tmdb.SearchMovie(ctx, title, year)
+		if ctx.Err() != nil {
+			return ""
+		}
 		if err != nil {
 			fmt.Printf("[TMDB]   %s: search error: %v\n", dir, err)
 			return ""
@@ -390,6 +420,9 @@ func resolveTMDBID(dir, title, year, libType string, tmdb TMDBOriginClient, prom
 	}
 	for {
 		ans, err := prompter.Ask(prompt)
+		if ctx.Err() != nil {
+			return "" // not the blank answer that accepts the top result
+		}
 		if err != nil {
 			*skipAll = true
 			fmt.Printf("\n[TMDB]   no input (%v), so TMDB lookups are skipped for the rest of the run\n", err)
@@ -469,8 +502,9 @@ type trimCandidate struct {
 
 // retagOnlyAudio offers to set a file's only audio track to the original
 // language: language, plus language-ietf when the language has an IETF mapping.
-// Answering "a" sets *all so later files are retagged without asking.
-func retagOnlyAudio(tc trimCandidate, track Track, editor MKVEditor, prompter Prompter, all *bool, stats *Stats) {
+// Answering "a" sets *all so later files are retagged without asking. An
+// interrupt at the prompt retags nothing.
+func retagOnlyAudio(ctx context.Context, tc trimCandidate, track Track, editor MKVEditor, prompter Prompter, all *bool, stats *Stats) {
 	basename := filepath.Base(tc.path)
 	ietf, hasIETF := tc.ietfMap[tc.originLang]
 	if !*all {
@@ -480,6 +514,9 @@ func retagOnlyAudio(tc trimCandidate, track Track, editor MKVEditor, prompter Pr
 		}
 		ans, _ := prompter.Ask(fmt.Sprintf("[RETAG]  %s\n    audio track: %q → %s\n  Retag as the original language? (y/n/a=all): ",
 			basename, normalizeLanguage(track.Properties.Language), target))
+		if ctx.Err() != nil {
+			return
+		}
 		switch strings.ToLower(strings.TrimSpace(ans)) {
 		case "a":
 			*all = true
@@ -530,7 +567,13 @@ func applyLangFixes(tracks []Track, fixes []langFix) []Track {
 // skip track trimming entirely.
 // converter remuxes other video containers (see convertExts) to MKV before
 // processing; pass nil to process only .mkv and .mka files.
-func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKVEditor, prompter Prompter, tmdb TMDBOriginClient, remuxer MKVRemuxer, converter MKVConverter, cutoffDate time.Time) Stats {
+//
+// Once ctx is cancelled it starts no more conversions, lookups, files,
+// prompts or remuxes, and returns ctx's error; an edit or remux already
+// running is finished. Its kill context (see command) kills mkvmerge and
+// mkvextract, never mkvpropedit, and after the kill no edit starts. A file the
+// interrupt skipped is left unchanged rather than counted as failed.
+func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVIdentifier, editor MKVEditor, prompter Prompter, tmdb TMDBOriginClient, remuxer MKVRemuxer, converter MKVConverter, cutoffDate time.Time) (Stats, error) {
 	var stats Stats
 	var trimCandidates []trimCandidate
 	var langMismatches []langMismatchCandidate
@@ -550,8 +593,11 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 	fullScan := len(filesToScan) == 0
 	var unreadable []string
 	if fullScan {
-		// The callback never returns an error, so neither does WalkDir.
+		// The callback returns only ctx's error, which the run reports below.
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			if err != nil {
 				fmt.Printf("[WARN]   skipping unreadable %s: %v\n", path, err)
 				unreadable = append(unreadable, path)
@@ -580,8 +626,9 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 	// Convert other containers to MKV and scan the result in their place. An
 	// earlier failure on a source counts as retried even if it's skipped now.
 	attempted := filesToScan
+	var sources map[string]string
 	if converter != nil {
-		filesToScan = convertAll(filesToScan, converter, &stats)
+		filesToScan, sources = convertAll(ctx, filesToScan, converter, &stats)
 	}
 
 	// Pre-compute TMDB origin info sequentially before the concurrent phase.
@@ -591,7 +638,7 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 		libRoot = lib.Path
 		libType = lib.Type
 	}
-	origins, roots := fetchOrigins(filesToScan, libRoot, libType, tmdb, prompter)
+	origins, roots := fetchOrigins(ctx, filesToScan, libRoot, libType, tmdb, prompter)
 
 	// Per-title audio language preferences from mkv-tvshow / mkv-movie, so trim
 	// keeps the audio each Plex account actually watches.
@@ -605,12 +652,18 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 		var mu sync.Mutex
 		var wg sync.WaitGroup
 		for _, path := range filesToScan {
+			if ctx.Err() != nil {
+				break
+			}
 			wg.Add(1)
 			sem <- struct{}{}
 			go func(p string) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				info, err := ident.Identify(p)
+				if ctx.Err() != nil {
+					return
+				}
+				info, err := ident.Identify(ctx, p)
 				if err != nil {
 					return
 				}
@@ -641,6 +694,9 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 	if len(undCandidates) > 0 {
 		autoAll := false
 		for _, uc := range undCandidates {
+			if ctx.Err() != nil {
+				break
+			}
 			basename := filepath.Base(uc.path)
 			defaultIETF := uc.resolvedIETF["eng"]
 			if defaultIETF == "" {
@@ -649,6 +705,9 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 			ietfChoice := defaultIETF
 			if !autoAll {
 				ans, _ := prompter.Ask(fmt.Sprintf("[UND]    %s: audio track language is 'und'. Enter IETF language [%s]: ", basename, defaultIETF))
+				if ctx.Err() != nil {
+					break // not the blank answer that accepts the default
+				}
 				ans = strings.TrimSpace(ans)
 				switch {
 				case strings.EqualFold(ans, "a"):
@@ -685,13 +744,22 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 	sem := make(chan struct{}, runtime.NumCPU())
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	// finished lists the files the main pass got through. An interrupted run
+	// takes them off the failure list, unless a later phase didn't finish them.
+	var finished []string
 
 	for _, path := range filesToScan {
+		if ctx.Err() != nil {
+			break
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(p string) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
 
 			basename := filepath.Base(p)
 			var buf strings.Builder
@@ -704,9 +772,12 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 			ietfMap := resolveIETFMap(p, libRoot, lib, origin)
 			originLang := resolveOriginLang(p, libRoot, lib, origin)
 
-			info, err := ident.Identify(p)
+			info, err := ident.Identify(ctx, p)
 			var res AnalysisResult
-			if err != nil {
+			stopped := errors.Is(err, context.Canceled) // the read was killed
+			if stopped {
+				fmt.Fprintf(&buf, "[STOP]   %s: interrupted; left unchanged\n", basename)
+			} else if err != nil {
 				fmt.Fprintf(&buf, "[ERR]    %s: %v\n", basename, err)
 				local.Failed++
 				local.FailedPaths = append(local.FailedPaths, p)
@@ -773,7 +844,7 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 				// the container date header; append a fix edit when they differ.
 				var dateFix int
 				if !res.Failed && strings.EqualFold(filepath.Ext(basename), ".mka") {
-					if tagDate, ok := ident.ReadTagDate(p); ok {
+					if tagDate, ok := ident.ReadTagDate(ctx, p); ok {
 						needsFix := true
 						if info.Container.Properties.DateUTC != nil {
 							containerDate := time.Unix(int64(*info.Container.Properties.DateUTC), 0).UTC()
@@ -791,6 +862,11 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 					fmt.Fprintf(&buf, "[FAILED] %s: %s\n", basename, strings.Join(res.FailReasons, ", "))
 					local.Failed++
 					local.FailedPaths = append(local.FailedPaths, p)
+				} else if killContext(ctx).Err() != nil {
+					// After a second Ctrl+C, start no edit: a killed
+					// mkvextract may have hidden a date fix.
+					stopped = true
+					fmt.Fprintf(&buf, "[STOP]   %s: interrupted; left unchanged\n", basename)
 				} else if len(res.Edits) == 0 {
 					fmt.Fprintf(&buf, "[OK]     %s (no changes needed)\n", basename)
 				} else if err := editor.Apply(p, res.Edits); err != nil {
@@ -810,7 +886,12 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 			}
 
 			mu.Lock()
+			defer mu.Unlock()
 			fmt.Print(buf.String())
+			if stopped {
+				return
+			}
+			finished = append(finished, p)
 			stats.Scanned++
 			stats.Failed += local.Failed
 			stats.FailedPaths = append(stats.FailedPaths, local.FailedPaths...)
@@ -839,7 +920,6 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 					accountLangs: accountLangs.forFile(p, libRoot),
 				})
 			}
-			mu.Unlock()
 		}(path)
 	}
 
@@ -851,10 +931,20 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 	// whose language was just corrected here could be dropped as foreign).
 	appliedLangFixes := make(map[string][]langFix)
 
+	// The phases below stop at index langStop and trimStop on an interrupt.
+	// The files from there on, and any whose remux was killed, are unfinished
+	// and keep their earlier failures.
+	langStop, trimStop := len(langMismatches), len(trimCandidates)
+	var unfinished []string
+
 	// Sequential lang-mismatch fix phase: prompt per file, then apply.
 	if len(langMismatches) > 0 {
 		autoAll := false
-		for _, lm := range langMismatches {
+		for i, lm := range langMismatches {
+			if ctx.Err() != nil {
+				langStop = i
+				break
+			}
 			basename := filepath.Base(lm.path)
 			if !autoAll {
 				var lines []string
@@ -862,6 +952,10 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 					lines = append(lines, fmt.Sprintf("    %s track: %q → %s (%s)", f.trackType, f.currentLang, f.targetLang, f.targetIETF))
 				}
 				ans, _ := prompter.Ask(fmt.Sprintf("[LANGFIX] %s\n%s\n  Fix language? (y/n/a=all): ", basename, strings.Join(lines, "\n")))
+				if ctx.Err() != nil {
+					langStop = i
+					break
+				}
 				ans = strings.ToLower(strings.TrimSpace(ans))
 				switch ans {
 				case "a":
@@ -892,7 +986,11 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 	// Sequential trim phase: prompt per file, then remux.
 	if remuxer != nil {
 		autoAll, retagAll := false, false
-		for _, tc := range trimCandidates {
+		for i, tc := range trimCandidates {
+			if ctx.Err() != nil {
+				trimStop = i
+				break
+			}
 			// Reflect any lang fixes applied above so the plan doesn't drop a
 			// track whose language was just corrected on disk.
 			if fixes, ok := appliedLangFixes[tc.path]; ok {
@@ -911,7 +1009,11 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 			// With one audio track the tag is the likely mistake, so offer to
 			// fix it. With several it isn't clear which one to retag.
 			if len(plan.MismatchedAudio) == 1 {
-				retagOnlyAudio(tc, plan.MismatchedAudio[0], editor, prompter, &retagAll, &stats)
+				retagOnlyAudio(ctx, tc, plan.MismatchedAudio[0], editor, prompter, &retagAll, &stats)
+			}
+			if ctx.Err() != nil {
+				trimStop = i // interrupted at the retag prompt
+				break
 			}
 			if !plan.NeedsChange {
 				continue
@@ -919,6 +1021,10 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 			if !autoAll {
 				summary := TrimSummary(plan)
 				ans, _ := prompter.Ask(fmt.Sprintf("[TRIM]   %s\n%s  Proceed? (y/n/a=all): ", basename, summary))
+				if ctx.Err() != nil {
+					trimStop = i
+					break
+				}
 				ans = strings.ToLower(strings.TrimSpace(ans))
 				switch ans {
 				case "a":
@@ -931,7 +1037,10 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 				}
 			}
 			fmt.Printf("[TRIMMING] %s...\n", basename)
-			if err := remuxer.Remux(tc.path, plan, tc.info); err != nil {
+			if err := remuxer.Remux(ctx, tc.path, plan, tc.info); errors.Is(err, context.Canceled) {
+				fmt.Printf("[STOP]   %s: interrupted; left unchanged\n", basename)
+				unfinished = append(unfinished, tc.path)
+			} else if err != nil {
 				fmt.Printf("[ERR]    %s: remux: %v\n", basename, err)
 				stats.Failed++
 				stats.FailedPaths = append(stats.FailedPaths, tc.path)
@@ -943,11 +1052,28 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 	}
 
 	// Persist failure list and unknown codecs. Earlier failures a full scan
-	// didn't retry stay listed.
+	// didn't retry stay listed, as do those an interrupted run didn't finish:
+	// it may not have walked far enough to tell a gone file from an offline
+	// drive, so it keeps them all.
 	failed := stats.FailedPaths
-	if fullScan {
+	if ctx.Err() != nil {
+		for _, lm := range langMismatches[langStop:] {
+			unfinished = append(unfinished, lm.path)
+		}
+		for _, tc := range trimCandidates[trimStop:] {
+			unfinished = append(unfinished, tc.path)
+		}
+		done := without(finished, unfinished)
+		for _, p := range done {
+			if src, ok := sources[pathKey(p)]; ok {
+				done = append(done, src) // the run converted it, then finished the MKV
+			}
+		}
+		failed = slices.Concat(failed, without(oldFails, done))
+	} else if fullScan {
 		failed = slices.Concat(failed, unscannedFailures(oldFails, slices.Concat(attempted, filesToScan), root, unreadable))
 	}
+	failed = without(failed, nil) // a file can fail in more than one phase
 	if len(failed) > 0 {
 		if err := saveFailedCache(stateDir, failed); err != nil {
 			fmt.Printf("[WARN]   could not save %s: %v\n", filepath.Join(stateDir, failedCacheFile), err)
@@ -968,5 +1094,5 @@ func RunAll(root, stateDir string, lib *Library, ident MKVIdentifier, editor MKV
 		}
 	}
 
-	return stats
+	return stats, ctx.Err()
 }

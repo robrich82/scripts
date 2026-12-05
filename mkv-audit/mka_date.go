@@ -1,10 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/xml"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -25,7 +25,7 @@ type mkaTagsDoc struct {
 
 // readTagDateFromMKA extracts the DATE_RECORDED tag from an MKA (or MKV) file's
 // Matroska tags section using mkvextract. Returns the date and true on success.
-func readTagDateFromMKA(mkvextractPath, path string) (time.Time, bool) {
+func readTagDateFromMKA(ctx context.Context, mkvextractPath, path string) (time.Time, bool) {
 	tmp, err := os.CreateTemp("", "mkv-audit-tags-*.xml")
 	if err != nil {
 		return time.Time{}, false
@@ -33,7 +33,7 @@ func readTagDateFromMKA(mkvextractPath, path string) (time.Time, bool) {
 	tmp.Close()
 	defer os.Remove(tmp.Name())
 
-	cmd := exec.Command(mkvextractPath, path, "tags", tmp.Name())
+	cmd := command(ctx, mkvextractPath, path, "tags", tmp.Name())
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Run(); err != nil {

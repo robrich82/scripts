@@ -175,6 +175,8 @@ The tool scans recursively and prints a summary:
 Scanned: 120  Fixed: 14  Failed: 0  LangFixes: 9  FlagFixes: 8
 ```
 
+Ctrl+C stops before the next file or lookup, and at a prompt without acting on the answer, then prints the summary headed `INTERRUPTED` and exits 130. A file already read still gets the fixes that need no answer, and a conversion or trim in progress finishes. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge` or `mkvextract` in progress and starts no more edits; a conversion or trim it kills leaves the file as it was. `mkvpropedit` edits in place, so it is never killed. Files the interrupt skips aren't recorded as failures, and an earlier failure stays on the retry list unless the run got all the way through that file. From then on only Ctrl+C quits, at once, which can leave an `mkv-audit-*.tmp` beside the file being converted or trimmed.
+
 ### Dependencies
 
 - `mkvmerge` — reads track metadata; also used for container conversion and track trimming remux

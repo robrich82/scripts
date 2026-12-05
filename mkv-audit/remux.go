@@ -1,23 +1,25 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 // MKVRemuxer creates a new MKV file with a subset/reordering of tracks.
+// ctx's kill context (see command) kills mkvmerge; Remux then returns an error
+// matching context.Canceled and leaves the file as it was.
 type MKVRemuxer interface {
-	Remux(filePath string, plan *TrimPlan, info MKVInfo) error
+	Remux(ctx context.Context, filePath string, plan *TrimPlan, info MKVInfo) error
 }
 
 // Remux implements MKVRemuxer on realMKVRunner. It uses mkvmerge to produce a
 // new file containing only the tracks in plan.KeepAudio and plan.KeepSubs, in
 // the desired order, then atomically replaces the original file.
-func (r *realMKVRunner) Remux(filePath string, plan *TrimPlan, info MKVInfo) error {
+func (r *realMKVRunner) Remux(ctx context.Context, filePath string, plan *TrimPlan, info MKVInfo) error {
 	// Use a short-named temp file in the same directory so rename works across
 	// the same drive, but the path stays within MAX_PATH even for long filenames.
 	tmpFile, err := os.CreateTemp(filepath.Dir(filePath), "mkv-audit-*.tmp")
@@ -72,9 +74,9 @@ func (r *realMKVRunner) Remux(filePath string, plan *TrimPlan, info MKVInfo) err
 
 	args = append(args, filePath)
 
-	if out, err := exec.Command(r.mkvmerge, args...).CombinedOutput(); err != nil {
+	if out, err := command(ctx, r.mkvmerge, args...).CombinedOutput(); err != nil {
 		os.Remove(tmpPath)
-		return fmt.Errorf("mkvmerge: %w\n%s", err, out)
+		return fmt.Errorf("mkvmerge: %w\n%s", commandErr(ctx, err), out)
 	}
 
 	// Atomic-ish replacement. Windows does not support rename-over-existing,

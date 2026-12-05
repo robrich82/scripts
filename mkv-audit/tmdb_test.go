@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"os"
@@ -39,13 +40,13 @@ func TestHTTPTMDBOriginClient_NotFoundIsNoMatch(t *testing.T) {
 	}{http.StatusNotFound, `{"status_code":34,"status_message":"The resource you requested could not be found."}`}
 	c := stubClient(stubTMDB{"/3/movie/5": notFound, "/3/tv/5": notFound})
 
-	for name, get := range map[string]func(string) (OriginInfo, bool, error){
+	for name, get := range map[string]func(context.Context, string) (OriginInfo, bool, error){
 		"movie": c.GetMovieOriginByID, "tv": c.GetTVOriginByID,
 	} {
-		if _, found, err := get("5"); found || err != nil {
+		if _, found, err := get(t.Context(), "5"); found || err != nil {
 			t.Errorf("%s 404: found = %v, err = %v; want not found and no error", name, found, err)
 		}
-		if _, _, err := get("6"); err == nil || !strings.Contains(err.Error(), "status") {
+		if _, _, err := get(t.Context(), "6"); err == nil || !strings.Contains(err.Error(), "status") {
 			t.Errorf("%s 500: err = %v; want the status as an error", name, err)
 		}
 	}
@@ -62,7 +63,7 @@ func TestFetchOrigins_HTTPNotFoundFallsBack(t *testing.T) {
 	})
 
 	out := captureStdout(t, func() {
-		if origins, _ := fetchOrigins(paths, root, "movie", c, noPrompter{t}); origins["Amelie (2001)"] != (OriginInfo{OrigLang: "fr", OriginCountry: "FR"}) {
+		if origins, _ := fetchOrigins(t.Context(), paths, root, "movie", c, noPrompter{t}); origins["Amelie (2001)"] != (OriginInfo{OrigLang: "fr", OriginCountry: "FR"}) {
 			t.Errorf("origins = %v; want fr-FR from ID 194", origins)
 		}
 	})

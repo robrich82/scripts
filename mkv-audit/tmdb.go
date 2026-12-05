@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,13 +55,13 @@ type MovieSearchCandidate struct {
 type TMDBOriginClient interface {
 	// GetTVOriginByID fetches origin info directly via a known TMDB show ID,
 	// skipping the search step.
-	GetTVOriginByID(id string) (OriginInfo, bool, error)
+	GetTVOriginByID(ctx context.Context, id string) (OriginInfo, bool, error)
 	// GetMovieOriginByID fetches origin info directly via a known TMDB movie ID.
-	GetMovieOriginByID(id string) (OriginInfo, bool, error)
+	GetMovieOriginByID(ctx context.Context, id string) (OriginInfo, bool, error)
 	// SearchTV returns candidate TV shows matching title+year, ordered by relevance.
-	SearchTV(title, year string) ([]TVSearchCandidate, error)
+	SearchTV(ctx context.Context, title, year string) ([]TVSearchCandidate, error)
 	// SearchMovie returns candidate movies matching title+year, ordered by relevance.
-	SearchMovie(title, year string) ([]MovieSearchCandidate, error)
+	SearchMovie(ctx context.Context, title, year string) ([]MovieSearchCandidate, error)
 }
 
 // httpTMDBOriginClient is the production TMDBOriginClient.
@@ -76,8 +77,12 @@ func newHTTPTMDBOriginClient(apiKey string) *httpTMDBOriginClient {
 // getTMDB performs a GET and rejects non-2xx responses. TMDB returns a JSON
 // error body (e.g. invalid api_key, rate-limit) that would otherwise decode
 // into an empty struct and be indistinguishable from "no result found".
-func (c *httpTMDBOriginClient) getTMDB(u string) (*http.Response, error) {
-	resp, err := c.client.Get(u)
+func (c *httpTMDBOriginClient) getTMDB(ctx context.Context, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, redactAPIKey(err)
+	}
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, redactAPIKey(err)
 	}
@@ -107,9 +112,9 @@ func isTMDBNotFound(err error) bool {
 
 // GetTVOriginByID fetches origin data from /tv/{id} using a known TMDB show ID.
 // An ID TMDB doesn't have (404) is not found rather than an error.
-func (c *httpTMDBOriginClient) GetTVOriginByID(id string) (OriginInfo, bool, error) {
+func (c *httpTMDBOriginClient) GetTVOriginByID(ctx context.Context, id string) (OriginInfo, bool, error) {
 	detURL := fmt.Sprintf("%s/tv/%s?api_key=%s", tmdbOriginBase, id, url.QueryEscape(c.apiKey))
-	resp, err := c.getTMDB(detURL)
+	resp, err := c.getTMDB(ctx, detURL)
 	if isTMDBNotFound(err) {
 		return OriginInfo{}, false, nil
 	}
@@ -137,9 +142,9 @@ func (c *httpTMDBOriginClient) GetTVOriginByID(id string) (OriginInfo, bool, err
 
 // GetMovieOriginByID fetches origin data from /movie/{id} using a known TMDB
 // movie ID. An ID TMDB doesn't have (404) is not found rather than an error.
-func (c *httpTMDBOriginClient) GetMovieOriginByID(id string) (OriginInfo, bool, error) {
+func (c *httpTMDBOriginClient) GetMovieOriginByID(ctx context.Context, id string) (OriginInfo, bool, error) {
 	detURL := fmt.Sprintf("%s/movie/%s?api_key=%s", tmdbOriginBase, id, url.QueryEscape(c.apiKey))
-	detResp, err := c.getTMDB(detURL)
+	detResp, err := c.getTMDB(ctx, detURL)
 	if isTMDBNotFound(err) {
 		return OriginInfo{}, false, nil
 	}
@@ -168,12 +173,12 @@ func (c *httpTMDBOriginClient) GetMovieOriginByID(id string) (OriginInfo, bool, 
 }
 
 // SearchTV returns TMDB TV show candidates for the given title and optional year.
-func (c *httpTMDBOriginClient) SearchTV(title, year string) ([]TVSearchCandidate, error) {
+func (c *httpTMDBOriginClient) SearchTV(ctx context.Context, title, year string) ([]TVSearchCandidate, error) {
 	params := url.Values{"api_key": {c.apiKey}, "query": {title}, "include_adult": {"true"}}
 	if year != "" {
 		params.Set("first_air_date_year", year)
 	}
-	resp, err := c.getTMDB(tmdbOriginBase + "/search/tv?" + params.Encode())
+	resp, err := c.getTMDB(ctx, tmdbOriginBase+"/search/tv?"+params.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -200,12 +205,12 @@ func (c *httpTMDBOriginClient) SearchTV(title, year string) ([]TVSearchCandidate
 }
 
 // SearchMovie returns TMDB movie candidates for the given title and optional year.
-func (c *httpTMDBOriginClient) SearchMovie(title, year string) ([]MovieSearchCandidate, error) {
+func (c *httpTMDBOriginClient) SearchMovie(ctx context.Context, title, year string) ([]MovieSearchCandidate, error) {
 	params := url.Values{"api_key": {c.apiKey}, "query": {title}, "include_adult": {"true"}}
 	if year != "" {
 		params.Set("year", year)
 	}
-	resp, err := c.getTMDB(tmdbOriginBase + "/search/movie?" + params.Encode())
+	resp, err := c.getTMDB(ctx, tmdbOriginBase+"/search/movie?"+params.Encode())
 	if err != nil {
 		return nil, err
 	}
