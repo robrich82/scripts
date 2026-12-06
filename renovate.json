@@ -5,7 +5,14 @@
   ],
   "automerge": true,
   "platformAutomerge": false,
-  "postUpdateOptions": ["gomodTidy"],
+  "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
+  "osvVulnerabilityAlerts": true,
+  "lockFileMaintenance": {
+    "description": "Only mise.lock: Renovate has no lock file maintenance for go.sum.",
+    "enabled": true,
+    "automerge": true,
+    "schedule": ["before 6am on monday"]
+  },
   "minimumReleaseAge": "1 day",
   "vulnerabilityAlerts": {
     "description": "Renovate defaults this to null, so security-fix PRs would skip the wait.",
@@ -44,6 +51,7 @@
       "matchManagers": ["gomod"],
       "matchDepTypes": ["indirect"],
       "enabled": true,
+    "automerge": true,
       "groupName": "Go indirect dependencies"
     },
     {
