@@ -38,7 +38,7 @@ func runTagged(t *testing.T, tagger *fakeTagger, timer *fakeFileTimer) (TagOutco
 	p.tagger = tagger
 	p.timer = timer
 	var tags TagOutcome
-	out := captureStdout(t, func() { p.Run(); tags = p.Tags() })
+	out := captureStdout(t, func() { p.Run(t.Context()); tags = p.Tags() })
 	return tags, out, filepath.Join(dir, outcomeVideo)
 }
 
@@ -140,7 +140,7 @@ func TestRun_TagOutcome_DateHeader(t *testing.T) {
 			if tt.timer != nil {
 				p.timer = tt.timer
 			}
-			out := captureStdout(t, func() { p.Run() })
+			out := captureStdout(t, func() { p.Run(t.Context()) })
 			tags := p.Tags()
 
 			if tags.Copied != tt.wantCopied {
@@ -180,7 +180,7 @@ func TestRun_TagOutcome_Renamed_RecordsNewPath(t *testing.T) {
 			p.tagger = &fakeTagger{err: tt.copyErr, date: headerDate}
 			p.timer = &fakeFileTimer{}
 			var stats Stats
-			captureStdout(t, func() { stats, _, _ = p.Run() })
+			captureStdout(t, func() { stats, _, _ = p.Run(t.Context()) })
 			if stats.Renamed != 1 {
 				t.Fatalf("Renamed = %d, want 1", stats.Renamed)
 			}
@@ -207,7 +207,7 @@ func TestRun_TagOutcome_Accumulates(t *testing.T) {
 	p := NewProcessor(dir, "", &fakePrompter{})
 	p.tagger = &fakeTagger{date: headerDate}
 	p.timer = &failOnTimer{fail: "Artist - Bad - Bad-video.mkv"}
-	captureStdout(t, func() { p.Run() })
+	captureStdout(t, func() { p.Run(t.Context()) })
 
 	tags := p.Tags()
 	want := []string{filepath.Join(dir, "Artist - Bad - Bad-video.mkv") + " (failed: mtime)"}
@@ -237,7 +237,7 @@ func TestRun_TagOutcome_NonMKV_NotTagged(t *testing.T) {
 			p := NewProcessor(dir, "", &fakePrompter{})
 			p.tagger = tagger
 			p.timer = timer
-			captureStdout(t, func() { p.Run() })
+			captureStdout(t, func() { p.Run(t.Context()) })
 
 			if len(tagger.calls) != 0 {
 				t.Errorf("CopyTagsToMKV called %v for a non-MKV video", tagger.calls)
@@ -254,7 +254,7 @@ func TestRun_TagOutcome_NonMKV_NotTagged(t *testing.T) {
 
 func TestPrintRunSummary_IncludesTagOutcome(t *testing.T) {
 	out := captureStdout(t, func() {
-		printRunSummary(Stats{SkippedOld: 2}, []string{`C:\m\skipped.mkv`}, nil,
+		printRunSummary(false, Stats{SkippedOld: 2}, []string{`C:\m\skipped.mkv`}, nil,
 			TagOutcome{Copied: 1, Failed: []string{`C:\m\b.mkv (failed: tags)`}})
 	})
 	want := []string{
@@ -289,6 +289,11 @@ func TestPrintTagSummary(t *testing.T) {
 			TagOutcome{Copied: 1, Failed: []string{`C:\m\a.mkv (failed: tags)`, `C:\m\b.mkv (failed: mtime)`}},
 			[]string{"--- TAGGING FAILURES (2) ---", `C:\m\a.mkv (failed: tags)`, `C:\m\b.mkv (failed: mtime)`, "Tags: 1 copied, 2 failed"},
 		},
+		{
+			"only stopped",
+			TagOutcome{Stopped: []string{`C:\m\a.mkv (stopped: timestamps)`}},
+			[]string{"--- TAGGING INTERRUPTED (1) ---", `C:\m\a.mkv (stopped: timestamps)`, "Tags: 0 copied, 0 failed, 1 stopped"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -300,6 +305,9 @@ func TestPrintTagSummary(t *testing.T) {
 				if !strings.Contains(out, w) {
 					t.Errorf("output missing %q:\n%s", w, out)
 				}
+			}
+			if len(tt.tags.Stopped) == 0 && strings.Contains(out, "stopped") {
+				t.Errorf("output mentions stopped with nothing stopped:\n%s", out)
 			}
 		})
 	}

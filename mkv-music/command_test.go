@@ -1,0 +1,184 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	// helperEnv names the helperModes entry a child started by these tests runs.
+	helperEnv = "MKVMUSIC_TEST_HELPER"
+	// readyEnv names a file the helper creates once ready, for a child whose
+	// stdout the test can't read.
+	readyEnv = "MKVMUSIC_TEST_READY"
+)
+
+// helperModes are the children the command tests start: the test binary run
+// with helperEnv set, which TestMain hands to the mode instead of the tests.
+// Those startHelper runs say "ready" first.
+var helperModes = map[string]func(){
+	// sleep sleeps for a minute or until killed.
+	"sleep": func() { ready(); time.Sleep(time.Minute) },
+	// ready says it is ready and ends.
+	"ready": ready,
+	// slow-edit is a tool that answers reads at once but takes a second over
+	// an mkvpropedit edit (--tags), saying ready as that starts.
+	"slow-edit": func() {
+		if slices.Contains(os.Args, "--tags") {
+			ready()
+			time.Sleep(time.Second)
+		}
+	},
+}
+
+// ready prints "ready", and creates the file readyEnv names, if any.
+func ready() {
+	fmt.Println("ready")
+	if path := os.Getenv(readyEnv); path != "" {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "write ready file:", err)
+			os.Exit(1)
+		}
+	}
+}
+
+func TestMain(m *testing.M) {
+	if mode := os.Getenv(helperEnv); mode != "" {
+		helper, ok := helperModes[mode]
+		if !ok {
+			fmt.Fprintln(os.Stderr, "unknown helper mode", mode)
+			os.Exit(2)
+		}
+		helper()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// startHelper runs the helper mode through command and waits for it to say
+// "ready", returning its stdout and a channel that gets commandErr's verdict
+// once it ends. Cleanup kills it, so a failed test leaves nothing running, and
+// logs its stderr if the test failed.
+func startHelper(ctx context.Context, t *testing.T, kill func(), mode string) (*bufio.Reader, <-chan error) {
+	t.Helper()
+	cmd := command(ctx, os.Args[0])
+	cmd.Env = append(os.Environ(), helperEnv+"="+mode)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	result := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		result <- commandErr(ctx, cmd.Run())
+		w.Close() // EOF for a reader still waiting on a helper that never spoke
+		close(finished)
+	}()
+	t.Cleanup(func() {
+		kill()
+		<-finished
+		r.Close()
+		if t.Failed() && stderr.Len() > 0 {
+			t.Logf("helper stderr:\n%s", stderr.String())
+		}
+	})
+	out := bufio.NewReader(r)
+	if line := readLine(t, out); line != "ready" {
+		t.Fatalf("helper said %q, want ready", line)
+	}
+	return out, result
+}
+
+// readLine reads one line from the helper, failing the test on EOF.
+func readLine(t *testing.T, r *bufio.Reader) string {
+	t.Helper()
+	line, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatalf("helper said %q, then %v", line, err)
+	}
+	return strings.TrimSpace(line)
+}
+
+// wantKilled waits for startHelper's verdict, which must be the kill.
+func wantKilled(t *testing.T, result <-chan error) {
+	t.Helper()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("commandErr = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("child still running after the kill")
+	}
+}
+
+// wantRunning fails the test if the helper ends within a short wait.
+func wantRunning(t *testing.T, result <-chan error) {
+	t.Helper()
+	select {
+	case err := <-result:
+		t.Fatalf("child ended after the first interrupt: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// Without an interrupt context, command's processes are never killed.
+func TestKillContext_DefaultNeverCancels(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := killContext(ctx).Err(); err != nil {
+		t.Errorf("killContext of a cancelled plain context: %v", err)
+	}
+}
+
+// commandErr reports a failure as the kill only once the kill context, not
+// ctx, is cancelled, and never turns a success into an error.
+func TestCommandErr(t *testing.T) {
+	failed := errors.New("exit status 1")
+	cases := []struct {
+		name       string
+		stop, kill bool
+		in, want   error
+	}{
+		{"running", false, false, failed, failed},
+		{"stopped", true, false, failed, failed},
+		{"killed", true, true, failed, context.Canceled},
+		{"killed but succeeded", true, true, nil, nil},
+	}
+	for _, tc := range cases {
+		ctx, stop, kill := newInterruptContext()
+		if tc.stop {
+			stop()
+		}
+		if tc.kill {
+			kill()
+		}
+		if got := commandErr(ctx, tc.in); !errors.Is(got, tc.want) || (tc.want == nil) != (got == nil) {
+			t.Errorf("%s: commandErr = %v, want %v", tc.name, got, tc.want)
+		}
+		stop()
+		kill()
+	}
+}
+
+// A child outlives the first interrupt and is killed by the second, which
+// commandErr reports as the interrupt.
+func TestCommand_SecondInterruptKillsChild(t *testing.T) {
+	ctx, stop, kill := newInterruptContext()
+	_, result := startHelper(ctx, t, kill, "sleep")
+
+	stop()
+	wantRunning(t, result)
+	kill()
+	wantKilled(t, result)
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -63,7 +64,8 @@ func main() {
 	plexURL := os.Getenv("PLEX_URL")
 	plexToken := os.Getenv("PLEX_TOKEN")
 
-	prompter := newStdinPrompter()
+	ctx := interruptContext()
+	prompter := newPrompter(ctx, os.Stdin, os.Stdout)
 	processor := NewProcessor(root, ignoreFile, prompter)
 	processor.timer = &win32FileTimer{}
 	if plexURL != "" && plexToken != "" {
@@ -90,26 +92,55 @@ func main() {
 	}
 	fmt.Printf("--- Scanning and Matching in: %s ---\n\n", root)
 
-	stats, skippedVideos, unmatchedVideos := processor.Run()
+	stats, skippedVideos, unmatchedVideos := processor.Run(ctx)
 
-	// Audio timestamp pass: set OS file timestamps from embedded date tags.
 	exiftoolPath, exiftoolErr := exec.LookPath("exiftool")
-	if exiftoolErr != nil {
-		fmt.Fprintln(os.Stderr, "Warning: exiftool not found in PATH — audio timestamp sync disabled")
-	} else {
-		fmt.Printf("\n--- Syncing audio file timestamps in: %s ---\n\n", root)
-		aStats := SetAudioTimestamps(root, cutoff, &win32FileTimer{}, exiftoolPath)
-		fmt.Printf("\nAudio timestamps: %d updated, %d no date, %d failed, %d skipped (old)\n",
-			aStats.Updated, aStats.NoDate, aStats.Failed, aStats.SkippedOld)
-	}
+	syncAudio(ctx, root, cutoff, &win32FileTimer{}, exiftoolPath, exiftoolErr)
 
-	printRunSummary(stats, skippedVideos, unmatchedVideos, processor.Tags())
+	os.Exit(finish(ctx, stats, skippedVideos, unmatchedVideos, processor.Tags()))
+}
+
+// syncAudio runs the audio timestamp pass, which sets OS file timestamps from
+// embedded date tags. It skips the pass, saying why, when the run was
+// interrupted first or exiftool is unavailable.
+func syncAudio(ctx context.Context, root string, cutoff time.Time, timer FileTimer, exiftoolPath string, exiftoolErr error) {
+	switch {
+	case ctx.Err() != nil:
+		fmt.Println("\nAudio timestamp sync skipped (interrupted)")
+	case exiftoolErr != nil:
+		fmt.Fprintf(os.Stderr, "Warning: audio timestamp sync disabled: %v\n", exiftoolErr)
+	default:
+		fmt.Printf("\n--- Syncing audio file timestamps in: %s ---\n\n", root)
+		aStats, err := SetAudioTimestamps(ctx, root, cutoff, timer, exiftoolPath)
+		interrupted := ""
+		if err != nil {
+			interrupted = " (interrupted)"
+		}
+		fmt.Printf("\nAudio timestamps%s: %d updated, %d no date, %d failed, %d skipped (old)\n",
+			interrupted, aStats.Updated, aStats.NoDate, aStats.Failed, aStats.SkippedOld)
+	}
+}
+
+// finish prints the run summary and returns the exit code: 130 once ctx is
+// cancelled.
+func finish(ctx context.Context, stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome) int {
+	interrupted := ctx.Err() != nil
+	printRunSummary(interrupted, stats, skippedVideos, unmatchedVideos, tags)
+	if interrupted {
+		return 130
+	}
+	return 0
 }
 
 // printRunSummary prints the end-of-run report: unmatched and skipped videos,
-// old files skipped, and the tagging outcome.
-func printRunSummary(stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome) {
-	fmt.Println("\n--- Scan Complete ---")
+// old files skipped, and the tagging outcome. An interrupted run is headed
+// INTERRUPTED, and never claims that nothing was skipped.
+func printRunSummary(interrupted bool, stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome) {
+	if interrupted {
+		fmt.Println("\n--- INTERRUPTED ---")
+	} else {
+		fmt.Println("\n--- Scan Complete ---")
+	}
 	if len(unmatchedVideos) > 0 {
 		fmt.Printf("\n--- UNMATCHED MUSIC VIDEOS (%d) ---\n", len(unmatchedVideos))
 		for _, path := range unmatchedVideos {
@@ -122,7 +153,7 @@ func printRunSummary(stats Stats, skippedVideos, unmatchedVideos []string, tags 
 			fmt.Println(path)
 		}
 	}
-	if len(unmatchedVideos) == 0 && len(skippedVideos) == 0 {
+	if len(unmatchedVideos) == 0 && len(skippedVideos) == 0 && !interrupted {
 		fmt.Println("\nNo music videos were skipped or unmatched.")
 	}
 	if stats.SkippedOld > 0 {

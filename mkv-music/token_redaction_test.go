@@ -26,11 +26,11 @@ func TestPlexClient_SendsTokenInHeader(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, secretToken)
-	_, _ = c.FindArtistByTitle("Artist")
-	if err := c.RefreshMetadata("77"); err != nil {
+	_, _ = c.FindArtistByTitle(t.Context(), "Artist")
+	if err := c.RefreshMetadata(t.Context(), "77"); err != nil {
 		t.Errorf("RefreshMetadata: %v", err)
 	}
-	if err := c.AnalyzeMedia("77"); err != nil {
+	if err := c.AnalyzeMedia(t.Context(), "77"); err != nil {
 		t.Errorf("AnalyzeMedia: %v", err)
 	}
 	if requests < 3 {
@@ -43,8 +43,8 @@ func TestPlexClient_TransportErrorOmitsToken(t *testing.T) {
 	srv.Close() // requests now fail in the transport with a *url.Error
 
 	c := newHTTPPlexClient(srv.URL, secretToken)
-	_, getErr := c.FindArtistByTitle("Artist")
-	for _, err := range []error{getErr, c.AnalyzeMedia("77")} {
+	_, getErr := c.FindArtistByTitle(t.Context(), "Artist")
+	for _, err := range []error{getErr, c.AnalyzeMedia(t.Context(), "77")} {
 		if err == nil {
 			t.Fatal("expected a connection error")
 		}
@@ -77,7 +77,7 @@ func TestPlexClient_RedirectToOtherHostDropsToken(t *testing.T) {
 	}))
 	t.Cleanup(plex.Close)
 
-	_, _ = newHTTPPlexClient(plex.URL, secretToken).FindArtistByTitle("Artist")
+	_, _ = newHTTPPlexClient(plex.URL, secretToken).FindArtistByTitle(t.Context(), "Artist")
 	if len(sameHostTokens) == 0 || sameHostTokens[0] != secretToken {
 		t.Errorf("same-host redirect tokens = %q, want %q kept", sameHostTokens, secretToken)
 	}
