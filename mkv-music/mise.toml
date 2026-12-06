@@ -1,0 +1,5 @@
+# Each module is a monorepo config root (see the root mise.toml).
+[deps.go]
+
+[task_config]
+includes = ["../tasks/module.toml"]

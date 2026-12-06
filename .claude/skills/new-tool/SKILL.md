@@ -7,11 +7,12 @@ argument-hint: <name> <one-line purpose>
 
 Arguments: `$ARGUMENTS`. The first word is the new tool's name — written `<name>` below — and the rest is its one-line purpose. If either is missing, ask for it before starting.
 
-The mise tasks and CI find modules by their `go.mod`, so none of them need editing. Everything below does.
+The root mise tasks and CI find modules by their `go.mod`, so none of them need editing. Everything below does.
 
 ## 1. Module
 
 - Create `<name>/go.mod` with `module <name>` and the same `go` line as the other modules. Copy the line from `cbz-fix/go.mod`; don't type a version.
+- Copy `cbz-fix/mise.toml` to `<name>/mise.toml`, and add `"<name>"` to `[monorepo].config_roots` in the root `mise.toml`, alphabetically. Without them `mise deps --monorepo` skips the module, and the module-level tasks are missing.
 - Write `<name>/main.go` in `package main`, following CLAUDE.md's *Common shape of each tool*. That means flags parsed in `main.go`, one-shot modes that return early, and every side effect behind an interface so tests can substitute fakes. If the tool keeps config, cache or state, put it in the app dir the way `mkv-movie/appdir.go` does.
 - Add tests in the same piece of work, using `t.TempDir()` for the filesystem. Read an existing module's tests for the patterns first.
 
