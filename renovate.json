@@ -11,6 +11,7 @@
     "description": "Renovate defaults this to null, so security-fix PRs would skip the wait.",
     "minimumReleaseAge": "1 day"
   },
+  "prConcurrentLimit": 20,
   "customManagers": [
     {
       "customType": "regex",
