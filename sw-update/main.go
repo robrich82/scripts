@@ -3,7 +3,10 @@ package main
 //go:generate go-winres make
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -41,12 +44,14 @@ func main() {
 
 	var err error
 	switch cmd {
+	// Only these commands catch Ctrl+C: the others finish at once or, like
+	// add, read stdin with no way to stop, and save nothing until the end.
 	case "check":
-		err = cmdCheck(args)
+		err = cmdCheck(interruptContext(), args)
 	case "list":
 		err = cmdList(args)
 	case "install", "update":
-		err = cmdInstall(args)
+		err = cmdInstall(interruptContext(), args)
 	case "add":
 		err = cmdAdd(args)
 	case "remove":
@@ -66,8 +71,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	os.Exit(exitCode(os.Stderr, err))
+}
+
+// exitCode reports err on w and returns the exit code for it: 130 for an
+// interrupt.
+func exitCode(w io.Writer, err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, context.Canceled):
+		fmt.Fprintln(w, "\nInterrupted.")
+		return 130
+	default:
+		fmt.Fprintf(w, "Error: %v\n", err)
+		return 1
 	}
 }

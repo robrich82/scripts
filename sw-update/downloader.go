@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -40,7 +41,7 @@ var retryBackoff = 3 * time.Second
 // downloadAsset downloads a single asset to destDir and returns the local path.
 // referer is the page the asset was found on; sites that only serve downloads
 // to visitors of their own pages need it.
-func downloadAsset(asset Asset, destDir, referer string) (string, error) {
+func downloadAsset(ctx context.Context, asset Asset, destDir, referer string) (string, error) {
 	if err := checkAssetName(asset.Name); err != nil {
 		return "", err
 	}
@@ -62,10 +63,14 @@ func downloadAsset(asset Asset, destDir, referer string) (string, error) {
 		if attempt > 1 {
 			delay := time.Duration(attempt-1) * retryBackoff
 			fmt.Printf("  Attempt %d failed (%v); retrying in %s...\n", attempt-1, lastErr, delay)
-			time.Sleep(delay)
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(delay):
+			}
 		}
 
-		err := fetchToFile(client, asset.URL, referer, destPath, asset.SHA256)
+		err := fetchToFile(ctx, client, asset.URL, referer, destPath, asset.SHA256)
 		if err == nil {
 			if asset.SHA256 != "" {
 				fmt.Println("  SHA-256 verified")
@@ -111,10 +116,10 @@ const maxInterstitialHops = 3
 // against wantSHA256 when that is set. An HTML page served in place of a
 // non-HTML asset (SourceForge's /download links) is followed through its meta
 // refresh; one without a refresh is an htmlPageError.
-func fetchToFile(client *http.Client, rawURL, referer, destPath, wantSHA256 string) error {
+func fetchToFile(ctx context.Context, client *http.Client, rawURL, referer, destPath, wantSHA256 string) error {
 	pageURL := rawURL
 	for hop := 0; ; hop++ {
-		resp, err := getDownload(client, pageURL, referer)
+		resp, err := getDownload(ctx, client, pageURL, referer)
 		if err != nil {
 			return err
 		}
@@ -143,8 +148,8 @@ func fetchToFile(client *http.Client, rawURL, referer, destPath, wantSHA256 stri
 
 // getDownload issues a GET with the download headers; on a 200 the caller
 // closes the body, any other status is an httpStatusError.
-func getDownload(client *http.Client, rawURL, referer string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+func getDownload(ctx context.Context, client *http.Client, rawURL, referer string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -311,8 +316,11 @@ func (e *httpStatusError) Error() string {
 
 // isRetryable reports whether err is worth another attempt: transport trouble,
 // or a status that tends to be transient (rate limiting, bot-protection blips,
-// server errors). A 404 or a 401 will not fix itself.
+// server errors). A 404 or a 401 will not fix itself, nor will an interrupt.
 func isRetryable(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
 	var page *htmlPageError
 	var insecure *insecureURLError
 	var mismatch *sha256MismatchError
@@ -360,7 +368,8 @@ func runOrOpen(path, password string) error {
 	}
 }
 
-// openExplorer opens a folder in Windows Explorer.
+// openExplorer opens a folder in Windows Explorer, which is left running:
+// no interrupt ends it.
 func openExplorer(path string) error {
-	return exec.Command("explorer", path).Start()
+	return exec.CommandContext(context.Background(), "explorer", path).Start()
 }

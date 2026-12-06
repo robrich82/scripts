@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,7 +32,7 @@ type CheckResult struct {
 
 // Checker checks for the latest upstream version of an app.
 type Checker interface {
-	Check(app App) (*CheckResult, error)
+	Check(ctx context.Context, app App) (*CheckResult, error)
 }
 
 // checkTransport carries checker requests; nil means http.DefaultTransport.
@@ -51,24 +52,24 @@ type checkerDispatch struct {
 	client *http.Client
 }
 
-func (d *checkerDispatch) Check(app App) (*CheckResult, error) {
+func (d *checkerDispatch) Check(ctx context.Context, app App) (*CheckResult, error) {
 	var result *CheckResult
 	var err error
 	switch app.Checker.Type {
 	case "github":
-		result, err = (&githubChecker{client: d.client}).check(app)
+		result, err = (&githubChecker{client: d.client}).check(ctx, app)
 	case "html":
 		if err := requireHTTPS(app.Checker.URL, app.Checker.AssetPage); err != nil {
 			return nil, err
 		}
-		result, err = (&htmlChecker{client: d.client}).check(app)
+		result, err = (&htmlChecker{client: d.client}).check(ctx, app)
 	case "http-header":
 		if err := requireHTTPS(app.Checker.URL); err != nil {
 			return nil, err
 		}
-		result, err = (&headerChecker{client: d.client}).check(app)
+		result, err = (&headerChecker{client: d.client}).check(ctx, app)
 	case "sourceforge":
-		result, err = (&sfChecker{client: d.client}).check(app)
+		result, err = (&sfChecker{client: d.client}).check(ctx, app)
 	case "":
 		return nil, fmt.Errorf("no checker type configured for %q", app.Name)
 	default:
@@ -187,9 +188,9 @@ func (a ghAsset) asset() Asset {
 	return out
 }
 
-func (g *githubChecker) check(app App) (*CheckResult, error) {
+func (g *githubChecker) check(ctx context.Context, app App) (*CheckResult, error) {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/releases", app.Checker.Repo)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -394,12 +395,12 @@ type headerChecker struct {
 	client *http.Client
 }
 
-func (h *headerChecker) check(app App) (*CheckResult, error) {
+func (h *headerChecker) check(ctx context.Context, app App) (*CheckResult, error) {
 	if app.Checker.URL == "" {
 		return nil, fmt.Errorf("http-header checker requires url")
 	}
 
-	req, err := http.NewRequest(http.MethodHead, app.Checker.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, app.Checker.URL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +437,7 @@ func (h *headerChecker) check(app App) (*CheckResult, error) {
 	return &CheckResult{Version: val}, nil
 }
 
-func (h *htmlChecker) check(app App) (*CheckResult, error) {
+func (h *htmlChecker) check(ctx context.Context, app App) (*CheckResult, error) {
 	if app.Checker.URL == "" {
 		return nil, fmt.Errorf("html checker requires url")
 	}
@@ -444,7 +445,7 @@ func (h *htmlChecker) check(app App) (*CheckResult, error) {
 		return nil, fmt.Errorf("html checker requires version_regex (not configured yet)")
 	}
 
-	body, err := h.fetch(app.Checker.URL)
+	body, err := h.fetch(ctx, app.Checker.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +482,7 @@ func (h *htmlChecker) check(app App) (*CheckResult, error) {
 	if assetPage == "" {
 		assetPage = app.Checker.URL
 	} else if len(app.Checker.AssetPatterns) > 0 {
-		assetBody, err = h.fetch(assetPage)
+		assetBody, err = h.fetch(ctx, assetPage)
 		if err != nil {
 			return nil, err
 		}
@@ -493,8 +494,8 @@ func (h *htmlChecker) check(app App) (*CheckResult, error) {
 }
 
 // fetch GETs pageURL and returns its body.
-func (h *htmlChecker) fetch(pageURL string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, pageURL, nil)
+func (h *htmlChecker) fetch(ctx context.Context, pageURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
 	if err != nil {
 		return nil, err
 	}

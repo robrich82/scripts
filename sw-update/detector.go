@@ -1,8 +1,9 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -11,7 +12,7 @@ import (
 
 // LocalDetector detects the locally installed version of an app.
 type LocalDetector interface {
-	InstalledVersion(app App) (string, error)
+	InstalledVersion(ctx context.Context, app App) (string, error)
 }
 
 // NewDetector returns a LocalDetector that dispatches based on app.Local.Type.
@@ -21,19 +22,19 @@ func NewDetector() LocalDetector {
 
 type detectorDispatch struct{}
 
-func (d *detectorDispatch) InstalledVersion(app App) (string, error) {
+func (d *detectorDispatch) InstalledVersion(ctx context.Context, app App) (string, error) {
 	var ver string
 	var err error
 	switch app.Local.Type {
 	case "", "none":
 		return "", nil
 	case "exe":
-		ver, err = detectViaExe(app.Local)
+		ver, err = detectViaExe(ctx, app.Local)
 	case "file-version":
 		if app.Local.Path == "" {
 			return "", fmt.Errorf("file-version detector requires path")
 		}
-		ver, err = detectFileVersion(app.Local.Path, app.Local.VersionField)
+		ver, err = detectFileVersion(ctx, app.Local.Path, app.Local.VersionField)
 		if err == nil && app.Local.VersionRegex != "" {
 			ver, err = applyVersionRegex(ver, app.Local.VersionRegex)
 		}
@@ -122,15 +123,18 @@ func detectViaFilename(cfg LocalConfig) (string, error) {
 	return strings.TrimSpace(m[0]), nil
 }
 
-func detectViaExe(cfg LocalConfig) (string, error) {
+func detectViaExe(ctx context.Context, cfg LocalConfig) (string, error) {
 	if cfg.Path == "" {
 		return "", fmt.Errorf("exe detector requires path")
 	}
 	if cfg.VersionRegex == "" {
 		return "", fmt.Errorf("exe detector requires version_regex")
 	}
-	cmd := exec.Command(cfg.Path, cfg.Args...)
-	out, err := cmd.CombinedOutput()
+	out, err := command(ctx, cfg.Path, cfg.Args...).CombinedOutput()
+	// Output cut short by the kill could still match version_regex.
+	if err = commandErr(ctx, err); errors.Is(err, context.Canceled) {
+		return "", err
+	}
 	if err != nil && len(out) == 0 {
 		return "", fmt.Errorf("exec %s: %w", cfg.Path, err)
 	}

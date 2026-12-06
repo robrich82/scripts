@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,7 +21,7 @@ func TestDownloadAssetSendsUserAgentAndReferer(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	path, err := downloadAsset(Asset{Name: "a.zip", URL: srv.URL + "/a.zip"}, dir, srv.URL+"/page.html")
+	path, err := downloadAsset(t.Context(), Asset{Name: "a.zip", URL: srv.URL + "/a.zip"}, dir, srv.URL+"/page.html")
 	if err != nil {
 		t.Fatalf("downloadAsset: %v", err)
 	}
@@ -54,7 +55,7 @@ func TestDownloadAssetRetriesTransientStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := downloadAsset(Asset{Name: "a.zip", URL: srv.URL}, t.TempDir(), ""); err != nil {
+	if _, err := downloadAsset(t.Context(), Asset{Name: "a.zip", URL: srv.URL}, t.TempDir(), ""); err != nil {
 		t.Fatalf("downloadAsset: %v", err)
 	}
 	if calls != 2 {
@@ -70,7 +71,7 @@ func TestDownloadAssetGivesUpOnPermanentStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := downloadAsset(Asset{Name: "a.zip", URL: srv.URL}, t.TempDir(), "")
+	_, err := downloadAsset(t.Context(), Asset{Name: "a.zip", URL: srv.URL}, t.TempDir(), "")
 	if err == nil {
 		t.Fatal("expected an error for a 404")
 	}
@@ -101,7 +102,7 @@ func TestDownloadAssetFollowsMetaRefreshInterstitial(t *testing.T) {
 	srv := newDownloadServer(t, mux)
 	defer srv.Close()
 
-	path, err := downloadAsset(Asset{Name: "a.zip", URL: srv.URL + "/files/a.zip/download"}, t.TempDir(), "")
+	path, err := downloadAsset(t.Context(), Asset{Name: "a.zip", URL: srv.URL + "/files/a.zip/download"}, t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("downloadAsset: %v", err)
 	}
@@ -123,7 +124,7 @@ func TestDownloadAssetRejectsHTMLPageWithoutRefresh(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	_, err := downloadAsset(Asset{Name: "a.zip", URL: srv.URL}, dir, "")
+	_, err := downloadAsset(t.Context(), Asset{Name: "a.zip", URL: srv.URL}, dir, "")
 	if _, ok := errors.AsType[*htmlPageError](err); !ok {
 		t.Fatalf("err = %v, want an htmlPageError", err)
 	}
@@ -142,7 +143,7 @@ func TestDownloadAssetSavesBinaryMislabelledAsHTML(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	path, err := downloadAsset(Asset{Name: "a.zip", URL: srv.URL}, t.TempDir(), "")
+	path, err := downloadAsset(t.Context(), Asset{Name: "a.zip", URL: srv.URL}, t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("downloadAsset: %v", err)
 	}
@@ -161,7 +162,7 @@ func TestDownloadAssetGivesUpOnRefreshLoop(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	_, err := downloadAsset(Asset{Name: "a.zip", URL: srv.URL + "/start"}, dir, "")
+	_, err := downloadAsset(t.Context(), Asset{Name: "a.zip", URL: srv.URL + "/start"}, dir, "")
 	var page *htmlPageError
 	if !errors.As(err, &page) || page.Hops != 3 {
 		t.Fatalf("err = %v, want an htmlPageError after 3 hops", err)
@@ -187,7 +188,7 @@ func TestDownloadAssetSavesHTMLAssetVerbatim(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	path, err := downloadAsset(Asset{Name: "notes.HTM", URL: srv.URL}, t.TempDir(), "")
+	path, err := downloadAsset(t.Context(), Asset{Name: "notes.HTM", URL: srv.URL}, t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("downloadAsset: %v", err)
 	}
@@ -210,7 +211,7 @@ func TestDownloadAssetInterstitialRefererAcrossHosts(t *testing.T) {
 	}))
 	defer page.Close()
 
-	if _, err := downloadAsset(Asset{Name: "a.zip", URL: page.URL + "/download"}, t.TempDir(), ""); err != nil {
+	if _, err := downloadAsset(t.Context(), Asset{Name: "a.zip", URL: page.URL + "/download"}, t.TempDir(), ""); err != nil {
 		t.Fatalf("downloadAsset: %v", err)
 	}
 	if want := mirror.URL + "/"; fileReferer != want {
@@ -294,6 +295,7 @@ func TestIsRetryable(t *testing.T) {
 		{&httpStatusError{StatusCode: http.StatusNotFound}, false},
 		{&httpStatusError{StatusCode: http.StatusUnauthorized}, false},
 		{errors.New("connection reset"), true},
+		{fmt.Errorf("Get %q: %w", "https://x/a.zip", context.Canceled), false},
 	}
 	for _, tt := range tests {
 		if got := isRetryable(tt.err); got != tt.want {

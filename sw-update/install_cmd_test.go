@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"net/http"
@@ -79,7 +78,7 @@ func runInstall(t *testing.T, answers string) (string, error) {
 		b, _ := io.ReadAll(r)
 		out <- string(b)
 	}()
-	installErr := cmdInstall([]string{"app"})
+	installErr := cmdInstall(t.Context(), []string{"app"})
 	w.Close()
 	return <-out, installErr
 }
@@ -316,9 +315,9 @@ func TestConfirm(t *testing.T) {
 		{"", true, false},  // end of input
 		{"y", false, true}, // last line without a newline
 	} {
-		got := confirm(bufio.NewReader(strings.NewReader(tc.input)), "Q?", tc.def)
-		if got != tc.want {
-			t.Errorf("confirm(%q, def %v) = %v, want %v", tc.input, tc.def, got, tc.want)
+		got, err := confirm(t.Context(), newPrompter(t.Context(), strings.NewReader(tc.input), io.Discard), "Q?", tc.def)
+		if got != tc.want || err != nil {
+			t.Errorf("confirm(%q, def %v) = %v, %v; want %v", tc.input, tc.def, got, err, tc.want)
 		}
 	}
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -10,15 +12,18 @@ import (
 )
 
 type checkEntry struct {
-	app       App
-	state     *AppState
-	result    *CheckResult
-	err       error
-	detectErr error
-	hasUpdate bool
+	app         App
+	state       *AppState
+	result      *CheckResult
+	err         error
+	detectErr   error
+	hasUpdate   bool
+	interrupted bool // not checked: never started, or cut short by the interrupt
 }
 
-func cmdCheck(args []string) error {
+// cmdCheck checks apps and reports what has an update. After an interrupt it
+// saves and reports the apps it finished and returns ctx's error.
+func cmdCheck(ctx context.Context, args []string) error {
 	verbose := false
 	var filtered []string
 	for _, a := range args {
@@ -72,8 +77,6 @@ func cmdCheck(args []string) error {
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second, Transport: checkTransport}
-	checker := NewChecker(client)
-	detector := NewDetector()
 
 	// Pre-populate state entries so goroutines each have their own pointer.
 	entries := make([]checkEntry, len(apps))
@@ -82,61 +85,20 @@ func cmdCheck(args []string) error {
 		entries[i].state = state.Get(a.Name)
 	}
 
-	sem := make(chan struct{}, runtime.NumCPU())
-	var wg sync.WaitGroup
-
 	fmt.Printf("Checking %d app(s)...\n", len(apps))
-
-	for i := range entries {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(idx int) {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			e := &entries[idx]
-			result, checkErr := checker.Check(e.app)
-			installed, detectErr := detector.InstalledVersion(e.app)
-
-			e.result = result
-			e.err = checkErr
-			e.detectErr = detectErr
-			switch {
-			case e.app.Local.Type == "" || e.app.Local.Type == "none":
-				// No local detector: clear any stale installed_version so a
-				// prior detection (or an earlier detector config) can't shadow
-				// last_seen_version in KnownVersion.
-				e.state.InstalledVersion = ""
-			case installed != "":
-				e.state.InstalledVersion = installed
-			}
-			if result != nil {
-				e.state.LatestVersion = result.Version
-				e.state.LastChecked = time.Now()
-				known := e.state.KnownVersion()
-				switch {
-				case known == "":
-					e.hasUpdate = true
-				case e.app.Checker.VersionCompare == "hash":
-					e.hasUpdate = !HashPrefixMatch(result.Version, known)
-				default:
-					e.hasUpdate = CompareVersions(result.Version, known) > 0
-				}
-			}
-		}(i)
-	}
-
-	wg.Wait()
+	checkApps(ctx, entries, NewChecker(client), NewDetector())
 
 	if err := SaveState(state); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to save state: %v\n", err)
 	}
 
-	var updates, upToDate, errors []checkEntry
+	var updates, upToDate, failed, notChecked []checkEntry
 	for _, e := range entries {
 		switch {
+		case e.interrupted:
+			notChecked = append(notChecked, e)
 		case e.err != nil:
-			errors = append(errors, e)
+			failed = append(failed, e)
 		case e.hasUpdate:
 			updates = append(updates, e)
 		default:
@@ -173,9 +135,9 @@ func cmdCheck(args []string) error {
 		}
 	}
 
-	if len(errors) > 0 {
-		fmt.Printf("\n=== ERRORS (%d) ===\n", len(errors))
-		for _, e := range errors {
+	if len(failed) > 0 {
+		fmt.Printf("\n=== ERRORS (%d) ===\n", len(failed))
+		for _, e := range failed {
 			fmt.Printf("  [ERR]  %-*s  %v\n", nameWidth, e.app.Name, e.err)
 		}
 	}
@@ -197,5 +159,79 @@ func cmdCheck(args []string) error {
 		}
 	}
 
-	return nil
+	if len(notChecked) > 0 {
+		fmt.Printf("\n=== NOT CHECKED (%d, interrupted) ===\n", len(notChecked))
+		for _, e := range notChecked {
+			fmt.Printf("  [STOP] %s\n", e.app.Name)
+		}
+	}
+
+	return ctx.Err()
+}
+
+// checkApps checks entries, NumCPU at a time. Once ctx is cancelled no more
+// start, and an entry whose check or detection the interrupt ended is marked
+// interrupted with its state untouched, like those never started.
+func checkApps(ctx context.Context, entries []checkEntry, checker Checker, detector LocalDetector) {
+	sem := make(chan struct{}, runtime.NumCPU())
+	var wg sync.WaitGroup
+	for i := range entries {
+		sem <- struct{}{}
+		if ctx.Err() != nil {
+			for j := i; j < len(entries); j++ {
+				entries[j].interrupted = true
+			}
+			break
+		}
+		wg.Add(1)
+		go func(e *checkEntry) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			checkApp(ctx, e, checker, detector)
+		}(&entries[i])
+	}
+	wg.Wait()
+}
+
+// checkApp checks e's app and detects its installed version, recording both
+// in e.state. Only the interrupt's own error marks e interrupted: a check that
+// really failed as Ctrl+C came is still reported, and a detection under way
+// when Ctrl+C came runs on, unless the second one kills it.
+func checkApp(ctx context.Context, e *checkEntry, checker Checker, detector LocalDetector) {
+	result, checkErr := checker.Check(ctx, e.app)
+	if errors.Is(checkErr, context.Canceled) {
+		e.interrupted = true
+		return
+	}
+	installed, detectErr := detector.InstalledVersion(ctx, e.app)
+	if errors.Is(detectErr, context.Canceled) {
+		e.interrupted = true
+		return
+	}
+
+	e.result = result
+	e.err = checkErr
+	e.detectErr = detectErr
+	switch {
+	case e.app.Local.Type == "" || e.app.Local.Type == "none":
+		// No local detector: clear any stale installed_version so a
+		// prior detection (or an earlier detector config) can't shadow
+		// last_seen_version in KnownVersion.
+		e.state.InstalledVersion = ""
+	case installed != "":
+		e.state.InstalledVersion = installed
+	}
+	if result != nil {
+		e.state.LatestVersion = result.Version
+		e.state.LastChecked = time.Now()
+		known := e.state.KnownVersion()
+		switch {
+		case known == "":
+			e.hasUpdate = true
+		case e.app.Checker.VersionCompare == "hash":
+			e.hasUpdate = !HashPrefixMatch(result.Version, known)
+		default:
+			e.hasUpdate = CompareVersions(result.Version, known) > 0
+		}
+	}
 }

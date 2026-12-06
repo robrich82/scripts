@@ -276,7 +276,7 @@ func TestGithubChecker(t *testing.T) {
 	}
 
 	checker := &githubChecker{client: clientFor(srv)}
-	result, err := checker.check(app)
+	result, err := checker.check(t.Context(), app)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -295,7 +295,7 @@ func TestGithubChecker(t *testing.T) {
 			}
 		}))
 		defer srv2.Close()
-		r, err := (&githubChecker{client: clientFor(srv2)}).check(app)
+		r, err := (&githubChecker{client: clientFor(srv2)}).check(t.Context(), app)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,7 +315,7 @@ func TestGithubChecker(t *testing.T) {
 			}
 		}))
 		defer srv2.Close()
-		r, err := (&githubChecker{client: clientFor(srv2)}).check(app)
+		r, err := (&githubChecker{client: clientFor(srv2)}).check(t.Context(), app)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -344,7 +344,7 @@ func TestGithubChecker(t *testing.T) {
 				RequireAsset:  true,
 			},
 		}
-		r, err := (&githubChecker{client: clientFor(srv2)}).check(appWithAsset)
+		r, err := (&githubChecker{client: clientFor(srv2)}).check(t.Context(), appWithAsset)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -377,7 +377,7 @@ func TestGithubChecker(t *testing.T) {
 				VersionRegex:  `hakuneko-electron-v([0-9.]+)-win32-x64\.zip`,
 			},
 		}
-		r, err := (&githubChecker{client: clientFor(srv2)}).check(appAsset)
+		r, err := (&githubChecker{client: clientFor(srv2)}).check(t.Context(), appAsset)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -393,7 +393,7 @@ func TestGithubChecker(t *testing.T) {
 			}
 		}))
 		defer srv2.Close()
-		_, err := (&githubChecker{client: clientFor(srv2)}).check(app)
+		_, err := (&githubChecker{client: clientFor(srv2)}).check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error for empty releases")
 		}
@@ -404,7 +404,7 @@ func TestGithubChecker(t *testing.T) {
 			http.Error(w, "rate limited", http.StatusForbidden)
 		}))
 		defer srv2.Close()
-		_, err := (&githubChecker{client: clientFor(srv2)}).check(app)
+		_, err := (&githubChecker{client: clientFor(srv2)}).check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error for non-200 response")
 		}
@@ -434,7 +434,7 @@ func TestHTMLChecker(t *testing.T) {
 	}
 
 	checker := &htmlChecker{client: srv.Client()}
-	result, err := checker.check(app)
+	result, err := checker.check(t.Context(), app)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestHTMLChecker(t *testing.T) {
 	t.Run("asset_patterns extracts links", func(t *testing.T) {
 		appWithAssets := app
 		appWithAssets.Checker.AssetPatterns = []string{"*.exe"}
-		r, err := checker.check(appWithAssets)
+		r, err := checker.check(t.Context(), appWithAssets)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -475,7 +475,7 @@ func TestHTMLChecker(t *testing.T) {
 				AssetPatterns: []string{"tool-release-full.7z"},
 			},
 		}
-		r, err := (&htmlChecker{client: verSrv.Client()}).check(split)
+		r, err := (&htmlChecker{client: verSrv.Client()}).check(t.Context(), split)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -491,7 +491,7 @@ func TestHTMLChecker(t *testing.T) {
 	t.Run("requires url", func(t *testing.T) {
 		bad := app
 		bad.Checker.URL = ""
-		_, err := checker.check(bad)
+		_, err := checker.check(t.Context(), bad)
 		if err == nil {
 			t.Error("expected error for missing url")
 		}
@@ -500,7 +500,7 @@ func TestHTMLChecker(t *testing.T) {
 	t.Run("requires version_regex", func(t *testing.T) {
 		bad := app
 		bad.Checker.VersionRegex = ""
-		_, err := checker.check(bad)
+		_, err := checker.check(t.Context(), bad)
 		if err == nil {
 			t.Error("expected error for missing version_regex")
 		}
@@ -509,7 +509,7 @@ func TestHTMLChecker(t *testing.T) {
 	t.Run("no match returns error", func(t *testing.T) {
 		bad := app
 		bad.Checker.VersionRegex = `NOMATCH-\d+`
-		_, err := checker.check(bad)
+		_, err := checker.check(t.Context(), bad)
 		if err == nil {
 			t.Error("expected error when regex doesn't match")
 		}
@@ -523,7 +523,7 @@ func TestHTMLChecker(t *testing.T) {
 
 		down := app
 		down.Checker.URL = errSrv.URL + "/"
-		_, err := (&htmlChecker{client: errSrv.Client()}).check(down)
+		_, err := (&htmlChecker{client: errSrv.Client()}).check(t.Context(), down)
 		if err == nil {
 			t.Fatal("expected error for HTTP 525")
 		}
@@ -549,7 +549,7 @@ func TestHeaderChecker(t *testing.T) {
 				URL:  srv.URL + "/resource",
 			},
 		}
-		result, err := (&headerChecker{client: srv.Client()}).check(app)
+		result, err := (&headerChecker{client: srv.Client()}).check(t.Context(), app)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -572,7 +572,7 @@ func TestHeaderChecker(t *testing.T) {
 				Header: "X-App-Version",
 			},
 		}
-		result, err := (&headerChecker{client: srv.Client()}).check(app)
+		result, err := (&headerChecker{client: srv.Client()}).check(t.Context(), app)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -589,7 +589,7 @@ func TestHeaderChecker(t *testing.T) {
 			Name:    "testapp",
 			Checker: CheckerConfig{Type: "http-header", URL: srv.URL + "/resource"},
 		}
-		_, err := (&headerChecker{client: srv.Client()}).check(app)
+		_, err := (&headerChecker{client: srv.Client()}).check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error for missing Last-Modified header")
 		}
@@ -597,7 +597,7 @@ func TestHeaderChecker(t *testing.T) {
 
 	t.Run("requires url", func(t *testing.T) {
 		app := App{Name: "testapp", Checker: CheckerConfig{Type: "http-header"}}
-		_, err := (&headerChecker{client: http.DefaultClient}).check(app)
+		_, err := (&headerChecker{client: http.DefaultClient}).check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error for missing url")
 		}
@@ -612,7 +612,7 @@ func TestHeaderChecker(t *testing.T) {
 			Name:    "testapp",
 			Checker: CheckerConfig{Type: "http-header", URL: srv.URL + "/resource"},
 		}
-		_, err := (&headerChecker{client: srv.Client()}).check(app)
+		_, err := (&headerChecker{client: srv.Client()}).check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error for 404 response")
 		}
@@ -624,7 +624,7 @@ func TestHeaderChecker(t *testing.T) {
 func TestCheckerDispatch(t *testing.T) {
 	t.Run("unknown type returns error", func(t *testing.T) {
 		app := App{Name: "x", Checker: CheckerConfig{Type: "bogus"}}
-		_, err := NewChecker(http.DefaultClient).Check(app)
+		_, err := NewChecker(http.DefaultClient).Check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error for unknown checker type")
 		}
@@ -632,7 +632,7 @@ func TestCheckerDispatch(t *testing.T) {
 
 	t.Run("empty type returns error", func(t *testing.T) {
 		app := App{Name: "x", Checker: CheckerConfig{Type: ""}}
-		_, err := NewChecker(http.DefaultClient).Check(app)
+		_, err := NewChecker(http.DefaultClient).Check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error for empty checker type")
 		}
