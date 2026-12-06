@@ -50,6 +50,9 @@ func install(ctx context.Context, name string, p Prompter) error {
 	if err != nil {
 		return fmt.Errorf("check %s: %w", name, err)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	fmt.Printf("Latest version: %s\n", result.Version)
 
 	if len(result.Assets) == 0 {
@@ -101,6 +104,9 @@ func install(ctx context.Context, name string, p Prompter) error {
 		switch {
 		case errors.Is(err, context.Canceled):
 			stopped = append(stopped, asset.Name)
+			if part := filepath.Join(destDir, asset.Name) + ".part"; fileErr(part) == nil {
+				fmt.Fprintf(os.Stderr, "  Could not delete the partial download %s\n", part)
+			}
 		case err != nil:
 			fmt.Fprintf(os.Stderr, "  Error downloading %s: %v\n", asset.Name, err)
 			failed = append(failed, asset.Name)
@@ -122,14 +128,16 @@ func install(ctx context.Context, name string, p Prompter) error {
 	if len(failed) > 0 {
 		fmt.Printf("\nNot downloaded: %s\n", strings.Join(failed, ", "))
 	}
-	run, err := confirm(ctx, p, "Run/open downloaded file(s)?", true)
-	if err != nil {
-		return err
-	}
-	var openFailed []string
+	// From here an interrupt skips the remaining steps but still reaches the
+	// failure report at the end: run and mark are false once confirm fails.
+	run, _ := confirm(ctx, p, "Run/open downloaded file(s)?", true)
+	var openFailed, notOpened []string
 	if run {
-		for _, path := range downloaded {
+		for i, path := range downloaded {
 			if ctx.Err() != nil {
+				for _, rest := range downloaded[i:] {
+					notOpened = append(notOpened, filepath.Base(rest))
+				}
 				break
 			}
 			if err := launch(path, app.ArchivePassword); err != nil {
@@ -140,14 +148,10 @@ func install(ctx context.Context, name string, p Prompter) error {
 	}
 
 	var markErr error
-	if app.Local.Type == "" || app.Local.Type == "none" {
+	if (app.Local.Type == "" || app.Local.Type == "none") && ctx.Err() == nil {
 		// After a failed download or run/extract, default to not marking it installed.
 		ok := len(failed) == 0 && len(openFailed) == 0
-		mark, err := confirm(ctx, p, "Mark version as installed/seen?", ok)
-		if err != nil {
-			return err
-		}
-		if mark {
+		if mark, _ := confirm(ctx, p, "Mark version as installed/seen?", ok); mark {
 			if err := markInstalled(name, result.Version); err != nil {
 				markErr = fmt.Errorf("could not mark %q as version %s: %w", name, result.Version, err)
 			} else {
@@ -168,8 +172,10 @@ func install(ctx context.Context, name string, p Prompter) error {
 	}
 	err = errors.Join(downloadErr, openErr, markErr)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		// An interrupt while launching stops the rest; main reports only the
-		// interrupt, so report the failures here.
+		// main reports only the interrupt, so report the rest here.
+		if len(notOpened) > 0 {
+			fmt.Printf("\nNot run or opened: %s\n", strings.Join(notOpened, ", "))
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		}
@@ -245,7 +251,7 @@ func runUpdate(ctx context.Context, name string, app *App, p Prompter) error {
 			return fmt.Errorf("update command failed: %w", err)
 		}
 		fmt.Println("\nUpdate started in an elevated window.")
-		return nil
+		return ctx.Err()
 	}
 
 	// The update command owns the terminal, so it gets Ctrl+C itself: it is
@@ -253,6 +259,11 @@ func runUpdate(ctx context.Context, name string, app *App, p Prompter) error {
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), command, args...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := cmd.Run(); err != nil {
+		// The same Ctrl+C can end the command before it reaches sw-update.
+		select {
+		case <-ctx.Done():
+		case <-time.After(eofGrace):
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			fmt.Fprintf(os.Stderr, "\nUpdate command failed: %v\n", err)
 			return ctxErr
@@ -261,6 +272,12 @@ func runUpdate(ctx context.Context, name string, app *App, p Prompter) error {
 	}
 	fmt.Println("\nUpdate command finished.")
 	return ctx.Err()
+}
+
+// fileErr is the error from stat'ing path: nil when it exists.
+func fileErr(path string) error {
+	_, err := os.Stat(path)
+	return err
 }
 
 // buildUpdateInvocation resolves the command and args to execute, routing

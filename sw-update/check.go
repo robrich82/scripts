@@ -170,8 +170,9 @@ func cmdCheck(ctx context.Context, args []string) error {
 }
 
 // checkApps checks entries, NumCPU at a time. Once ctx is cancelled no more
-// start, and an entry whose check or detection the interrupt ended is marked
-// interrupted with its state untouched, like those never started.
+// start, and an entry whose check the interrupt ended, or whose detection the
+// kill ended, is marked interrupted with its state untouched, like those never
+// started.
 func checkApps(ctx context.Context, entries []checkEntry, checker Checker, detector LocalDetector) {
 	sem := make(chan struct{}, runtime.NumCPU())
 	var wg sync.WaitGroup
@@ -195,8 +196,9 @@ func checkApps(ctx context.Context, entries []checkEntry, checker Checker, detec
 
 // checkApp checks e's app and detects its installed version, recording both
 // in e.state. Only the interrupt's own error marks e interrupted: a check that
-// really failed as Ctrl+C came is still reported, and a detection under way
-// when Ctrl+C came runs on, unless the second one kills it.
+// really failed as Ctrl+C came is still reported (even if the detection is
+// then killed), and a detection under way when Ctrl+C came runs on, unless
+// the second one kills it.
 func checkApp(ctx context.Context, e *checkEntry, checker Checker, detector LocalDetector) {
 	result, checkErr := checker.Check(ctx, e.app)
 	if errors.Is(checkErr, context.Canceled) {
@@ -205,7 +207,8 @@ func checkApp(ctx context.Context, e *checkEntry, checker Checker, detector Loca
 	}
 	installed, detectErr := detector.InstalledVersion(ctx, e.app)
 	if errors.Is(detectErr, context.Canceled) {
-		e.interrupted = true
+		e.err = checkErr
+		e.interrupted = checkErr == nil
 		return
 	}
 

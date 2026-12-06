@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -156,6 +158,16 @@ func TestCheckApps_InterruptOutcomes(t *testing.T) {
 			wantInterrupted: true,
 			wantState:       AppState{InstalledVersion: "0.9"},
 		},
+		{
+			name:  "check failed, then detector killed",
+			check: func(func()) (*CheckResult, error) { return nil, errors.New("HTTP 404") },
+			detect: func(stop func()) (string, error) {
+				stop()
+				return "", fmt.Errorf("exec tool: %w", context.Canceled)
+			},
+			wantErr:   true,
+			wantState: AppState{InstalledVersion: "0.9"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -264,26 +276,42 @@ func captureOutput(t *testing.T, fn func() error) (string, error) {
 	return <-out, fnErr
 }
 
-// A check the interrupt ends over real HTTP is listed as not checked, its
-// state stays as it was, and cmdCheck returns the interrupt.
+// Over real HTTP, an interrupt lets cmdCheck save and report the apps it
+// finished, report a real failure as an error, list the app it cut short as
+// not checked with its state as it was, and return the interrupt.
 func TestCmdCheck_Interrupt(t *testing.T) {
 	ctx, stop, kill := newInterruptContext()
 	defer kill()
-	srv := newDownloadServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		stop()
-		<-r.Context().Done()
+	okServed, badServed := make(chan struct{}), make(chan struct{})
+	srv := newDownloadServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			defer close(okServed)
+			fmt.Fprint(w, "version 2")
+		case "/bad":
+			defer close(badServed)
+			http.NotFound(w, r)
+		default:
+			<-okServed
+			<-badServed
+			time.Sleep(500 * time.Millisecond) // for the client to finish with them
+			stop()
+			<-r.Context().Done()
+		}
 	}))
 	prev := checkTransport
 	checkTransport = srv.Client().Transport
 	t.Cleanup(func() { checkTransport = prev })
-	configEnv(t, App{
-		Name:    "app",
-		Enabled: true,
-		Checker: CheckerConfig{Type: "html", URL: srv.URL + "/", VersionRegex: `version (\d+)`},
-		Local:   LocalConfig{Type: "none"},
-	})
-	state := State{"app": {InstalledVersion: "0.9"}}
-	if err := SaveState(state); err != nil {
+	app := func(name string) App {
+		return App{
+			Name:    name,
+			Enabled: true,
+			Checker: CheckerConfig{Type: "html", URL: srv.URL + "/" + name, VersionRegex: `version (\d+)`},
+			Local:   LocalConfig{Type: "none"},
+		}
+	}
+	configEnv(t, app("ok"), app("bad"), app("stop"))
+	if err := SaveState(State{"stop": {InstalledVersion: "0.9"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -292,18 +320,23 @@ func TestCmdCheck_Interrupt(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("cmdCheck = %v, want context.Canceled", err)
 	}
-	if !strings.Contains(out, "NOT CHECKED (1, interrupted)") || !strings.Contains(out, "[STOP] app") {
-		t.Errorf("output doesn't list app as not checked:\n%s", out)
+	for _, want := range []string{"UPDATES AVAILABLE (1)", "[NEW]  ok", "ERRORS (1)", "[ERR]  bad", "NOT CHECKED (1, interrupted)", "[STOP] stop"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
 	}
-	if strings.Contains(out, "ERRORS") {
+	if strings.Contains(out, "[ERR]  stop") {
 		t.Errorf("the interrupt was reported as an error:\n%s", out)
 	}
 	got, err := LoadState()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st := got["app"]; st == nil || *st != (AppState{InstalledVersion: "0.9"}) {
-		t.Errorf("state = %+v, want it untouched", st)
+	if st := got["ok"]; st == nil || st.LatestVersion != "2" {
+		t.Errorf("ok's state = %+v, want latest version 2 saved", st)
+	}
+	if st := got["stop"]; st == nil || *st != (AppState{InstalledVersion: "0.9"}) {
+		t.Errorf("stop's state = %+v, want it untouched", st)
 	}
 }
 
@@ -414,29 +447,303 @@ func TestInstall_InterruptDuringDownload(t *testing.T) {
 	}
 }
 
-// Ctrl+C while a file is launched launches no more, and install returns the
-// interrupt even with no mark prompt to come (the app has a detector).
+// Ctrl+C while a file is launched launches no more, skips the mark prompt and
+// returns the interrupt, after naming what didn't run and reporting the
+// failures, with or without a detector.
 func TestInstall_InterruptWhileLaunching(t *testing.T) {
-	newInstallEnv(t, "exe", serveAssets(false))
+	for _, localType := range []string{"none", "exe"} {
+		t.Run(localType, func(t *testing.T) {
+			newInstallEnv(t, localType, serveAssets(false))
+			ctx, stop, kill := newInterruptContext()
+			defer kill()
+			var launched []string
+			prev := launch
+			launch = func(path, _ string) error {
+				launched = append(launched, filepath.Base(path))
+				stop()
+				return errors.New("bad archive")
+			}
+			t.Cleanup(func() { launch = prev })
+			p := &stopAtPrompter{answers: []string{"y", "y", "y"}, at: -1}
+
+			out, err := installApp(t, ctx, p)
+
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("install = %v, want context.Canceled", err)
+			}
+			if strings.Join(launched, " ") != "a.zip" {
+				t.Errorf("launched %q, want a.zip alone", launched)
+			}
+			if len(p.asked) != 2 {
+				t.Errorf("asked %q, want no mark prompt after the interrupt", p.asked)
+			}
+			for _, want := range []string{"Error opening a.zip: bad archive", "Not run or opened: b.zip", "Error: 1 of 2 files failed to run or extract: a.zip"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+			if got := markedVersion(t); got != "" {
+				t.Errorf("marked %q after an interrupt", got)
+			}
+		})
+	}
+}
+
+// Ctrl+C while install checks for the latest version, or as the check
+// answers, stops install before it says what it found.
+func TestInstall_InterruptDuringCheck(t *testing.T) {
 	ctx, stop, kill := newInterruptContext()
 	defer kill()
-	var launched []string
-	prev := launch
-	launch = func(path, _ string) error {
-		launched = append(launched, filepath.Base(path))
+	srv := newDownloadServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		stop()
-		return nil
-	}
-	t.Cleanup(func() { launch = prev })
-	p := &stopAtPrompter{answers: []string{"y", "y"}, at: -1}
+		fmt.Fprint(w, `version 1.0 <a href="/a.zip">a</a>`)
+	}))
+	prev := checkTransport
+	checkTransport = srv.Client().Transport
+	t.Cleanup(func() { checkTransport = prev })
+	configEnv(t, App{
+		Name:    "app",
+		Checker: CheckerConfig{Type: "html", URL: srv.URL + "/", VersionRegex: `version (\d+\.\d+)`, AssetPatterns: []string{"*.zip"}},
+	})
+	p := &stopAtPrompter{answers: []string{"y"}, at: -1}
 
-	_, err := installApp(t, ctx, p)
+	out, err := installApp(t, ctx, p)
 
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("install = %v, want context.Canceled", err)
 	}
-	if strings.Join(launched, " ") != "a.zip" {
-		t.Errorf("launched %q, want a.zip alone", launched)
+	if strings.Contains(out, "Latest version") || len(p.asked) != 0 {
+		t.Errorf("install went on after the interrupt (asked %q):\n%s", p.asked, out)
+	}
+}
+
+// A partial download the interrupt couldn't delete is named, so the user can
+// remove it. Windows refuses to delete a file another handle holds open.
+func TestInstall_InterruptLeavesPart(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows refuses to delete an open file")
+	}
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	var part string
+	var held atomic.Pointer[os.File]
+	newInstallEnv(t, "none", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("PK partial"))
+		w.(http.Flusher).Flush()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if f, err := os.Open(part); err == nil {
+				held.Store(f)
+				break
+			}
+		}
+		stop()
+		<-r.Context().Done()
+	})
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := cfg.DefaultDownloadDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	part = filepath.Join(dir, "app", "a.zip.part")
+
+	out, err := installApp(t, ctx, &stopAtPrompter{answers: []string{"y"}, at: -1})
+
+	f := held.Load()
+	if f == nil {
+		t.Fatalf("the .part never appeared:\n%s", out)
+	}
+	_ = f.Close() // before t.TempDir's cleanup deletes it
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("install = %v, want context.Canceled", err)
+	}
+	if !strings.Contains(out, "Could not delete the partial download "+part) {
+		t.Errorf("output doesn't name the leftover %s:\n%s", part, out)
+	}
+}
+
+// stopAfterTransport reads each whole response, then fires stop: the check
+// succeeds and the Ctrl+C lands just after it.
+type stopAfterTransport struct {
+	rt   http.RoundTripper
+	stop func()
+}
+
+func (s stopAfterTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := s.rt.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	s.stop()
+	return resp, nil
+}
+
+// A Ctrl+C that lands after a successful check stops the install before it
+// reports the version or asks anything.
+func TestInstall_InterruptAfterCheck(t *testing.T) {
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	srv := newDownloadServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `version 1.0 <a href="/a.zip">a</a>`)
+	}))
+	prev := checkTransport
+	checkTransport = stopAfterTransport{rt: srv.Client().Transport, stop: stop}
+	t.Cleanup(func() { checkTransport = prev })
+	configEnv(t, App{
+		Name:    "app",
+		Checker: CheckerConfig{Type: "html", URL: srv.URL + "/", VersionRegex: `version (\d+\.\d+)`, AssetPatterns: []string{"*.zip"}},
+	})
+	p := &stopAtPrompter{answers: []string{"y"}, at: -1}
+
+	out, err := installApp(t, ctx, p)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("install = %v, want context.Canceled", err)
+	}
+	if strings.Contains(out, "Latest version") || len(p.asked) != 0 {
+		t.Errorf("install went on after the interrupt (asked %q):\n%s", p.asked, out)
+	}
+}
+
+// Without an interrupt, an update command runs only on a yes, and its
+// failure is an error.
+func TestInstall_UpdateCommand(t *testing.T) {
+	cases := []struct {
+		mode, answer string
+		wantRun      bool
+		wantErr      string
+	}{
+		{"ready", "y", true, ""},
+		{"fail", "y", true, "update command failed"},
+		{"ready", "n", false, ""},
+		{"ready", "", false, ""}, // no answer: input ended
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode+"-"+tc.answer, func(t *testing.T) {
+			readyFile := filepath.Join(t.TempDir(), "ready")
+			t.Setenv(helperEnv, tc.mode)
+			t.Setenv(readyEnv, readyFile)
+			configEnv(t, App{Name: "app", Update: &UpdateConfig{Command: os.Args[0]}})
+			var answers []string
+			if tc.answer != "" {
+				answers = []string{tc.answer}
+			}
+
+			_, err := installApp(t, t.Context(), &stopAtPrompter{answers: answers, at: -1})
+
+			if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Errorf("install = %v, want error %q", err, tc.wantErr)
+			}
+			if errors.Is(err, context.Canceled) {
+				t.Errorf("a failure without an interrupt was reported as one: %v", err)
+			}
+			if ran := fileErr(readyFile) == nil; ran != tc.wantRun {
+				t.Errorf("command ran: %v, want %v", ran, tc.wantRun)
+			}
+		})
+	}
+}
+
+// An update command the same Ctrl+C ends can exit before sw-update hears of
+// it; its failure is still reported as the interrupt.
+func TestInstall_UpdateCommandEndsFirst(t *testing.T) {
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	t.Setenv(helperEnv, "fail")
+	t.Setenv(readyEnv, readyFile)
+	configEnv(t, App{Name: "app", Update: &UpdateConfig{Command: os.Args[0]}})
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	go func() {
+		for fileErr(readyFile) != nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(eofGrace / 5)
+		stop()
+	}()
+
+	_, err := installApp(t, ctx, &stopAtPrompter{answers: []string{"y"}, at: -1})
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("install = %v, want context.Canceled", err)
+	}
+}
+
+// Ctrl+C at the update prompt runs nothing, even when it lands with a yes.
+func TestInstall_InterruptAtUpdatePrompt(t *testing.T) {
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	t.Setenv(helperEnv, "ready")
+	t.Setenv(readyEnv, readyFile)
+	configEnv(t, App{Name: "app", Update: &UpdateConfig{Command: os.Args[0]}})
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+
+	_, err := installApp(t, ctx, &stopAtPrompter{answers: []string{"y"}, at: 0, stop: stop})
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("install = %v, want context.Canceled", err)
+	}
+	if fileErr(readyFile) == nil {
+		t.Error("the update command ran after the interrupt")
+	}
+}
+
+// confirm treats an input error as no, whatever the default.
+func TestConfirm_ReadError(t *testing.T) {
+	p := &failingPrompter{err: errors.New("read failed")}
+	if got, err := confirm(t.Context(), p, "Q?", true); got || err != nil {
+		t.Errorf("confirm = %v, %v; want false, nil", got, err)
+	}
+}
+
+// failingPrompter fails every Ask with err.
+type failingPrompter struct{ err error }
+
+func (p *failingPrompter) Ask(string) (string, error) { return "", p.err }
+
+// A killed exe detector returns within killWaitDelay even when a grandchild
+// it started still holds its output open, as a .cmd wrapper's can on Windows.
+func TestDetectViaExe_KilledWrapper(t *testing.T) {
+	dir := t.TempDir()
+	readyFile, pidFile := filepath.Join(dir, "ready"), filepath.Join(dir, "pid")
+	t.Setenv(helperEnv, "wrapper")
+	t.Setenv(readyEnv, readyFile)
+	t.Setenv(pidEnv, pidFile)
+	t.Cleanup(func() {
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			return
+		}
+		pid, _ := strconv.Atoi(string(b))
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	})
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	result := make(chan error, 1)
+	go func() {
+		_, err := detectViaExe(ctx, LocalConfig{Path: os.Args[0], VersionRegex: `(ready)`})
+		result <- err
+	}()
+	waitForFile(t, readyFile)
+
+	stop()
+	kill()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("detectViaExe = %v, want context.Canceled", err)
+		}
+	case <-time.After(killWaitDelay + 5*time.Second):
+		t.Fatal("still waiting on the grandchild's output after the kill")
 	}
 }
 
@@ -486,15 +793,21 @@ func TestDownloadAsset_InterruptDuringBackoff(t *testing.T) {
 	srv := newDownloadServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusServiceUnavailable)
+		// Once the 503 is on its way, well before the retry.
+		time.AfterFunc(retryBackoff/10, stop)
 	}))
 	start := time.Now()
-	// Well after the 503 arrives, well before the retry.
-	time.AfterFunc(retryBackoff/10, stop)
 
-	_, err := downloadAsset(ctx, Asset{Name: "a.zip", URL: srv.URL + "/a.zip"}, t.TempDir(), "")
+	out, err := captureOutput(t, func() error {
+		_, err := downloadAsset(ctx, Asset{Name: "a.zip", URL: srv.URL + "/a.zip"}, t.TempDir(), "")
+		return err
+	})
 
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("downloadAsset = %v, want context.Canceled", err)
+	}
+	if !strings.Contains(out, "retrying in") {
+		t.Errorf("never reached the backoff:\n%s", out)
 	}
 	if got := calls.Load(); got != 1 {
 		t.Errorf("%d requests, want 1", got)
@@ -517,19 +830,26 @@ func TestInstall_UpdateCommandOutlivesInterrupt(t *testing.T) {
 			configEnv(t, App{Name: "app", Update: &UpdateConfig{Command: os.Args[0]}})
 			ctx, stop, kill := newInterruptContext()
 			defer kill()
-			result := make(chan error, 1)
+			type outcome struct {
+				out string
+				err error
+			}
+			result := make(chan outcome, 1)
 			go func() {
-				_, err := installApp(t, ctx, &stopAtPrompter{answers: []string{"y"}, at: -1})
-				result <- err
+				out, err := installApp(t, ctx, &stopAtPrompter{answers: []string{"y"}, at: -1})
+				result <- outcome{out, err}
 			}()
 			waitForFile(t, readyFile)
 
 			stop()
 			kill()
 			select {
-			case err := <-result:
-				if !errors.Is(err, context.Canceled) {
-					t.Errorf("install = %v, want context.Canceled", err)
+			case got := <-result:
+				if !errors.Is(got.err, context.Canceled) {
+					t.Errorf("install = %v, want context.Canceled", got.err)
+				}
+				if failed := strings.Contains(got.out, "Update command failed: exit status 1"); failed != (mode == "slow-fail") {
+					t.Errorf("failure reported: %v, want %v:\n%s", failed, mode == "slow-fail", got.out)
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("install still running")

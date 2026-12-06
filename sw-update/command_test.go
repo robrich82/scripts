@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,19 +32,44 @@ var helperModes = map[string]func(){
 	"ready": ready,
 	// version prints a version line, as an exe detector's target does.
 	"version": func() { fmt.Println("tool v1.2.3") },
-	// slow-update is an update command: it says ready, takes a second, then
-	// creates the file doneEnv names.
+	// fail says it is ready and fails.
+	"fail": func() {
+		ready()
+		os.Exit(1)
+	},
+	// slow-update is an update command: it says ready, takes two seconds,
+	// then creates the file doneEnv names.
 	"slow-update": slowUpdate,
 	// slow-fail does the same, then fails.
 	"slow-fail": func() {
 		slowUpdate()
 		os.Exit(1)
 	},
+	// wrapper starts a sleeping grandchild that shares its stdout, writes the
+	// grandchild's pid to the file pidEnv names, says ready and sleeps.
+	"wrapper": func() {
+		gc := exec.CommandContext(context.Background(), os.Args[0])
+		gc.Env = append(os.Environ(), helperEnv+"=sleep", readyEnv+"=")
+		gc.Stdout = os.Stdout
+		if err := gc.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "start grandchild:", err)
+			os.Exit(2)
+		}
+		if err := os.WriteFile(os.Getenv(pidEnv), []byte(strconv.Itoa(gc.Process.Pid)), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "write pid file:", err)
+			os.Exit(2)
+		}
+		ready()
+		time.Sleep(time.Minute)
+	},
 }
+
+// pidEnv names the file wrapper writes its grandchild's pid to.
+const pidEnv = "SWUPDATE_TEST_PID"
 
 func slowUpdate() {
 	ready()
-	time.Sleep(time.Second)
+	time.Sleep(2 * time.Second)
 	if err := os.WriteFile(os.Getenv(doneEnv), nil, 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, "write done file:", err)
 		os.Exit(2)
