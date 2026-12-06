@@ -1,0 +1,23 @@
+# Included by each module's mise.toml. In a monorepo a bare task name inside a module resolves to
+# that module, so these run the root task for just this one: `mise run test` in mkv-movie/ is
+# `mise run //:test mkv-movie`.
+
+["build"]
+description = "Build this module to dist/"
+run = "mise run //:build {{ config_root | basename }}"
+
+["test"]
+description = "go test this module"
+run = "mise run //:test {{ config_root | basename }}"
+
+["vet"]
+description = "Vet, tidy-check, lint and fmt-check this module"
+run = "mise run //:vet {{ config_root | basename }}"
+
+["vet-linux"]
+description = "Type-check and lint this module's non-Windows stubs"
+run = "mise run //:vet-linux {{ config_root | basename }}"
+
+["vuln"]
+description = "govulncheck this module (needs network)"
+run = "mise run //:vuln {{ config_root | basename }}"

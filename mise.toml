@@ -1,3 +1,10 @@
+# `mise deps --monorepo` installs each module's Go dependencies. List a new module here too.
+monorepo_root = true
+
+[monorepo]
+config_roots = ["cbz-fix", "mkv-audit", "mkv-movie", "mkv-music", "mkv-tvshow", "sw-update"]
+lockfile = true
+
 [env]
 # Error instead of downloading a newer Go when a go.mod's go line is ahead of the Go in use.
 GOTOOLCHAIN = "local"

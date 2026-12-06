@@ -38,6 +38,12 @@ Build specific tools by directory name:
 mise run build mkv-audit mkv-movie
 ```
 
+Download every module's Go dependencies (each module runs `go mod download` only when its `go.mod` or `go.sum` changed):
+
+```sh
+mise deps --monorepo
+```
+
 Run all tests (or name modules, as for `build`):
 
 ```sh
@@ -50,6 +56,8 @@ Scan all modules for known vulnerabilities in their dependencies with
 ```sh
 mise run vuln
 ```
+
+Inside a module directory, `build`, `test`, `vet`, `vet-linux` and `vuln` act on that module alone; run a repo-wide task from there as `mise //:test`.
 
 ---
 

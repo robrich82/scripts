@@ -17,6 +17,10 @@ In a worktree, run `mise run` and these skills from the worktree directory, and 
 
 The tasks are declared in `mise.toml`. Each is a pair of scripts in `tasks/`: `<name>.sh` runs under `sh` on macOS and Linux, and `<name>.ps1` under `pwsh` on Windows, whatever shell `mise run` is typed in. Make every change to both. Every task but `clean`, `openapi` and `tmdb-openapi` takes module directory names and defaults to all of them.
 
+The repo is a mise monorepo: the root `mise.toml` lists each module under `[monorepo].config_roots`, and each module's own `mise.toml` declares `[deps.go]` and includes `tasks/module.toml`. Inside a module, a bare task name means that module's task, so `mise run test` in `mkv-movie/` runs `mise run //:test mkv-movie`; reach a root task from there as `//:<task>`.
+
+- `mise deps --monorepo` — `go mod download` in each module whose `go.mod`/`go.sum` changed. Run it in a fresh worktree.
+
 - `mise run build [module...]` — build to `dist/<module>` (`dist/<module>.exe` on Windows).
 - `mise run vet [module...]` — `go vet`, `go mod tidy -diff`, `golangci-lint run` and `golangci-lint fmt --diff` per module, for the Windows build on every OS (fails on unformatted files or an untidy `go.mod`/`go.sum`). The linters and formatters are configured in `.golangci.yml` and pinned in `mise.toml`; `mise install` provides them. Suppress a finding with `//nolint:<linter> // reason`, not staticcheck's `//lint:ignore`.
 - `mise run vet-linux [module...]` — `GOOS=linux go vet ./...` and `GOOS=linux golangci-lint run ./...` per module, to type-check and lint the non-Windows stubs.
@@ -44,7 +48,7 @@ Six independent tools, each its own Go module (`package main`) with its own `go.
 
 - **mkv-movie and mkv-tvshow duplicate a lot of code** (`rating.go`, `rating_cache.go`, `classification.go`, `set_rating.go`, `reset_rating.go`, `plex*.go` multi-account logic, `filetime*.go`, `appdir.go`). The copies have drifted; a bug fix in one usually needs porting to the other.
 - **Other code is shared across tools, not just the twins**: `--clean` pruning, offline-drive detection and walk/stat error handling recur, and bugs in them have been fixed one tool at a time. Run the `twin-port-checker` agent after changing any tool; it checks both the twins and these shared shapes.
-- The mise tasks find modules by their `go.mod`, so a new tool needs no task change. `/new-tool <name> <purpose>` scaffolds the module and covers the README, this file and the `configs/` junction.
+- The mise tasks find modules by their `go.mod`; only `mise deps` and the module-level tasks need the module's own `mise.toml` and its `config_roots` entry. `/new-tool <name> <purpose>` scaffolds the module and covers those, the README, this file and the `configs/` junction.
 
 Common shape of each tool:
 
