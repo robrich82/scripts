@@ -41,7 +41,7 @@ func TestSFChecker(t *testing.T) {
 		defer srv.Close()
 
 		checker := &sfChecker{client: clientFor(srv)}
-		result, err := checker.check(app)
+		result, err := checker.check(t.Context(), app)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -59,7 +59,7 @@ func TestSFChecker(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, err := (&sfChecker{client: clientFor(srv)}).check(app)
+		_, err := (&sfChecker{client: clientFor(srv)}).check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error when no items match version_regex")
 		}
@@ -68,7 +68,7 @@ func TestSFChecker(t *testing.T) {
 	t.Run("requires project", func(t *testing.T) {
 		bad := app
 		bad.Checker.Project = ""
-		_, err := (&sfChecker{client: http.DefaultClient}).check(bad)
+		_, err := (&sfChecker{client: http.DefaultClient}).check(t.Context(), bad)
 		if err == nil {
 			t.Error("expected error for missing project")
 		}
@@ -77,7 +77,7 @@ func TestSFChecker(t *testing.T) {
 	t.Run("requires version_regex", func(t *testing.T) {
 		bad := app
 		bad.Checker.VersionRegex = ""
-		_, err := (&sfChecker{client: http.DefaultClient}).check(bad)
+		_, err := (&sfChecker{client: http.DefaultClient}).check(t.Context(), bad)
 		if err == nil {
 			t.Error("expected error for missing version_regex")
 		}
@@ -95,7 +95,7 @@ func TestSFChecker(t *testing.T) {
 
 		appWithPattern := app
 		appWithPattern.Checker.AssetPatterns = []string{"*.exe"}
-		result, err := (&sfChecker{client: clientFor(srv)}).check(appWithPattern)
+		result, err := (&sfChecker{client: clientFor(srv)}).check(t.Context(), appWithPattern)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestSFChecker(t *testing.T) {
 
 		appWithPattern := app
 		appWithPattern.Checker.AssetPatterns = []string{`app-.*\.exe`}
-		result, err := (&sfChecker{client: clientFor(srv)}).check(appWithPattern)
+		result, err := (&sfChecker{client: clientFor(srv)}).check(t.Context(), appWithPattern)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +136,7 @@ func TestSFChecker(t *testing.T) {
 			http.Error(w, "gone", http.StatusGone)
 		}))
 		defer srv.Close()
-		_, err := (&sfChecker{client: clientFor(srv)}).check(app)
+		_, err := (&sfChecker{client: clientFor(srv)}).check(t.Context(), app)
 		if err == nil {
 			t.Error("expected error for non-200 response")
 		}

@@ -55,7 +55,7 @@ func TestDownloadAssetRejectsPlainHTTP(t *testing.T) {
 	calls := 0
 	srv := plainServer(t, &calls)
 	dir := t.TempDir()
-	_, err := downloadAsset(Asset{Name: "a.exe", URL: srv.URL + "/a.exe"}, dir, "")
+	_, err := downloadAsset(t.Context(), Asset{Name: "a.exe", URL: srv.URL + "/a.exe"}, dir, "")
 	assertInsecure(t, err, dir, calls)
 }
 
@@ -67,7 +67,7 @@ func TestDownloadAssetRejectsRedirectToHTTP(t *testing.T) {
 		http.Redirect(w, r, plain.URL+"/a.exe", http.StatusFound)
 	}))
 	dir := t.TempDir()
-	_, err := downloadAsset(Asset{Name: "a.exe", URL: srv.URL + "/a.exe"}, dir, "")
+	_, err := downloadAsset(t.Context(), Asset{Name: "a.exe", URL: srv.URL + "/a.exe"}, dir, "")
 	assertInsecure(t, err, dir, plainCalls)
 	if tlsCalls != 1 {
 		t.Errorf("https server got %d requests, want 1 (no retry)", tlsCalls)
@@ -82,7 +82,7 @@ func TestDownloadAssetRejectsRefreshToHTTP(t *testing.T) {
 		fmt.Fprint(w, `<html><meta http-equiv="refresh" content="0; url=`+plain.URL+`/a.exe"></html>`)
 	}))
 	dir := t.TempDir()
-	_, err := downloadAsset(Asset{Name: "a.exe", URL: srv.URL + "/download"}, dir, "")
+	_, err := downloadAsset(t.Context(), Asset{Name: "a.exe", URL: srv.URL + "/download"}, dir, "")
 	assertInsecure(t, err, dir, plainCalls)
 }
 
@@ -123,7 +123,7 @@ func TestDownloadAssetVerifiesGitHubDigest(t *testing.T) {
 	}
 
 	t.Run("matching content is saved", func(t *testing.T) {
-		path, err := downloadAsset(assets[0], t.TempDir(), "")
+		path, err := downloadAsset(t.Context(), assets[0], t.TempDir(), "")
 		if err != nil {
 			t.Fatalf("downloadAsset: %v", err)
 		}
@@ -135,7 +135,7 @@ func TestDownloadAssetVerifiesGitHubDigest(t *testing.T) {
 	t.Run("tampered content is rejected and removed", func(t *testing.T) {
 		served, calls = "MZ tampered", 0
 		dir := t.TempDir()
-		_, err := downloadAsset(assets[0], dir, "")
+		_, err := downloadAsset(t.Context(), assets[0], dir, "")
 		if _, ok := errors.AsType[*sha256MismatchError](err); !ok {
 			t.Fatalf("err = %v, want a sha256MismatchError", err)
 		}
@@ -151,7 +151,7 @@ func TestDownloadAssetVerifiesGitHubDigest(t *testing.T) {
 	})
 
 	t.Run("assets without a digest are not checked", func(t *testing.T) {
-		if _, err := downloadAsset(assets[2], t.TempDir(), ""); err != nil {
+		if _, err := downloadAsset(t.Context(), assets[2], t.TempDir(), ""); err != nil {
 			t.Fatalf("downloadAsset: %v", err)
 		}
 	})
@@ -174,7 +174,7 @@ func TestDownloadAssetAcceptsUppercaseDigest(t *testing.T) {
 		fmt.Fprint(w, payload)
 	}))
 	want := strings.ToUpper(sha256Hex([]byte(payload)))
-	if _, err := downloadAsset(Asset{Name: "a.exe", URL: srv.URL + "/a.exe", SHA256: want}, t.TempDir(), ""); err != nil {
+	if _, err := downloadAsset(t.Context(), Asset{Name: "a.exe", URL: srv.URL + "/a.exe", SHA256: want}, t.TempDir(), ""); err != nil {
 		t.Fatalf("downloadAsset: %v", err)
 	}
 }
@@ -198,7 +198,7 @@ func TestDownloadAssetInterruptedKeepsEarlierCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := downloadAsset(Asset{Name: "a.exe", URL: srv.URL + "/a.exe"}, dir, ""); err == nil {
+	if _, err := downloadAsset(t.Context(), Asset{Name: "a.exe", URL: srv.URL + "/a.exe"}, dir, ""); err == nil {
 		t.Fatal("downloadAsset succeeded on a truncated body")
 	}
 	if calls != downloadAttempts {

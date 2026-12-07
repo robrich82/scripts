@@ -37,7 +37,7 @@ func TestCheckerRefusesRedirectToHTTP(t *testing.T) {
 		http.Redirect(w, r, plain.URL+"/downloads", http.StatusFound)
 	})
 
-	_, err := NewChecker(srv.Client()).Check(htmlApp(srv.URL + "/downloads"))
+	_, err := NewChecker(srv.Client()).Check(t.Context(), htmlApp(srv.URL+"/downloads"))
 	if _, ok := errors.AsType[*insecureURLError](err); !ok {
 		t.Errorf("err = %v, want an insecureURLError", err)
 	}
@@ -55,7 +55,7 @@ func TestCheckerFollowsHTTPSRedirect(t *testing.T) {
 		fmt.Fprint(w, `version 2.5 <a href="/files/app-2.5.exe">get</a>`)
 	})
 
-	result, err := NewChecker(srv.Client()).Check(htmlApp(srv.URL + "/old"))
+	result, err := NewChecker(srv.Client()).Check(t.Context(), htmlApp(srv.URL+"/old"))
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestCheckerRejectsHTTPAssetURL(t *testing.T) {
 		fmt.Fprint(w, `version 2.5 <a href="http://mirror.example.com/app-2.5.exe">get</a>`)
 	})
 
-	result, err := NewChecker(srv.Client()).Check(htmlApp(srv.URL + "/"))
+	result, err := NewChecker(srv.Client()).Check(t.Context(), htmlApp(srv.URL+"/"))
 	var insecure *insecureURLError
 	if !errors.As(err, &insecure) {
 		t.Fatalf("err = %v, result = %v, want an insecureURLError", err, result)
@@ -104,7 +104,7 @@ func TestCheckerRefusesHTTPCheckerPage(t *testing.T) {
 
 	for name, app := range map[string]App{"url": pageApp, "asset_page": assetPageApp, "http-header": headerApp} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewChecker(srv.Client()).Check(app)
+			_, err := NewChecker(srv.Client()).Check(t.Context(), app)
 			if _, ok := errors.AsType[*insecureURLError](err); !ok {
 				t.Errorf("err = %v, want an insecureURLError", err)
 			}
@@ -123,7 +123,7 @@ func TestHeaderCheckerRefusesRedirectToHTTP(t *testing.T) {
 	})
 
 	app := App{Name: "testapp", Checker: CheckerConfig{Type: "http-header", URL: srv.URL + "/app.exe"}}
-	_, err := NewChecker(srv.Client()).Check(app)
+	_, err := NewChecker(srv.Client()).Check(t.Context(), app)
 	if _, ok := errors.AsType[*insecureURLError](err); !ok {
 		t.Errorf("err = %v, want an insecureURLError", err)
 	}
@@ -161,7 +161,7 @@ func TestCheckerRejectsHTTPAssetFromSourceForge(t *testing.T) {
 		},
 	}
 
-	result, err := NewChecker(&http.Client{Transport: hostTransport{srv}}).Check(app)
+	result, err := NewChecker(&http.Client{Transport: hostTransport{srv}}).Check(t.Context(), app)
 	var insecure *insecureURLError
 	if !errors.As(err, &insecure) || insecure.URL != "http://sf.net/app.zip" {
 		t.Errorf("err = %v, result = %v, want an insecureURLError for the zip", err, result)
@@ -175,7 +175,7 @@ func TestHTMLCheckerSendsUserAgent(t *testing.T) {
 		fmt.Fprint(w, `version 1.2 <a href="/app-1.2.exe">x</a>`)
 	})
 
-	res, err := NewChecker(srv.Client()).Check(htmlApp(srv.URL + "/downloads"))
+	res, err := NewChecker(srv.Client()).Check(t.Context(), htmlApp(srv.URL+"/downloads"))
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestCheckerReplacesAssetsWithTemplatedAsset(t *testing.T) {
 	app := htmlApp(srv.URL + "/downloads") // asset_patterns "*.exe" matches the page link too
 	app.Checker.AssetURL = "https://dl.example.com/app-{major}-{minor}/app-{version}-setup.exe"
 
-	res, err := NewChecker(srv.Client()).Check(app)
+	res, err := NewChecker(srv.Client()).Check(t.Context(), app)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestHeaderCheckerTemplatedAsset(t *testing.T) {
 		Type: "http-header", URL: srv.URL + "/latest", AssetURL: "https://dl.example.com/app-{version}.zip",
 	}}
 
-	res, err := NewChecker(srv.Client()).Check(app)
+	res, err := NewChecker(srv.Client()).Check(t.Context(), app)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -233,7 +233,7 @@ func TestCheckerRejectsHTTPTemplatedAsset(t *testing.T) {
 	app := htmlApp(srv.URL + "/downloads")
 	app.Checker.AssetURL = "http://dl.example.com/app-{version}.exe"
 
-	_, err := NewChecker(srv.Client()).Check(app)
+	_, err := NewChecker(srv.Client()).Check(t.Context(), app)
 	if _, ok := errors.AsType[*insecureURLError](err); !ok {
 		t.Errorf("err = %v, want an insecureURLError", err)
 	}
@@ -255,7 +255,7 @@ func TestCheckerFailsOnBadAssetURL(t *testing.T) {
 			app.Checker.VersionRegex = tt.versionRegex
 			app.Checker.AssetURL = tt.assetURL
 
-			res, err := NewChecker(srv.Client()).Check(app)
+			res, err := NewChecker(srv.Client()).Check(t.Context(), app)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("err = %v, want one containing %q", err, tt.wantErr)
 			}

@@ -45,7 +45,7 @@ func TestDownloadAssetRejectsEncodedTraversalFromHTMLPage(t *testing.T) {
 
 	root := t.TempDir()
 	destDir := filepath.Join(root, "downloads", "app")
-	if _, err := downloadAsset(assets[0], destDir, ""); err == nil || !strings.Contains(err.Error(), "unsafe asset name") {
+	if _, err := downloadAsset(t.Context(), assets[0], destDir, ""); err == nil || !strings.Contains(err.Error(), "unsafe asset name") {
 		t.Errorf("downloadAsset error = %v, want unsafe asset name", err)
 	}
 	if requests != 0 {

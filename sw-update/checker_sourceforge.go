@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -24,7 +25,7 @@ type sfRSSItem struct {
 	Link  string `xml:"link"`
 }
 
-func (s *sfChecker) check(app App) (*CheckResult, error) {
+func (s *sfChecker) check(ctx context.Context, app App) (*CheckResult, error) {
 	if app.Checker.Project == "" {
 		return nil, fmt.Errorf("sourceforge checker requires project")
 	}
@@ -37,7 +38,7 @@ func (s *sfChecker) check(app App) (*CheckResult, error) {
 		rssURL += "?path=" + app.Checker.SFPath
 	}
 
-	req, err := http.NewRequest(http.MethodGet, rssURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rssURL, nil)
 	if err != nil {
 		return nil, err
 	}
