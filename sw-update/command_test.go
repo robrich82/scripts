@@ -45,6 +45,21 @@ var helperModes = map[string]func(){
 		slowUpdate()
 		os.Exit(1)
 	},
+	// big prints more than a pipe buffer holds, then a version line.
+	"big": func() {
+		fmt.Print(strings.Repeat("x", 1<<20))
+		fmt.Println("\ntool v1.2.3")
+	},
+	// streams prints "out" on stdout and "err" on stderr.
+	"streams": func() {
+		fmt.Println("out")
+		fmt.Fprintln(os.Stderr, "err")
+	},
+	// fail-version prints a version line and fails.
+	"fail-version": func() {
+		fmt.Println("tool v1.2.3")
+		os.Exit(1)
+	},
 	// late-version prints a version line once killWaitDelay has passed.
 	"late-version": func() {
 		time.Sleep(killWaitDelay + 500*time.Millisecond)
@@ -229,6 +244,40 @@ func TestCommandErr(t *testing.T) {
 
 // A child outlives the first interrupt and is killed by the second, which
 // commandErr reports as the interrupt.
+// output returns stdout, and stderr only if combined, however much there is,
+// with the exit error beside what was printed. A missing program is an error.
+func TestOutput(t *testing.T) {
+	cases := []struct {
+		mode     string
+		combined bool
+		want     string // a substring of the output
+		notWant  string
+		wantErr  bool
+	}{
+		{"big", true, "tool v1.2.3", "", false},
+		{"streams", false, "out", "err", false},
+		{"streams", true, "err", "", false},
+		{"fail-version", true, "tool v1.2.3", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%s-%v", tc.mode, tc.combined), func(t *testing.T) {
+			t.Setenv(helperEnv, tc.mode)
+			out, err := output(t.Context(), command(t.Context(), os.Args[0]), tc.combined)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("output error = %v, want error: %v", err, tc.wantErr)
+			}
+			if got := string(out); !strings.Contains(got, tc.want) || (tc.notWant != "" && strings.Contains(got, tc.notWant)) {
+				t.Errorf("output = %.80q…, want %q without %q", got, tc.want, tc.notWant)
+			}
+		})
+	}
+	t.Run("missing", func(t *testing.T) {
+		if _, err := output(t.Context(), command(t.Context(), "sw-update-no-such-program"), true); err == nil {
+			t.Error("output of a missing program succeeded")
+		}
+	})
+}
+
 func TestCommand_SecondInterruptKillsChild(t *testing.T) {
 	ctx, stop, kill := newInterruptContext()
 	_, result := startHelper(ctx, t, kill, "sleep")

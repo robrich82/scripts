@@ -65,7 +65,8 @@ func downloadAsset(ctx context.Context, asset Asset, destDir, referer string) (s
 			fmt.Printf("  Attempt %d failed (%v); retrying in %s...\n", attempt-1, lastErr, delay)
 			select {
 			case <-ctx.Done():
-				return "", ctx.Err()
+				// lastErr may carry a .part the last attempt couldn't delete.
+				return "", errors.Join(ctx.Err(), lastErr)
 			case <-time.After(delay):
 			}
 		}
@@ -187,6 +188,9 @@ func writeBody(body io.Reader, destPath, wantSHA256 string) (err error) {
 			return
 		}
 		if rmErr := os.Remove(partPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			if pathErr := (*os.PathError)(nil); errors.As(rmErr, &pathErr) {
+				rmErr = pathErr.Err // partRemoveError names the path
+			}
 			err = errors.Join(err, &partRemoveError{Path: partPath, Err: rmErr})
 		}
 	}()

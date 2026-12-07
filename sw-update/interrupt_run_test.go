@@ -318,8 +318,13 @@ func TestCmdCheck_Interrupt(t *testing.T) {
 		case "/bad":
 			http.NotFound(w, r)
 		default:
-			<-closed["/ok"]
-			<-closed["/bad"]
+			for _, ch := range []chan struct{}{closed["/ok"], closed["/bad"]} {
+				select {
+				case <-ch:
+				case <-time.After(10 * time.Second):
+					// cmdCheck reports the unfinished app; the asserts fail.
+				}
+			}
 			stop()
 			<-r.Context().Done()
 		}
@@ -580,7 +585,7 @@ func TestInstall_InterruptDuringCheck(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("install = %v, want context.Canceled", err)
 	}
-	if strings.Contains(out, "Latest version") || len(p.asked) != 0 {
+	if strings.Contains(out, "Latest version") || strings.Contains(out, "Error:") || len(p.asked) != 0 {
 		t.Errorf("install went on after the interrupt (asked %q):\n%s", p.asked, out)
 	}
 }
@@ -646,8 +651,52 @@ func TestInstall_InterruptLeavesPart(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("install = %v, want context.Canceled", err)
 	}
-	if !strings.Contains(out, "Could not delete the partial download "+part+": ") {
+	if !strings.Contains(out, "Could not delete the partial download "+part+": ") || strings.Contains(out, "remove "+part) {
 		t.Errorf("output doesn't name the leftover %s and why:\n%s", part, out)
+	}
+}
+
+// A .part a failed attempt couldn't delete is still named when Ctrl+C lands
+// in the backoff before the next attempt.
+func TestInstall_InterruptInBackoffLeavesPart(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("needs Windows to refuse the rename and delete of an open file")
+	}
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	var part string
+	var held atomic.Pointer[os.File]
+	newInstallEnv(t, "none", func(w http.ResponseWriter, _ *http.Request) {
+		if held.Load() != nil {
+			return // no second attempt is expected
+		}
+		_, _ = w.Write([]byte("PK partial"))
+		w.(http.Flusher).Flush()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if f, err := os.Open(part); err == nil {
+				held.Store(f)
+				break
+			}
+		}
+		go func() {
+			time.Sleep(retryBackoff / 6) // into the backoff
+			stop()
+		}()
+	})
+	part = filepath.Join(appDownloadDir(t), "a.zip.part")
+
+	out, err := installApp(t, ctx, &stopAtPrompter{answers: []string{"y"}, at: -1})
+
+	f := held.Load()
+	if f == nil {
+		t.Fatalf("the .part never appeared:\n%s", out)
+	}
+	_ = f.Close()
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("install = %v, want context.Canceled", err)
+	}
+	if !strings.Contains(out, "retrying in") || !strings.Contains(out, "Could not delete the partial download "+part+": ") {
+		t.Errorf("output doesn't show the backoff and name the leftover %s:\n%s", part, out)
 	}
 }
 
@@ -676,10 +725,13 @@ func TestInstall_InterruptKeepsStalePartQuiet(t *testing.T) {
 	if strings.Contains(out, "Could not delete") {
 		t.Errorf("a stale .part was reported as this run's:\n%s", out)
 	}
+	if fileErr(filepath.Join(dir, "a.zip.part")) != nil {
+		t.Error("the stale .part is gone: the download got as far as writing")
+	}
 }
 
-// stopAfterTransport reads each whole response, then fires stop: the check
-// succeeds and the Ctrl+C lands just after it.
+// stopAfterTransport reads each whole response, then fires stop: the Ctrl+C
+// lands just after the check has its answer, whether it then succeeds or fails.
 type stopAfterTransport struct {
 	rt   http.RoundTripper
 	stop func()
@@ -722,7 +774,7 @@ func TestInstall_InterruptAfterCheck(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("install = %v, want context.Canceled", err)
 	}
-	if strings.Contains(out, "Latest version") || len(p.asked) != 0 {
+	if strings.Contains(out, "Latest version") || strings.Contains(out, "Error:") || len(p.asked) != 0 {
 		t.Errorf("install went on after the interrupt (asked %q):\n%s", p.asked, out)
 	}
 }

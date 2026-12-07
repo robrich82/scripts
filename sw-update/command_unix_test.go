@@ -43,6 +43,28 @@ func init() {
 		}
 	}
 
+	// ignore-term ignores SIGTERM, says ready and sleeps.
+	helperModes["ignore-term"] = func() {
+		signal.Ignore(syscall.SIGTERM)
+		ready()
+		time.Sleep(time.Minute)
+	}
+	// launcher-hang starts a sleeping grandchild that shares its stdout,
+	// writes its pid to the file pidEnv names, and exits.
+	helperModes["launcher-hang"] = func() {
+		gc := exec.CommandContext(context.Background(), os.Args[0])
+		gc.Env = append(os.Environ(), helperEnv+"=sleep", readyEnv+"=")
+		gc.Stdout = os.Stdout
+		if err := gc.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "start grandchild:", err)
+			os.Exit(2)
+		}
+		if err := os.WriteFile(os.Getenv(pidEnv), []byte(strconv.Itoa(gc.Process.Pid)), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "write pid file:", err)
+			os.Exit(2)
+		}
+	}
+
 	// The modes below run interruptContext and signal themselves.
 	helperModes["int3"] = func() {
 		ctx := interruptContext()
@@ -306,6 +328,74 @@ func TestCommand_CancelAfterExit(t *testing.T) {
 	}
 	if err := cmd.Cancel(); !errors.Is(err, os.ErrProcessDone) {
 		t.Errorf("Cancel = %v, want os.ErrProcessDone", err)
+	}
+}
+
+// A detector that ignores the kill's SIGTERM is killed outright after
+// killWaitDelay, so check doesn't hang on it.
+func TestDetectViaExe_IgnoresSIGTERM(t *testing.T) {
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	t.Setenv(helperEnv, "ignore-term")
+	t.Setenv(readyEnv, readyFile)
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	result := make(chan error, 1)
+	go func() {
+		_, err := detectViaExe(ctx, LocalConfig{Path: os.Args[0], VersionRegex: `(ready)`})
+		result <- err
+	}()
+	waitForFile(t, readyFile)
+
+	stop()
+	kill()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("detectViaExe = %v, want context.Canceled", err)
+		}
+	case <-time.After(killWaitDelay + 5*time.Second):
+		t.Fatal("still waiting on a detector that ignores SIGTERM")
+	}
+}
+
+// The kill reaches a launcher's child that holds the output after the
+// launcher exited: it is in the launcher's process group.
+func TestDetectViaExe_KillReachesLauncherChild(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	t.Setenv(helperEnv, "launcher-hang")
+	t.Setenv(pidEnv, pidFile)
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	result := make(chan error, 1)
+	go func() {
+		_, err := detectViaExe(ctx, LocalConfig{Path: os.Args[0], VersionRegex: `(ready)`})
+		result <- err
+	}()
+	waitForFile(t, pidFile)
+	var pid int
+	for deadline := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		b, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(string(b))
+	}
+	if pid == 0 {
+		t.Fatal("no grandchild pid")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	stop()
+	kill()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("detectViaExe = %v, want context.Canceled", err)
+		}
+	case <-time.After(killWaitDelay + 5*time.Second):
+		t.Fatal("detectViaExe still waiting after the kill")
+	}
+	for deadline := time.Now().Add(5 * time.Second); running(pid); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the launcher's child survived the kill")
+		}
 	}
 }
 

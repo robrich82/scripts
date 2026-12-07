@@ -24,24 +24,33 @@ func killContext(ctx context.Context) context.Context {
 
 // command returns a Cmd for name that the terminal's Ctrl+C doesn't reach
 // (isolate). Only ctx's kill context kills it: ctx's own cancellation and
-// deadline never do.
+// deadline never do. A command that outlives the kill by killWaitDelay is
+// killed outright (on Unix the kill is a SIGTERM it may ignore). Read its
+// output through output, not Output or CombinedOutput: those wait without
+// limit on a grandchild that holds the pipe.
 func command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(killContext(ctx), name, args...)
+	cmd.WaitDelay = killWaitDelay
 	isolate(cmd)
 	return cmd
 }
 
-// killWaitDelay is how long output waits for a killed command's output.
+// killWaitDelay is how long a killed command, and then its output, may take
+// to end.
 const killWaitDelay = 2 * time.Second
 
 // errOutputOpen is output's error when a killed command's output stays open.
 var errOutputOpen = errors.New("output still open after the kill")
 
-// output runs cmd, from command with ctx, and returns its stdout, and its
-// stderr too if combined. It waits for all of the output, which a launcher's
-// child may print after the launcher exits, until the kill: then it waits at
-// most killWaitDelay, as on Windows the kill doesn't reach a grandchild that
-// holds the output open.
+// output runs cmd, which must come from command with the same ctx, with its
+// stdout (and stderr if combined; otherwise stderr is discarded) on a pipe,
+// and returns what it printed. It waits for the pipe's EOF, so a launcher's
+// child can print after the launcher exits, until the kill: then it signals
+// the command again, which on Unix reaches a launcher's child in its group,
+// and waits at most killWaitDelay more, since on Windows nothing reaches a
+// grandchild. Output read after the kill comes with the kill's error, as the
+// kill may have cut it short; if the pipe is still open then, it returns
+// errOutputOpen.
 func output(ctx context.Context, cmd *exec.Cmd, combined bool) ([]byte, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -53,7 +62,7 @@ func output(ctx context.Context, cmd *exec.Cmd, combined bool) ([]byte, error) {
 		cmd.Stderr = w
 	}
 	err = cmd.Start()
-	_ = w.Close() // the child has its own copy
+	_ = w.Close() // so the read sees EOF once the child, and any grandchild, closes its copy
 	if err != nil {
 		return nil, err
 	}
@@ -69,9 +78,14 @@ func output(ctx context.Context, cmd *exec.Cmd, combined bool) ([]byte, error) {
 		return buf.Bytes(), err
 	case <-killContext(ctx).Done():
 	}
+	// Wait may have returned before the kill, which then reached nothing. The
+	// open pipe means a child is likely still alive in the command's group
+	// (Unix), so signal the group; on Windows this is a no-op.
+	_ = cmd.Cancel()
 	select {
 	case <-read:
-		return buf.Bytes(), err
+		// The kill may have cut the output short.
+		return buf.Bytes(), errors.Join(err, killContext(ctx).Err())
 	case <-time.After(killWaitDelay):
 		return nil, errors.Join(err, errOutputOpen)
 	}

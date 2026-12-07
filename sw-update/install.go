@@ -133,7 +133,8 @@ func install(ctx context.Context, name string, p Prompter) error {
 		fmt.Printf("\nNot downloaded: %s\n", strings.Join(failed, ", "))
 	}
 	// From here an interrupt skips the remaining steps but still reaches the
-	// failure report at the end: confirm answers no once ctx is cancelled.
+	// failure report at the end: confirm answers no once ctx is cancelled, and
+	// the mark prompt isn't asked.
 	run, _ := confirm(ctx, p, "Run/open downloaded file(s)?", true)
 	var openFailed, notOpened []string
 	if run {
