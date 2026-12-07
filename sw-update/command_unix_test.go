@@ -51,19 +51,10 @@ func init() {
 	}
 	// launcher-hang starts a sleeping grandchild that shares its stdout,
 	// writes its pid to the file pidEnv names, and exits.
-	helperModes["launcher-hang"] = func() {
-		gc := exec.CommandContext(context.Background(), os.Args[0])
-		gc.Env = append(os.Environ(), helperEnv+"=sleep", readyEnv+"=")
-		gc.Stdout = os.Stdout
-		if err := gc.Start(); err != nil {
-			fmt.Fprintln(os.Stderr, "start grandchild:", err)
-			os.Exit(2)
-		}
-		if err := os.WriteFile(os.Getenv(pidEnv), []byte(strconv.Itoa(gc.Process.Pid)), 0o600); err != nil {
-			fmt.Fprintln(os.Stderr, "write pid file:", err)
-			os.Exit(2)
-		}
-	}
+	helperModes["launcher-hang"] = func() { launchHanging(false) }
+	// launcher-escape is launcher-hang with the grandchild in its own
+	// session, out of reach of a kill sent to the group.
+	helperModes["launcher-escape"] = func() { launchHanging(true) }
 
 	// The modes below run interruptContext and signal themselves.
 	helperModes["int3"] = func() {
@@ -117,6 +108,24 @@ func init() {
 // diagEnv names a file a helper reports its failure to instead of stderr, for
 // a child whose stderr is a broken pipe.
 const diagEnv = "SWUPDATE_TEST_DIAG"
+
+// launchHanging is the launcher-hang and launcher-escape modes.
+func launchHanging(escape bool) {
+	gc := exec.CommandContext(context.Background(), os.Args[0])
+	gc.Env = append(os.Environ(), helperEnv+"=sleep", readyEnv+"=")
+	gc.Stdout = os.Stdout
+	if escape {
+		gc.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	}
+	if err := gc.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "start grandchild:", err)
+		os.Exit(2)
+	}
+	if err := os.WriteFile(os.Getenv(pidEnv), []byte(strconv.Itoa(gc.Process.Pid)), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "write pid file:", err)
+		os.Exit(2)
+	}
+}
 
 // failHelper reports a helper's failure and exits 1.
 func failHelper(msg ...any) {
@@ -396,6 +405,46 @@ func TestDetectViaExe_KillReachesLauncherChild(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the launcher's child survived the kill")
 		}
+	}
+}
+
+// A grandchild that left the group holds the pipe past the kill, so output
+// gives up killWaitDelay later.
+func TestOutput_PipeOpenAfterKill(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	t.Setenv(helperEnv, "launcher-escape")
+	t.Setenv(pidEnv, pidFile)
+	ctx, stop, kill := newInterruptContext()
+	defer kill()
+	type result struct {
+		out []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := output(ctx, command(ctx, os.Args[0]), false)
+		done <- result{out, err}
+	}()
+	waitForFile(t, pidFile)
+	var pid int
+	for deadline := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		b, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(string(b))
+	}
+	if pid == 0 {
+		t.Fatal("no grandchild pid")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	stop()
+	kill()
+	select {
+	case r := <-done:
+		if r.out != nil || !errors.Is(r.err, errOutputOpen) {
+			t.Errorf("output = %q, %v; want nil, errOutputOpen", r.out, r.err)
+		}
+	case <-time.After(killWaitDelay + 5*time.Second):
+		t.Fatal("output still waiting after the kill")
 	}
 }
 

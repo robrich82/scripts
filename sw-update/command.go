@@ -26,8 +26,8 @@ func killContext(ctx context.Context) context.Context {
 // (isolate). Only ctx's kill context kills it: ctx's own cancellation and
 // deadline never do. A command that outlives the kill by killWaitDelay is
 // killed outright (on Unix the kill is a SIGTERM it may ignore). Read its
-// output through output, not Output or CombinedOutput: those wait without
-// limit on a grandchild that holds the pipe.
+// output through output, not Output or CombinedOutput: with WaitDelay set,
+// those cut off what a launcher's child prints after the launcher exits.
 func command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(killContext(ctx), name, args...)
 	cmd.WaitDelay = killWaitDelay

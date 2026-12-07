@@ -1082,7 +1082,7 @@ sw-update import <file>      # Bootstrap config from a Netscape bookmarks HTML f
 sw-update clean              # Remove state entries for apps no longer in the config
 ```
 
-In `check` and `install`, Ctrl+C ends the checks and downloads in progress, deletes a partly downloaded file, and stops before the next app, prompt or launch. At a prompt, the answer is ignored. `check` saves and reports the apps it finished, lists the rest under `NOT CHECKED`, and leaves their state as it was. Both commands then print `Interrupted.` and exit 130. A version detector in progress finishes, unless a second Ctrl+C (or closing the terminal, or SIGTERM) kills it. An update command run in the terminal gets the Ctrl+C itself and is never killed, not even by SIGTERM: sw-update waits for it to end. After the second Ctrl+C, a further one quits at once. The other commands quit on Ctrl+C as before.
+In `check` and `install`, Ctrl+C ends the checks and downloads in progress, deletes a partly downloaded file, and stops before the next app, prompt or launch. At a prompt, the answer is ignored. `check` saves and reports the apps it finished, lists the rest under `NOT CHECKED`, and leaves their state as it was. Both commands then print `Interrupted.` and exit 130. A version detector in progress finishes, unless a second Ctrl+C (or closing the terminal, or SIGTERM) kills it. An update command run in the terminal gets the Ctrl+C itself and is never killed, not even by SIGTERM: sw-update waits for it to end. An archive being extracted is finished first, and installers, Explorer windows and elevated update commands it has started run on. After the second Ctrl+C, a further one quits at once. The other commands quit on Ctrl+C as before.
 
 ### Environment
 

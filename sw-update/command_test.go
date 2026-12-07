@@ -242,32 +242,37 @@ func TestCommandErr(t *testing.T) {
 	}
 }
 
-// A child outlives the first interrupt and is killed by the second, which
-// commandErr reports as the interrupt.
 // output returns stdout, and stderr only if combined, however much there is,
 // with the exit error beside what was printed. A missing program is an error.
 func TestOutput(t *testing.T) {
 	cases := []struct {
 		mode     string
 		combined bool
-		want     string // a substring of the output
+		want     []string // substrings of the output
 		notWant  string
-		wantErr  bool
+		wantErr  bool // an *exec.ExitError
 	}{
-		{"big", true, "tool v1.2.3", "", false},
-		{"streams", false, "out", "err", false},
-		{"streams", true, "err", "", false},
-		{"fail-version", true, "tool v1.2.3", "", true},
+		{"big", true, []string{"tool v1.2.3"}, "", false},
+		{"streams", false, []string{"out"}, "err", false},
+		{"streams", true, []string{"out", "err"}, "", false},
+		{"fail-version", true, []string{"tool v1.2.3"}, "", true},
 	}
 	for _, tc := range cases {
 		t.Run(fmt.Sprintf("%s-%v", tc.mode, tc.combined), func(t *testing.T) {
 			t.Setenv(helperEnv, tc.mode)
 			out, err := output(t.Context(), command(t.Context(), os.Args[0]), tc.combined)
-			if (err != nil) != tc.wantErr {
-				t.Errorf("output error = %v, want error: %v", err, tc.wantErr)
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) != tc.wantErr || (err != nil && !tc.wantErr) {
+				t.Errorf("output error = %v, want an exit error: %v", err, tc.wantErr)
 			}
-			if got := string(out); !strings.Contains(got, tc.want) || (tc.notWant != "" && strings.Contains(got, tc.notWant)) {
-				t.Errorf("output = %.80q…, want %q without %q", got, tc.want, tc.notWant)
+			got := string(out)
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("output = %.80q…, want %q", got, w)
+				}
+			}
+			if tc.notWant != "" && strings.Contains(got, tc.notWant) {
+				t.Errorf("output = %.80q…, want no %q", got, tc.notWant)
 			}
 		})
 	}
@@ -278,6 +283,8 @@ func TestOutput(t *testing.T) {
 	})
 }
 
+// A child outlives the first interrupt and is killed by the second, which
+// commandErr reports as the interrupt.
 func TestCommand_SecondInterruptKillsChild(t *testing.T) {
 	ctx, stop, kill := newInterruptContext()
 	_, result := startHelper(ctx, t, kill, "sleep")

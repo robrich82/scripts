@@ -659,22 +659,28 @@ func TestInstall_InterruptLeavesPart(t *testing.T) {
 // A .part a failed attempt couldn't delete is still named when Ctrl+C lands
 // in the backoff before the next attempt.
 func TestInstall_InterruptInBackoffLeavesPart(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("needs Windows to refuse the rename and delete of an open file")
+	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
+		t.Skip("root can rename and delete in a read-only folder")
 	}
 	ctx, stop, kill := newInterruptContext()
 	defer kill()
 	var part string
-	var held atomic.Pointer[os.File]
+	var blocked atomic.Pointer[func()] // undoes the block
 	newInstallEnv(t, "none", func(w http.ResponseWriter, _ *http.Request) {
-		if held.Load() != nil {
+		if blocked.Load() != nil {
 			return // no second attempt is expected
 		}
 		_, _ = w.Write([]byte("PK partial"))
 		w.(http.Flusher).Flush()
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			if f, err := os.Open(part); err == nil {
-				held.Store(f)
+				undo := func() { _ = f.Close() }
+				if runtime.GOOS != "windows" {
+					dir := filepath.Dir(part)
+					_ = os.Chmod(dir, 0o500)
+					undo = func() { _ = f.Close(); _ = os.Chmod(dir, 0o700) }
+				}
+				blocked.Store(&undo)
 				break
 			}
 		}
@@ -687,15 +693,15 @@ func TestInstall_InterruptInBackoffLeavesPart(t *testing.T) {
 
 	out, err := installApp(t, ctx, &stopAtPrompter{answers: []string{"y"}, at: -1})
 
-	f := held.Load()
-	if f == nil {
+	undo := blocked.Load()
+	if undo == nil {
 		t.Fatalf("the .part never appeared:\n%s", out)
 	}
-	_ = f.Close()
+	(*undo)() // before t.TempDir's cleanup deletes it
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("install = %v, want context.Canceled", err)
 	}
-	if !strings.Contains(out, "retrying in") || !strings.Contains(out, "Could not delete the partial download "+part+": ") {
+	if !strings.Contains(out, "retrying in") || strings.Count(out, "Could not delete the partial download "+part+": ") != 1 || strings.Contains(out, "remove "+part) {
 		t.Errorf("output doesn't show the backoff and name the leftover %s:\n%s", part, out)
 	}
 }

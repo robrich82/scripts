@@ -44,8 +44,9 @@ func main() {
 
 	var err error
 	switch cmd {
-	// Only these commands catch Ctrl+C: the others finish at once or, like
-	// add, read stdin with no way to stop, and save nothing until the end.
+	// Only check and install/update catch Ctrl+C: the others finish at once
+	// or, like add, read stdin with no way to stop, and save nothing until the
+	// end.
 	case "check":
 		err = cmdCheck(interruptContext(), args)
 	case "list":
