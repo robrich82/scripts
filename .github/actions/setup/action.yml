@@ -43,6 +43,6 @@ runs:
       env:
         MISE_CACHE_DIR: ${{ runner.temp }}/mise-cache
       with:
-        version: 2026.12.3
+        version: 2026.12.4
         cache: false
         install_args: ${{ inputs.install-args }}
