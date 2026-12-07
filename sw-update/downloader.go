@@ -187,7 +187,7 @@ func writeBody(body io.Reader, destPath, wantSHA256 string) (err error) {
 			return
 		}
 		if rmErr := os.Remove(partPath); rmErr != nil && !os.IsNotExist(rmErr) {
-			err = errors.Join(err, fmt.Errorf("could not delete %s: %w", partPath, rmErr))
+			err = errors.Join(err, &partRemoveError{Path: partPath, Err: rmErr})
 		}
 	}()
 
@@ -203,6 +203,18 @@ func writeBody(body io.Reader, destPath, wantSHA256 string) (err error) {
 	}
 	return os.Rename(partPath, destPath)
 }
+
+// partRemoveError is a failed download's .part file that couldn't be deleted.
+type partRemoveError struct {
+	Path string
+	Err  error
+}
+
+func (e *partRemoveError) Error() string {
+	return fmt.Sprintf("could not delete %s: %v", e.Path, e.Err)
+}
+
+func (e *partRemoveError) Unwrap() error { return e.Err }
 
 // insecureURLError is a download URL, asset URL, redirect or refresh target
 // that isn't https: sw-update runs what it downloads, so neither the file nor

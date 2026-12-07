@@ -130,7 +130,7 @@ func detectViaExe(ctx context.Context, cfg LocalConfig) (string, error) {
 	if cfg.VersionRegex == "" {
 		return "", fmt.Errorf("exe detector requires version_regex")
 	}
-	out, err := command(ctx, cfg.Path, cfg.Args...).CombinedOutput()
+	out, err := output(ctx, command(ctx, cfg.Path, cfg.Args...), true)
 	// Output cut short by the kill could still match version_regex.
 	if err = commandErr(ctx, err); errors.Is(err, context.Canceled) {
 		return "", err

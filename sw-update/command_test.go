@@ -45,6 +45,22 @@ var helperModes = map[string]func(){
 		slowUpdate()
 		os.Exit(1)
 	},
+	// late-version prints a version line once killWaitDelay has passed.
+	"late-version": func() {
+		time.Sleep(killWaitDelay + 500*time.Millisecond)
+		fmt.Println("tool v1.2.3")
+	},
+	// launcher starts a late-version grandchild that shares its stdout and
+	// exits at once, as a launcher stub does.
+	"launcher": func() {
+		gc := exec.CommandContext(context.Background(), os.Args[0])
+		gc.Env = append(os.Environ(), helperEnv+"=late-version")
+		gc.Stdout = os.Stdout
+		if err := gc.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "start grandchild:", err)
+			os.Exit(2)
+		}
+	},
 	// wrapper starts a sleeping grandchild that shares its stdout, writes the
 	// grandchild's pid to the file pidEnv names, says ready and sleeps.
 	"wrapper": func() {

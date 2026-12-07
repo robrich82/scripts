@@ -170,9 +170,9 @@ func cmdCheck(ctx context.Context, args []string) error {
 }
 
 // checkApps checks entries, NumCPU at a time. Once ctx is cancelled no more
-// start, and an entry whose check the interrupt ended, or whose detection the
-// kill ended, is marked interrupted with its state untouched, like those never
-// started.
+// start. An entry whose check the interrupt ended, or whose detection the kill
+// ended after a successful check, is marked interrupted with its state
+// untouched, like those never started.
 func checkApps(ctx context.Context, entries []checkEntry, checker Checker, detector LocalDetector) {
 	sem := make(chan struct{}, runtime.NumCPU())
 	var wg sync.WaitGroup

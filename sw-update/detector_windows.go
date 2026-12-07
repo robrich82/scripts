@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// powershellBin runs detectFileVersion's query; a test points it at a helper.
+var powershellBin = "powershell"
+
 // detectFileVersion reads a Windows PE version field via PowerShell.
 // field selects which VersionInfo property to read; defaults to "FileVersion".
 func detectFileVersion(ctx context.Context, path, field string) (string, error) {
@@ -18,9 +21,9 @@ func detectFileVersion(ctx context.Context, path, field string) (string, error) 
 	// literal (a lone apostrophe in a path would otherwise terminate it early
 	// or allow injection). Doubling is the PowerShell escape for '.
 	safePath := strings.ReplaceAll(path, "'", "''")
-	cmd := command(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command",
+	cmd := command(ctx, powershellBin, "-NoProfile", "-NonInteractive", "-Command",
 		fmt.Sprintf("(Get-Item '%s').VersionInfo.%s", safePath, field))
-	out, err := cmd.Output()
+	out, err := output(ctx, cmd, false)
 	if err = commandErr(ctx, err); err != nil {
 		return "", fmt.Errorf("detect file version of %s: %w", path, err)
 	}

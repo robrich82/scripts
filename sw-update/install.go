@@ -47,11 +47,15 @@ func install(ctx context.Context, name string, p Prompter) error {
 
 	fmt.Printf("Checking latest version of %s...\n", name)
 	result, err := checker.Check(ctx, *app)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		// main reports only the interrupt, so report a real failure here.
+		if err != nil && !errors.Is(err, context.Canceled) {
+			fmt.Fprintf(os.Stderr, "Error: check %s: %v\n", name, err)
+		}
+		return ctxErr
+	}
 	if err != nil {
 		return fmt.Errorf("check %s: %w", name, err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	fmt.Printf("Latest version: %s\n", result.Version)
 
@@ -104,8 +108,8 @@ func install(ctx context.Context, name string, p Prompter) error {
 		switch {
 		case errors.Is(err, context.Canceled):
 			stopped = append(stopped, asset.Name)
-			if part := filepath.Join(destDir, asset.Name) + ".part"; fileErr(part) == nil {
-				fmt.Fprintf(os.Stderr, "  Could not delete the partial download %s\n", part)
+			if pe := (*partRemoveError)(nil); errors.As(err, &pe) {
+				fmt.Fprintf(os.Stderr, "  Could not delete the partial download %s: %v\n", pe.Path, pe.Err)
 			}
 		case err != nil:
 			fmt.Fprintf(os.Stderr, "  Error downloading %s: %v\n", asset.Name, err)
@@ -129,7 +133,7 @@ func install(ctx context.Context, name string, p Prompter) error {
 		fmt.Printf("\nNot downloaded: %s\n", strings.Join(failed, ", "))
 	}
 	// From here an interrupt skips the remaining steps but still reaches the
-	// failure report at the end: run and mark are false once confirm fails.
+	// failure report at the end: confirm answers no once ctx is cancelled.
 	run, _ := confirm(ctx, p, "Run/open downloaded file(s)?", true)
 	var openFailed, notOpened []string
 	if run {
@@ -248,6 +252,10 @@ func runUpdate(ctx context.Context, name string, app *App, p Prompter) error {
 
 	if app.Update.Elevated {
 		if err := runElevated(command, joinArgsForShell(args)); err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				fmt.Fprintf(os.Stderr, "\nUpdate command failed: %v\n", err)
+				return ctxErr
+			}
 			return fmt.Errorf("update command failed: %w", err)
 		}
 		fmt.Println("\nUpdate started in an elevated window.")
@@ -258,12 +266,14 @@ func runUpdate(ctx context.Context, name string, app *App, p Prompter) error {
 	// neither isolated nor killed, and sw-update waits for it to end.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), command, args...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
-	if err := cmd.Run(); err != nil {
-		// The same Ctrl+C can end the command before it reaches sw-update.
-		select {
-		case <-ctx.Done():
-		case <-time.After(eofGrace):
-		}
+	err = cmd.Run()
+	// The same Ctrl+C can end the command, even with success, before it
+	// reaches sw-update.
+	select {
+	case <-ctx.Done():
+	case <-time.After(eofGrace):
+	}
+	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			fmt.Fprintf(os.Stderr, "\nUpdate command failed: %v\n", err)
 			return ctxErr
@@ -272,12 +282,6 @@ func runUpdate(ctx context.Context, name string, app *App, p Prompter) error {
 	}
 	fmt.Println("\nUpdate command finished.")
 	return ctx.Err()
-}
-
-// fileErr is the error from stat'ing path: nil when it exists.
-func fileErr(path string) error {
-	_, err := os.Stat(path)
-	return err
 }
 
 // buildUpdateInvocation resolves the command and args to execute, routing
