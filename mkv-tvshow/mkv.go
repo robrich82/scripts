@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,24 +27,25 @@ type MKVRunner interface {
 	// Available returns true if mkvpropedit was found in PATH.
 	Available() bool
 	// ProbeAttachments inspects an MKV file for existing image attachments.
-	ProbeAttachments(filePath string) (AttachmentInfo, error)
-	// Apply runs mkvpropedit on filePath with the given extra arguments.
+	ProbeAttachments(ctx context.Context, filePath string) (AttachmentInfo, error)
+	// Apply runs mkvpropedit on filePath with the given extra arguments. It takes
+	// no ctx: an edit in place must never be killed part-way.
 	// Returns combined stdout+stderr, the process exit code, and any exec error.
 	Apply(filePath string, extraArgs []string) (combined string, rc int, err error)
 	// WriteTempTags writes XML to a temp file and returns its path.
 	WriteTempTags(xml string) (string, error)
 	// DownloadPoster fetches a poster image to a temp file and returns its path.
 	// A non-200 status or an empty body is an error.
-	DownloadPoster(url string) (string, error)
+	DownloadPoster(ctx context.Context, url string) (string, error)
 	// Cleanup removes the given temp file paths, ignoring errors.
 	Cleanup(paths ...string)
 	// ExtractTags returns all Matroska tags XML for filePath, per-track included.
 	// Returns ("", nil) when the file has no tags.
-	ExtractTags(filePath string) (string, error)
+	ExtractTags(ctx context.Context, filePath string) (string, error)
 	// ReadTitle returns the file's segment title ("" when it has none), or
 	// errNoMKVMerge when mkvmerge isn't in PATH, or another error when mkvmerge
 	// can't read the file.
-	ReadTitle(filePath string) (string, error)
+	ReadTitle(ctx context.Context, filePath string) (string, error)
 }
 
 // errNoMKVMerge lets ReadTitle's callers tell a missing mkvmerge from a file
@@ -69,11 +71,11 @@ func (r *realMKVRunner) Available() bool {
 	return r.mkvpropedit != ""
 }
 
-func (r *realMKVRunner) ProbeAttachments(filePath string) (AttachmentInfo, error) {
+func (r *realMKVRunner) ProbeAttachments(ctx context.Context, filePath string) (AttachmentInfo, error) {
 	if r.mkvmerge == "" {
 		return AttachmentInfo{}, nil
 	}
-	out, err := exec.Command(r.mkvmerge, "-i", filePath).CombinedOutput()
+	out, err := exec.CommandContext(ctx, r.mkvmerge, "-i", filePath).CombinedOutput()
 	if err != nil {
 		// mkvmerge may exit non-zero for warnings; treat output as valid
 		if len(out) == 0 {
@@ -89,7 +91,7 @@ func (r *realMKVRunner) ProbeAttachments(filePath string) (AttachmentInfo, error
 
 func (r *realMKVRunner) Apply(filePath string, extraArgs []string) (string, int, error) {
 	args := append([]string{filePath}, extraArgs...)
-	cmd := exec.Command(r.mkvpropedit, args...)
+	cmd := exec.CommandContext(context.Background(), r.mkvpropedit, args...)
 	out, err := cmd.CombinedOutput()
 	combined := string(out)
 	rc := 0
@@ -119,9 +121,13 @@ func (r *realMKVRunner) WriteTempTags(xml string) (string, error) {
 	return f.Name(), nil
 }
 
-func (r *realMKVRunner) DownloadPoster(posterURL string) (string, error) {
+func (r *realMKVRunner) DownloadPoster(ctx context.Context, posterURL string) (string, error) {
 	client := &http.Client{Timeout: httpTimeout}
-	resp, err := client.Get(posterURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, posterURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -173,7 +179,7 @@ func (r *realMKVRunner) Cleanup(paths ...string) {
 	}
 }
 
-func (r *realMKVRunner) ExtractTags(filePath string) (string, error) {
+func (r *realMKVRunner) ExtractTags(ctx context.Context, filePath string) (string, error) {
 	if r.mkvextract == "" {
 		return "", fmt.Errorf("mkvextract not found in PATH")
 	}
@@ -185,7 +191,7 @@ func (r *realMKVRunner) ExtractTags(filePath string) (string, error) {
 	f.Close()
 	defer os.Remove(name)
 
-	out, err := exec.Command(r.mkvextract, filePath, "tags", name).CombinedOutput()
+	out, err := exec.CommandContext(ctx, r.mkvextract, filePath, "tags", name).CombinedOutput()
 	if err != nil {
 		// Exit code 1 means warnings only — check output for actual errors.
 		var exitErr *exec.ExitError
@@ -200,11 +206,11 @@ func (r *realMKVRunner) ExtractTags(filePath string) (string, error) {
 	return string(data), nil
 }
 
-func (r *realMKVRunner) ReadTitle(filePath string) (string, error) {
+func (r *realMKVRunner) ReadTitle(ctx context.Context, filePath string) (string, error) {
 	if r.mkvmerge == "" {
 		return "", errNoMKVMerge
 	}
-	out, err := exec.Command(r.mkvmerge, "-J", filePath).Output()
+	out, err := exec.CommandContext(ctx, r.mkvmerge, "-J", filePath).Output()
 	rc := 0
 	var exitErr *exec.ExitError
 	switch {

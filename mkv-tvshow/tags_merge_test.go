@@ -374,7 +374,7 @@ func TestBuildTagXML_EscapesSummary(t *testing.T) {
 func TestApplyMKV_MergesIntoExistingTags(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml", extractTagsXML: trackStatsXML}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	p.applyMKV("show.mkv", "T", "fresh", "1", "", "", "", RatingNone, false)
+	p.applyMKV(t.Context(), "show.mkv", "T", "fresh", "1", "", "", "", RatingNone, false)
 
 	if len(runner.writtenXML) != 1 {
 		t.Fatalf("WriteTempTags calls = %d, want 1", len(runner.writtenXML))
@@ -388,7 +388,7 @@ func TestApplyMKV_MergesIntoExistingTags(t *testing.T) {
 func TestApplyMKV_ExtractFails_DoesNotApply(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml", extractTagsErr: os.ErrNotExist}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	if wroteMKV(p.applyMKV("show.mkv", "T", "fresh", "1", "", "", "", RatingNone, false)) {
+	if wroteMKV(p.applyMKV(t.Context(), "show.mkv", "T", "fresh", "1", "", "", "", RatingNone, false)) {
 		t.Error("applyMKV succeeded, want failure")
 	}
 	if len(runner.calls) != 0 {
@@ -399,7 +399,7 @@ func TestApplyMKV_ExtractFails_DoesNotApply(t *testing.T) {
 func TestApplyMKV_MergeFails_DoesNotApply(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml", extractTagsXML: "<Tags/>"}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	if wroteMKV(p.applyMKV("show.mkv", "T", "fresh", "1", "", "", "", RatingNone, false)) {
+	if wroteMKV(p.applyMKV(t.Context(), "show.mkv", "T", "fresh", "1", "", "", "", RatingNone, false)) {
 		t.Error("applyMKV succeeded, want failure")
 	}
 	if len(runner.calls) != 0 {
@@ -413,7 +413,7 @@ func TestApplyDebandOnlyMKV_EmptiedBlock_WritesEmptyTagsDoc(t *testing.T) {
 		extractTagsXML: `<Tags><Tag><Targets /><Simple><Name>DEBAND</Name><String>true</String></Simple></Tag></Tags>`,
 	}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	if !tagOnlyOK(p.applyDebandOnlyMKV(debandTestFile(t), false)) {
+	if !tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), debandTestFile(t), false)) {
 		t.Fatal("applyDebandOnlyMKV failed")
 	}
 	if len(runner.writtenXML) != 1 || runner.writtenXML[0] != emptyTagsDoc {
@@ -424,7 +424,7 @@ func TestApplyDebandOnlyMKV_EmptiedBlock_WritesEmptyTagsDoc(t *testing.T) {
 func TestApplyDebandOnlyMKV_NotTagsDocument_DoesNotApply(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml", extractTagsXML: "<Tags/>"}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	if tagOnlyOK(p.applyDebandOnlyMKV(debandTestFile(t), true)) {
+	if tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), debandTestFile(t), true)) {
 		t.Error("applyDebandOnlyMKV succeeded, want failure")
 	}
 	if len(runner.calls) != 0 {
@@ -435,7 +435,7 @@ func TestApplyDebandOnlyMKV_NotTagsDocument_DoesNotApply(t *testing.T) {
 func TestApplyRatingOnlyMKV_NotTagsDocument_DoesNotApply(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml", extractTagsXML: "<Tags/>"}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	if tagOnlyOK(p.applyRatingOnlyMKV(debandTestFile(t), RatingM)) {
+	if tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), debandTestFile(t), RatingM)) {
 		t.Error("applyRatingOnlyMKV succeeded, want failure")
 	}
 	if len(runner.calls) != 0 {
@@ -446,7 +446,7 @@ func TestApplyRatingOnlyMKV_NotTagsDocument_DoesNotApply(t *testing.T) {
 func TestApplyMKV_WriteTempTagsFails_DoesNotApply(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsErr: os.ErrPermission}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	if wroteMKV(p.applyMKV("show.mkv", "T", "fresh", "1", "", "", "", RatingNone, false)) {
+	if wroteMKV(p.applyMKV(t.Context(), "show.mkv", "T", "fresh", "1", "", "", "", RatingNone, false)) {
 		t.Error("applyMKV succeeded, want failure")
 	}
 	if len(runner.calls) != 0 {
@@ -468,13 +468,13 @@ func muxTestMKV(t *testing.T, dir, name string, mkvmergeArgs ...string) (string,
 		t.Skip("MKVToolNix not in PATH")
 	}
 	raw := filepath.Join(dir, "raw-"+name)
-	if out, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
+	if out, err := exec.CommandContext(t.Context(), ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
 		"-c:v", "mpeg4", raw).CombinedOutput(); err != nil {
 		t.Fatalf("ffmpeg: %v\n%s", err, out)
 	}
 	path := filepath.Join(dir, name)
 	args := append(append([]string{"-o", path}, mkvmergeArgs...), raw)
-	if out, err := exec.Command(runner.mkvmerge, args...).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), runner.mkvmerge, args...).CombinedOutput(); err != nil {
 		t.Fatalf("mkvmerge: %v\n%s", err, out)
 	}
 	return path, runner
@@ -482,7 +482,7 @@ func muxTestMKV(t *testing.T, dir, name string, mkvmergeArgs ...string) (string,
 
 func extractRealTags(t *testing.T, runner *realMKVRunner, path string) string {
 	t.Helper()
-	tags, err := runner.ExtractTags(path)
+	tags, err := runner.ExtractTags(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,14 +505,14 @@ func TestRealMKVRunner_TagUpdates_KeepOtherTagsWithoutDuplicates(t *testing.T) {
 	ep, runner := muxTestMKV(t, t.TempDir(), "Show - S01E01.mkv")
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
 	for range 2 {
-		if !wroteMKV(p.applyMKV(ep, "Pilot", "a < b & c", "42", "2020-01-02T00:00:00Z", "", "", RatingM, true)) {
+		if !wroteMKV(p.applyMKV(t.Context(), ep, "Pilot", "a < b & c", "42", "2020-01-02T00:00:00Z", "", "", RatingM, true)) {
 			t.Fatal("applyMKV failed")
 		}
 	}
-	if !tagOnlyOK(p.applyRatingOnlyMKV(ep, RatingR16)) {
+	if !tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), ep, RatingR16)) {
 		t.Fatal("applyRatingOnlyMKV failed")
 	}
-	if !tagOnlyOK(p.applyDebandOnlyMKV(ep, false)) {
+	if !tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), ep, false)) {
 		t.Fatal("applyDebandOnlyMKV failed")
 	}
 
@@ -544,7 +544,7 @@ func TestRealMKVRunner_LegacyDuplicateBlocks_ApplySucceeds(t *testing.T) {
 	}
 
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	if !wroteMKV(p.applyMKV(ep, "Pilot", "new", "42", "", "", "", RatingNone, false)) {
+	if !wroteMKV(p.applyMKV(t.Context(), ep, "Pilot", "new", "42", "", "", "", RatingNone, false)) {
 		t.Fatal("applyMKV failed")
 	}
 	tags := extractRealTags(t, runner, ep)
@@ -565,13 +565,13 @@ func TestRealMKVRunner_DebandOnOff_NoEmptyBlock(t *testing.T) {
 	}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
 
-	if !tagOnlyOK(p.applyDebandOnlyMKV(statsOnly, true)) || !tagOnlyOK(p.applyDebandOnlyMKV(statsOnly, false)) {
+	if !tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), statsOnly, true)) || !tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), statsOnly, false)) {
 		t.Fatal("applyDebandOnlyMKV on a stats-only file failed")
 	}
 	tags := extractRealTags(t, runner, statsOnly)
 	assertNameCounts(t, tags, map[string]int{"DEBAND": 0, "_STATISTICS_TAGS": 1})
 
-	if !tagOnlyOK(p.applyDebandOnlyMKV(untagged, false)) {
+	if !tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), untagged, false)) {
 		t.Fatal("applyDebandOnlyMKV on an untagged file failed")
 	}
 }
@@ -590,7 +590,7 @@ func TestRealMKVRunner_WarningExitStillWrites(t *testing.T) {
 	if !mkvpropeditWrote(rc) {
 		t.Errorf("mkvpropeditWrote(%d) = false; the file was written:\n%s", rc, out)
 	}
-	info, err := exec.Command(runner.mkvmerge, "-J", ep).Output()
+	info, err := exec.CommandContext(t.Context(), runner.mkvmerge, "-J", ep).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

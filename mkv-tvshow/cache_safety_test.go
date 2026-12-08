@@ -60,7 +60,7 @@ func runShowsRetry(t *testing.T, retry *RetryList, cache *ShowCache, rc *RatingC
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, map[string]ManualEntry{}, tmdb, runner, prompter,
 		&captureFileTimer{}, retry, rc, []RatingSource{tmdb}, plex, nil)
 	var stats Stats
-	out := captureOutput(t, func() { stats = p.Run() })
+	out := captureOutput(t, func() { stats = p.Run(t.Context()) })
 	return out, stats
 }
 
@@ -116,7 +116,7 @@ func TestProcessorRun_NilCaches(t *testing.T) {
 	p := NewProcessor(Config{MediaDir: t.TempDir(), ProcessAll: true}, nil, map[string]ManualEntry{}, &fakeTMDB{},
 		&fakeMKVRunner{avail: true}, &scriptedPrompter{}, &captureFileTimer{}, nil, nil, nil, nil, nil)
 	var stats Stats
-	captureOutput(t, func() { stats = p.Run() })
+	captureOutput(t, func() { stats = p.Run(t.Context()) })
 	if stats.LostSaves != 0 {
 		t.Errorf("LostSaves = %d; want 0", stats.LostSaves)
 	}
@@ -220,7 +220,7 @@ func TestTitleCheck_TitleCacheSaveFailure(t *testing.T) {
 	checker := NewTitleChecker(Config{MediaDir: dir}, cacheWith(t, map[string]string{"Show": "999"}), nil, tmdb,
 		&assertNoAskPrompter{t: t}, nil, titles, noopTimer{}, nil)
 
-	out := captureOutput(t, checker.Run)
+	out := captureOutput(t, func() { checker.Run(t.Context()) })
 
 	for _, want := range []string{
 		"[!] Failed to save title cache " + titles.path,
@@ -239,7 +239,7 @@ func TestTitleCheck_TitleCacheSaveFailure(t *testing.T) {
 func TestTitleCheck_NilTitleCache(t *testing.T) {
 	checker := NewTitleChecker(Config{MediaDir: t.TempDir()}, cacheWith(t, map[string]string{}), nil, &fakeTMDB{},
 		&assertNoAskPrompter{t: t}, nil, nil, noopTimer{}, nil)
-	captureOutput(t, checker.Run)
+	captureOutput(t, func() { checker.Run(t.Context()) })
 	if checker.LostSaves != 0 {
 		t.Errorf("LostSaves = %d; want 0", checker.LostSaves)
 	}
@@ -271,7 +271,7 @@ func TestMissing_IgnoreListSaveFailure(t *testing.T) {
 		&scriptedPrompter{answers: []string{"all"}}, ignores)
 
 	out := captureOutput(t, func() {
-		if err := checker.Run(); err != nil {
+		if err := checker.Run(t.Context()); err != nil {
 			t.Error(err)
 		}
 	})

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -130,7 +131,7 @@ var (
 // Phase 1 does a single WalkDir over MediaDir to collect qualifying paths grouped
 // by show folder. Phase 2 iterates only the shows that have qualifying files,
 // avoiding TMDB calls for shows whose content is entirely before the cutoff date.
-func (p *Processor) Run() Stats {
+func (p *Processor) Run(ctx context.Context) Stats {
 	var stats Stats
 
 	// Phase 1: single walk over the entire media directory.
@@ -180,7 +181,7 @@ func (p *Processor) Run() Stats {
 	// Phase 2: process each show that has at least one qualifying file.
 	extrasProcessed := false
 	for _, showFolder := range showOrder {
-		showID := p.resolveShowID(showFolder)
+		showID := p.resolveShowID(ctx, showFolder)
 		if showID == "SKIP" {
 			continue
 		}
@@ -193,7 +194,7 @@ func (p *Processor) Run() Stats {
 		mainPoster := ""
 		showFirstAirDate := ""
 		if !p.cfg.RatingsOnly {
-			if details, err := p.tmdb.GetShow(showID); err != nil {
+			if details, err := p.tmdb.GetShow(ctx, showID); err != nil {
 				fmt.Printf("[!] TMDB show lookup failed for %s (show poster and first air date unavailable): %v\n", showFolder, err)
 			} else {
 				if details.PosterPath != "" {
@@ -252,7 +253,7 @@ func (p *Processor) Run() Stats {
 
 						// Fetch season data for poster.
 						if posterSeason != 0 {
-							sr, err := p.seasonData(seasonCache, showID, posterSeason)
+							sr, err := p.seasonData(ctx, seasonCache, showID, posterSeason)
 							if err != nil {
 								p.failTMDBLookup(&stats, filePath, file, err)
 								continue
@@ -264,7 +265,7 @@ func (p *Processor) Run() Stats {
 
 						// Fetch episode metadata when an episode reference is specified.
 						if epNum > 0 {
-							sr, err := p.seasonData(seasonCache, showID, epSeason)
+							sr, err := p.seasonData(ctx, seasonCache, showID, epSeason)
 							if err != nil {
 								p.failTMDBLookup(&stats, filePath, file, err)
 								continue
@@ -297,11 +298,11 @@ func (p *Processor) Run() Stats {
 							title = cleanMetadataTitle(file)
 						}
 
-						rating := p.resolveEpisodeRating(showID, showName, filePath, posterSeason, 0)
+						rating := p.resolveEpisodeRating(ctx, showID, showName, filePath, posterSeason, 0)
 						deband := entry.resolveDeband(fmt.Sprintf("S%02d", posterSeason), "")
 						// Without a date or an episode reference, no date will ever come.
 						awaitingDate := stampDate == "" && epNum > 0
-						if wrote, failed := p.applyMKV(filePath, title, summary, showID, relDate, stampDate, posterURL, rating, deband); wrote {
+						if wrote, failed := p.applyMKV(ctx, filePath, title, summary, showID, relDate, stampDate, posterURL, rating, deband); wrote {
 							p.trackRetry(filePath, file, awaitingDate, failed)
 							showTouched = true
 							extrasProcessed = true
@@ -328,11 +329,11 @@ func (p *Processor) Run() Stats {
 			seasonEffectiveID[sNum] = currID
 
 			// Resolve NZ content rating for this episode.
-			rating := p.resolveEpisodeRating(currID, showName, filePath, tmdbSeason, tmdbEpisode)
+			rating := p.resolveEpisodeRating(ctx, currID, showName, filePath, tmdbSeason, tmdbEpisode)
 
 			if p.cfg.RatingsOnly {
 				// Ratings-only mode: only write LAW_RATING to MKV, skip all other processing.
-				if failed, ok := p.applyRatingOnlyMKV(filePath, rating); ok {
+				if failed, ok := p.applyRatingOnlyMKV(ctx, filePath, rating); ok {
 					showTouched = true
 					stats.countTagged("Rating updated", file, failed)
 				} else {
@@ -346,7 +347,7 @@ func (p *Processor) Run() Stats {
 			// Full processing mode: fetch season data and apply all metadata.
 			var relDate, stampDate, posterURL, summary string
 			posterURL = mainPoster
-			sr, err := p.seasonData(seasonCache, currID, tmdbSeason)
+			sr, err := p.seasonData(ctx, seasonCache, currID, tmdbSeason)
 			if err != nil {
 				p.failTMDBLookup(&stats, filePath, file, err)
 				continue
@@ -405,7 +406,7 @@ func (p *Processor) Run() Stats {
 					fmt.Sprintf("S%02dE%02d", sNum, eNum),
 				)
 			}
-			if wrote, failed := p.applyMKV(filePath, title, summary, currID, relDate, stampDate, posterURL, rating, deband); wrote {
+			if wrote, failed := p.applyMKV(ctx, filePath, title, summary, currID, relDate, stampDate, posterURL, rating, deband); wrote {
 				if isCached && title != cached {
 					p.titleCache.Set(filePath, title)
 					p.titleDirty = true
@@ -423,7 +424,7 @@ func (p *Processor) Run() Stats {
 		}
 
 		// Update Plex, then save the rating cache with the Plex state that recorded.
-		stats.PlexErrors += p.applyPlexRatings(showID, seasonEffectiveID, showName, showFolder, showTouched, p.manualData[showFolder])
+		stats.PlexErrors += p.applyPlexRatings(ctx, showID, seasonEffectiveID, showName, showFolder, showTouched, p.manualData[showFolder])
 		p.ratingSaver.save(showFolder)
 	}
 	for _, lost := range []bool{p.showSaver.finish(), p.ratingSaver.finish(), newRetrySaver(p.retryList).saveOnce(), p.saveChangedTitles()} {
@@ -436,7 +437,7 @@ func (p *Processor) Run() Stats {
 	// processed. The startup RefreshLibraries fires before tagging, so extras get
 	// untagged metadata on first discovery; this post-run scan picks up the tags.
 	if extrasProcessed && p.plex != nil {
-		if err := p.plex.RefreshLibraries(); err != nil {
+		if err := p.plex.RefreshLibraries(ctx); err != nil {
 			fmt.Printf("[!] Plex library refresh failed: %v\n", err)
 			stats.PlexErrors++
 		} else {
@@ -456,7 +457,7 @@ func olderThan(d fs.DirEntry, cutoff time.Time) bool {
 
 // resolveShowID returns the TMDB show ID for showFolder, prompting the user if
 // the show is not already cached or confirmed this session.
-func (p *Processor) resolveShowID(showFolder string) string {
+func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string {
 	if p.sessionSkipped[showFolder] {
 		return "SKIP"
 	}
@@ -495,7 +496,7 @@ func (p *Processor) resolveShowID(showFolder string) string {
 	searchQuery := cleanSearchQuery(showFolder)
 	fmt.Printf("\n--- New Show Found: %s ---\n", showFolder)
 
-	results, err := p.tmdb.SearchTV(searchQuery)
+	results, err := p.tmdb.SearchTV(ctx, searchQuery)
 	var resID string
 	if err != nil || len(results) == 0 {
 		ans, _ := p.prompter.Ask("No results. Enter TMDB ID or 's' to skip: ")
@@ -603,7 +604,7 @@ func (p *Processor) normalizeFilename(dir, file string) (string, string) {
 // differ or be empty) is used for filesystem timestamps. wrote is whether
 // mkvpropedit wrote the file; failed names the later steps that didn't
 // complete ("poster", "timestamps", "mtime", "ctime"). Errors are printed.
-func (p *Processor) applyMKV(filePath, title, summary, tmdbID, dateStr, stampDate, posterURL string, rating NZRating, deband bool) (wrote bool, failed []string) {
+func (p *Processor) applyMKV(ctx context.Context, filePath, title, summary, tmdbID, dateStr, stampDate, posterURL string, rating NZRating, deband bool) (wrote bool, failed []string) {
 	if !p.mkv.Available() {
 		fmt.Println("  [!] mkvpropedit not found in PATH")
 		return false, nil
@@ -617,7 +618,7 @@ func (p *Processor) applyMKV(filePath, title, summary, tmdbID, dateStr, stampDat
 	// Write the tags, merged into the file's existing ones, to a temp file.
 	var tagsPath string
 	if xml := buildTagXML(summary, tmdbID, dateStr, rating, deband); xml != "" {
-		existing, err := p.mkv.ExtractTags(filePath)
+		existing, err := p.mkv.ExtractTags(ctx, filePath)
 		if err != nil {
 			fmt.Printf("  [!] Failed to extract tags: %v\n", err)
 			return false, nil
@@ -637,12 +638,12 @@ func (p *Processor) applyMKV(filePath, title, summary, tmdbID, dateStr, stampDat
 	// so a missing poster or failed download leaves the old cover in place.
 	var posterPath string
 	if posterURL != "" {
-		if path, err := p.mkv.DownloadPoster(posterURL); err != nil {
+		if path, err := p.mkv.DownloadPoster(ctx, posterURL); err != nil {
 			fmt.Printf("  [!] Poster download failed; cover unchanged: %v\n", err)
 			failed = append(failed, "poster")
 		} else {
 			posterPath = path
-			attachInfo, _ := p.mkv.ProbeAttachments(filePath)
+			attachInfo, _ := p.mkv.ProbeAttachments(ctx, filePath)
 			if attachInfo.HasJPEG {
 				args = append(args, "--delete-attachment", "mime-type:image/jpeg")
 			}
@@ -713,7 +714,7 @@ func setFileTimes(timer FileTimer, filePath string, t time.Time) (failed []strin
 // episodes of the same show within one run.
 // filePath is the absolute path to the MKV being processed; used as a
 // last-resort Plex lookup when TMDB GUID and title matching both fail.
-func (p *Processor) resolveEpisodeRating(tmdbID, showName, filePath string, season, episode int) NZRating {
+func (p *Processor) resolveEpisodeRating(ctx context.Context, tmdbID, showName, filePath string, season, episode int) NZRating {
 	if p.ratingCache == nil {
 		return RatingNone
 	}
@@ -739,7 +740,7 @@ func (p *Processor) resolveEpisodeRating(tmdbID, showName, filePath string, seas
 	// the prompt entirely when a source happened to have data).
 	var suggested NZRating
 	for _, src := range p.ratingSources {
-		r, err := src.FetchEpisodeRating(tmdbID, showName, season, episode)
+		r, err := src.FetchEpisodeRating(ctx, tmdbID, showName, season, episode)
 		if err != nil {
 			fmt.Printf("  [!] %s episode rating error: %v\n", src.Name(), err)
 			continue
@@ -751,7 +752,7 @@ func (p *Processor) resolveEpisodeRating(tmdbID, showName, filePath string, seas
 	}
 	if suggested == RatingNone {
 		for _, src := range p.ratingSources {
-			r, err := src.FetchShowRating(tmdbID, showName)
+			r, err := src.FetchShowRating(ctx, tmdbID, showName)
 			if err != nil {
 				fmt.Printf("  [!] %s show rating error: %v\n", src.Name(), err)
 				continue
@@ -771,7 +772,7 @@ func (p *Processor) resolveEpisodeRating(tmdbID, showName, filePath string, seas
 		return cached
 	}
 
-	plexDefault := p.plexRatingDefault(tmdbID, showName, filePath)
+	plexDefault := p.plexRatingDefault(ctx, tmdbID, showName, filePath)
 
 	// Prompt the user once per show per run, offering a source's rating, or
 	// else Plex's, as the default.
@@ -801,7 +802,7 @@ func (p *Processor) resolveEpisodeRating(tmdbID, showName, filePath string, seas
 // file path (most reliable for anime whose Plex title differs from the
 // folder name). It moves to the next lookup only when the previous one found
 // nothing; a failed lookup is reported and gives no default.
-func (p *Processor) plexRatingDefault(tmdbID, showName, filePath string) NZRating {
+func (p *Processor) plexRatingDefault(ctx context.Context, tmdbID, showName, filePath string) NZRating {
 	if p.plex == nil {
 		return RatingNone
 	}
@@ -810,11 +811,11 @@ func (p *Processor) plexRatingDefault(tmdbID, showName, filePath string) NZRatin
 		find func() (string, error)
 	}
 	lookups := []lookup{
-		{"TMDB GUID", func() (string, error) { return p.plex.FindShowByTMDBID(tmdbID) }},
-		{"title", func() (string, error) { return p.plex.FindShowByTitle(showName) }},
+		{"TMDB GUID", func() (string, error) { return p.plex.FindShowByTMDBID(ctx, tmdbID) }},
+		{"title", func() (string, error) { return p.plex.FindShowByTitle(ctx, showName) }},
 	}
 	if filePath != "" {
-		lookups = append(lookups, lookup{"file path", func() (string, error) { return p.plex.FindShowByFilePath(filePath) }})
+		lookups = append(lookups, lookup{"file path", func() (string, error) { return p.plex.FindShowByFilePath(ctx, filePath) }})
 	}
 	var showKey string
 	for _, l := range lookups {
@@ -835,7 +836,7 @@ func (p *Processor) plexRatingDefault(tmdbID, showName, filePath string) NZRatin
 	if p.sessionPlexKey != nil {
 		p.sessionPlexKey[tmdbID] = showKey
 	}
-	r, err := p.plex.GetContentRating(showKey)
+	r, err := p.plex.GetContentRating(ctx, showKey)
 	if err != nil {
 		fmt.Printf("  [!] Plex: rating fetch failed for %q: %v\n", showName, err)
 		return RatingNone
@@ -852,7 +853,7 @@ func (p *Processor) plexRatingDefault(tmdbID, showName, filePath string) NZRatin
 // mkv-tvshow in full mode) don't see every file as newly modified.
 // ok is true even when rating is RatingNone (nothing to do, not a failure);
 // failed is as rewriteTags'.
-func (p *Processor) applyRatingOnlyMKV(filePath string, rating NZRating) (failed []string, ok bool) {
+func (p *Processor) applyRatingOnlyMKV(ctx context.Context, filePath string, rating NZRating) (failed []string, ok bool) {
 	if !p.mkv.Available() {
 		fmt.Println("  [!] mkvpropedit not found in PATH")
 		return nil, false
@@ -866,7 +867,7 @@ func (p *Processor) applyRatingOnlyMKV(filePath string, rating NZRating) (failed
 		return nil, true
 	}
 
-	failed, ok = p.rewriteTags(filePath, func(xml string) (string, error) {
+	failed, ok = p.rewriteTags(ctx, filePath, func(xml string) (string, error) {
 		return updateRatingInXML(xml, rating)
 	})
 	// Record that the tags have been written so subsequent runs can skip this file.
@@ -879,12 +880,12 @@ func (p *Processor) applyRatingOnlyMKV(filePath string, rating NZRating) (failed
 // applyDebandOnlyMKV updates only the DEBAND tag in an MKV file, preserving
 // all other existing tags and restoring the original file timestamps afterward.
 // failed and ok are as rewriteTags'.
-func (p *Processor) applyDebandOnlyMKV(filePath string, deband bool) (failed []string, ok bool) {
+func (p *Processor) applyDebandOnlyMKV(ctx context.Context, filePath string, deband bool) (failed []string, ok bool) {
 	if !p.mkv.Available() {
 		fmt.Println("  [!] mkvpropedit not found in PATH")
 		return nil, false
 	}
-	return p.rewriteTags(filePath, func(xml string) (string, error) {
+	return p.rewriteTags(ctx, filePath, func(xml string) (string, error) {
 		return updateDebandInXML(xml, deband)
 	})
 }
@@ -894,14 +895,14 @@ func (p *Processor) applyDebandOnlyMKV(filePath string, deband bool) (failed []s
 // unmodified to other tools. ok is false when the tags weren't written; failed
 // names the timestamps ("mtime", "ctime") that couldn't be restored. Errors
 // are printed.
-func (p *Processor) rewriteTags(filePath string, update func(string) (string, error)) (failed []string, ok bool) {
+func (p *Processor) rewriteTags(ctx context.Context, filePath string, update func(string) (string, error)) (failed []string, ok bool) {
 	origStat, err := os.Stat(filePath)
 	if err != nil {
 		fmt.Printf("  [!] Cannot read timestamps to restore, not tagging: %v\n", err)
 		return nil, false
 	}
 
-	currentXML, err := p.mkv.ExtractTags(filePath)
+	currentXML, err := p.mkv.ExtractTags(ctx, filePath)
 	if err != nil {
 		fmt.Printf("  [!] Failed to extract tags: %v\n", err)
 		return nil, false
@@ -938,7 +939,7 @@ func (p *Processor) rewriteTags(filePath string, update func(string) (string, er
 // that have an explicit deband configuration in manual_data.json. It makes no
 // TMDB API calls and preserves all other existing tags and file timestamps.
 // Files with no deband configuration are skipped entirely.
-func (p *Processor) RunDebandOnly() Stats {
+func (p *Processor) RunDebandOnly(ctx context.Context) Stats {
 	var stats Stats
 
 	showFiles := map[string][]string{}
@@ -991,7 +992,7 @@ func (p *Processor) RunDebandOnly() Stats {
 					continue
 				}
 				deband := entry.resolveDeband(seasonKey, "")
-				if failed, ok := p.applyDebandOnlyMKV(filePath, deband); ok {
+				if failed, ok := p.applyDebandOnlyMKV(ctx, filePath, deband); ok {
 					stats.countTagged("Deband updated (extra)", file, failed)
 				} else {
 					fmt.Printf("  [X] Deband update failed: %s\n", file)
@@ -1014,7 +1015,7 @@ func (p *Processor) RunDebandOnly() Stats {
 			}
 
 			deband := entry.resolveDeband(seasonKey, episodeKey)
-			if failed, ok := p.applyDebandOnlyMKV(filePath, deband); ok {
+			if failed, ok := p.applyDebandOnlyMKV(ctx, filePath, deband); ok {
 				stats.countTagged("Deband updated", file, failed)
 			} else {
 				fmt.Printf("  [X] Deband update failed: %s\n", file)
@@ -1046,7 +1047,7 @@ func (p *Processor) saveChangedTitles() (lost bool) {
 // entry is the show's manual_data entry, supplying any per-account audio
 // language overrides. errs counts the lookups and pushes that failed, each
 // printed.
-func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]string, showName, showFolder string, touched bool, entry ManualEntry) (errs int) {
+func (p *Processor) applyPlexRatings(ctx context.Context, tmdbID string, seasonEffectiveID map[int]string, showName, showFolder string, touched bool, entry ManualEntry) (errs int) {
 	if p.plex == nil || p.ratingCache == nil {
 		return errs
 	}
@@ -1056,7 +1057,7 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 	showKey, ok := p.sessionPlexKey[tmdbID]
 	if !ok {
 		var err error
-		showKey, err = p.plex.FindShowByTMDBID(tmdbID)
+		showKey, err = p.plex.FindShowByTMDBID(ctx, tmdbID)
 		if err != nil {
 			if !errors.Is(err, ErrPlexNotFound) {
 				fmt.Printf("  [!] Plex: FindShowByTMDBID(%s): %v\n", tmdbID, err)
@@ -1064,7 +1065,7 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 			} else {
 				// Title fallback for shows using non-TMDB agents (e.g. HAMA).
 				var titleErr error
-				showKey, titleErr = p.plex.FindShowByTitle(showName)
+				showKey, titleErr = p.plex.FindShowByTitle(ctx, showName)
 				if titleErr != nil && !errors.Is(titleErr, ErrPlexNotFound) {
 					fmt.Printf("  [!] Plex: FindShowByTitle(%q): %v\n", showName, titleErr)
 					errs++
@@ -1078,7 +1079,7 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 	// Persist the resolved key so --language-only can find this show without scanning files.
 	p.ratingCache.SetPlexKey(tmdbID, showKey)
 
-	seasons, err := p.plex.GetSeasons(showKey)
+	seasons, err := p.plex.GetSeasons(ctx, showKey)
 	if err != nil {
 		fmt.Printf("  [!] Plex: GetSeasons(%s): %v\n", showKey, err)
 		errs++
@@ -1100,7 +1101,7 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 
 	showMax := RatingNone
 	for _, season := range seasons {
-		episodes, err := p.plex.GetEpisodes(season.RatingKey)
+		episodes, err := p.plex.GetEpisodes(ctx, season.RatingKey)
 		if err != nil {
 			fmt.Printf("  [!] Plex: GetEpisodes(%s) season %d: %v\n", season.RatingKey, season.SeasonNumber, err)
 			errs++
@@ -1122,7 +1123,7 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 			if !ok || r == RatingNone {
 				continue
 			}
-			if err := p.plex.SetContentRating(ep.RatingKey, PlexTypeEpisode, r); err != nil {
+			if err := p.plex.SetContentRating(ctx, ep.RatingKey, PlexTypeEpisode, r); err != nil {
 				fmt.Printf("  [!] Plex: set episode %s rating: %v\n", ep.RatingKey, err)
 				errs++
 			}
@@ -1141,14 +1142,14 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 				continue
 			}
 			epTitle := cleanMetadataTitle(manualEntry.TitleOverrides[localKey])
-			if err := p.plex.SetEpisodeMetadata(ep.RatingKey, epTitle, epDate); err != nil {
+			if err := p.plex.SetEpisodeMetadata(ctx, ep.RatingKey, epTitle, epDate); err != nil {
 				fmt.Printf("  [!] Plex: set episode %s metadata: %v\n", ep.RatingKey, err)
 				errs++
 			}
 		}
 
 		if seasonMax != RatingNone {
-			if err := p.plex.SetContentRating(season.RatingKey, PlexTypeSeason, seasonMax); err != nil {
+			if err := p.plex.SetContentRating(ctx, season.RatingKey, PlexTypeSeason, seasonMax); err != nil {
 				fmt.Printf("  [!] Plex: set season %s rating: %v\n", season.RatingKey, err)
 				errs++
 			}
@@ -1157,20 +1158,20 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 	}
 
 	if showMax != RatingNone {
-		if err := p.plex.SetContentRating(showKey, PlexTypeShow, showMax); err != nil {
+		if err := p.plex.SetContentRating(ctx, showKey, PlexTypeShow, showMax); err != nil {
 			fmt.Printf("  [!] Plex: set show %s rating: %v\n", showKey, err)
 			errs++
 		}
 	}
 
 	if !p.cfg.RatingsOnly {
-		if !p.applyPlexAudioLanguage(showKey, tmdbID, showName, entry) {
+		if !p.applyPlexAudioLanguage(ctx, showKey, tmdbID, showName, entry) {
 			errs++
 		}
 	}
 
 	if touched {
-		if err := p.plex.RefreshMetadata(showKey); err != nil {
+		if err := p.plex.RefreshMetadata(ctx, showKey); err != nil {
 			fmt.Printf("  [!] Plex: refresh metadata for show %s: %v\n", showKey, err)
 			errs++
 		} else {
@@ -1183,14 +1184,14 @@ func (p *Processor) applyPlexRatings(tmdbID string, seasonEffectiveID map[int]st
 // originalLang returns the TMDB original_language code (ISO 639-1) for the
 // given show, using the session cache to avoid redundant API calls. It is ""
 // when TMDB has none, or there is no TMDB client; err is a failed TMDB lookup.
-func (p *Processor) originalLang(tmdbID string) (string, error) {
+func (p *Processor) originalLang(ctx context.Context, tmdbID string) (string, error) {
 	if lang, ok := p.sessionOriginalLang[tmdbID]; ok {
 		return lang, nil
 	}
 	if p.tmdb == nil {
 		return "", nil
 	}
-	details, err := p.tmdb.GetShow(tmdbID)
+	details, err := p.tmdb.GetShow(ctx, tmdbID)
 	if err != nil {
 		return "", err
 	}
@@ -1203,12 +1204,12 @@ func (p *Processor) originalLang(tmdbID string) (string, error) {
 // seasonData returns a TMDB season, caching it in cache. A season TMDB doesn't
 // have is reported once and is an empty result. Any other error is returned
 // and not cached, so the next episode tries again.
-func (p *Processor) seasonData(cache map[string]SeasonResult, showID string, season int) (SeasonResult, error) {
+func (p *Processor) seasonData(ctx context.Context, cache map[string]SeasonResult, showID string, season int) (SeasonResult, error) {
 	key := fmt.Sprintf("%s_S%d", showID, season)
 	if sr, ok := cache[key]; ok {
 		return sr, nil
 	}
-	sr, err := p.tmdb.GetSeason(showID, season)
+	sr, err := p.tmdb.GetSeason(ctx, showID, season)
 	if errors.Is(err, errTMDBNotFound) {
 		// TMDB's 404 is the same for a missing season and a wrong show ID
 		// (e.g. a typo in a manual_data override), so say which was asked for.
@@ -1275,11 +1276,11 @@ func (p *Processor) failTMDBLookup(stats *Stats, filePath, file string, err erro
 // applied when no language is known for the primary account. ok is false when
 // the TMDB lookup or the push failed (printed); a failed alt account is only
 // named, as in --language-only.
-func (p *Processor) applyPlexAudioLanguage(showKey, tmdbID, showName string, entry ManualEntry) (ok bool) {
+func (p *Processor) applyPlexAudioLanguage(ctx context.Context, showKey, tmdbID, showName string, entry ManualEntry) (ok bool) {
 	if p.ratingCache == nil {
 		return true
 	}
-	langs, err := p.showAudioLangs(tmdbID, entry)
+	langs, err := p.showAudioLangs(ctx, tmdbID, entry)
 	if err != nil {
 		fmt.Printf("  [!] TMDB show lookup failed for ID %s (original language unknown): %v\n", tmdbID, err)
 		return false
@@ -1291,7 +1292,7 @@ func (p *Processor) applyPlexAudioLanguage(showKey, tmdbID, showName string, ent
 	if !due {
 		return true
 	}
-	set, altSuffix, err := p.setAudioLanguage(showKey, tmdbID, langs, applied)
+	set, altSuffix, err := p.setAudioLanguage(ctx, showKey, tmdbID, langs, applied)
 	switch {
 	case errors.Is(err, ErrPlexNotFound):
 		// The show key is stale and was cleared; the next run looks it up again.
@@ -1307,11 +1308,11 @@ func (p *Processor) applyPlexAudioLanguage(showKey, tmdbID, showName string, ent
 // showAudioLangs returns the show's audio languages from its manual_data.json
 // entry, with TMDB's original language as the default when the entry sets
 // none. An empty Default means no language is known; err is a failed TMDB lookup.
-func (p *Processor) showAudioLangs(tmdbID string, entry ManualEntry) (AudioLangs, error) {
+func (p *Processor) showAudioLangs(ctx context.Context, tmdbID string, entry ManualEntry) (AudioLangs, error) {
 	tmdbLang := ""
 	if entry.Language == "" {
 		var err error
-		if tmdbLang, err = p.originalLang(tmdbID); err != nil {
+		if tmdbLang, err = p.originalLang(ctx, tmdbID); err != nil {
 			return AudioLangs{}, err
 		}
 	}
@@ -1337,19 +1338,19 @@ func (p *Processor) languageDue(tmdbID string, langs AudioLangs) (applied string
 // or "" when no account was pushed to: only removed alt accounts differed, or
 // every alt that needed it failed. A show key Plex no longer has is cleared,
 // and err is ErrPlexNotFound.
-func (p *Processor) setAudioLanguage(showKey, tmdbID string, langs AudioLangs, applied string) (set, altSuffix string, err error) {
+func (p *Processor) setAudioLanguage(ctx context.Context, showKey, tmdbID string, langs AudioLangs, applied string) (set, altSuffix string, err error) {
 	sig := appliedLangSignature(p.plex, langs)
 	record := sig
 	pushed := false
 	multi, isMulti := p.plex.(multiAccountReporter)
 	switch {
 	case isMulti:
-		record, pushed, err = multi.setLanguagePending(showKey, langs, applied)
+		record, pushed, err = multi.setLanguagePending(ctx, showKey, langs, applied)
 	case parseLangSignature(applied)[""] == sig:
 		// Only alt entries differ (their tokens were removed): the primary
 		// already has its language, so it isn't pushed again.
 	default:
-		err = p.plex.SetAudioLanguage(showKey, langs)
+		err = p.plex.SetAudioLanguage(ctx, showKey, langs)
 		pushed = true
 	}
 	if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,8 +51,8 @@ type cloudPage struct {
 type CloudHistoryClient interface {
 	// CloudHistoryPage reads the page of user uuid's history that starts at
 	// cursor after; "" is the first page.
-	CloudHistoryPage(uuid, after string) (cloudPage, error)
-	RemoveActivity(id string) error
+	CloudHistoryPage(ctx context.Context, uuid, after string) (cloudPage, error)
+	RemoveActivity(ctx context.Context, id string) error
 }
 
 // rateLimitError is plex.tv refusing a request until After has passed; 0
@@ -111,12 +112,12 @@ type graphQLError struct {
 // *rateLimitError; another status than 2xx as a *plexTVStatusError, with the
 // reply's GraphQL errors; a 2xx reply cut off, empty, followed by more, or
 // with no errors and no readable data, as an *unconfirmedError.
-func (c *plexTVClient) graphQL(operation, query string, variables map[string]any, data any) error {
+func (c *plexTVClient) graphQL(ctx context.Context, operation, query string, variables map[string]any, data any) error {
 	body, err := json.Marshal(map[string]any{"operationName": operation, "query": query, "variables": variables})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, c.communityURL+"/api", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.communityURL+"/api", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -251,7 +252,7 @@ func cloudEntryOf(id, date string, item cloudItem) cloudEntry {
 }
 
 // CloudHistoryPage implements CloudHistoryClient.
-func (c *plexTVClient) CloudHistoryPage(uuid, after string) (cloudPage, error) {
+func (c *plexTVClient) CloudHistoryPage(ctx context.Context, uuid, after string) (cloudPage, error) {
 	if uuid == "" {
 		return cloudPage{}, errors.New("plex.tv: no user id to read the watch history of")
 	}
@@ -274,7 +275,7 @@ func (c *plexTVClient) CloudHistoryPage(uuid, after string) (cloudPage, error) {
 	if after != "" {
 		vars["after"] = after
 	}
-	if err := c.graphQL("GetWatchHistoryHub", watchHistoryQuery, vars, &data); err != nil {
+	if err := c.graphQL(ctx, "GetWatchHistoryHub", watchHistoryQuery, vars, &data); err != nil {
 		return cloudPage{}, err
 	}
 	if data.User == nil || data.User.WatchHistory == nil {
@@ -294,7 +295,7 @@ func (c *plexTVClient) CloudHistoryPage(uuid, after string) (cloudPage, error) {
 // RemoveActivity implements CloudHistoryClient: it deletes one watch history
 // item. A reply other than true is an *unconfirmedError, and a rate limit a
 // *rateLimitError for the caller to wait out.
-func (c *plexTVClient) RemoveActivity(id string) error {
+func (c *plexTVClient) RemoveActivity(ctx context.Context, id string) error {
 	if id == "" {
 		return errors.New("plex.tv: no watch history item id to remove")
 	}
@@ -302,7 +303,7 @@ func (c *plexTVClient) RemoveActivity(id string) error {
 		RemoveActivity *bool `json:"removeActivity"`
 	}
 	vars := map[string]any{"input": map[string]any{"id": id, "type": "WATCH_HISTORY"}}
-	if err := c.graphQL("removeActivity", removeActivityMutation, vars, &data); err != nil {
+	if err := c.graphQL(ctx, "removeActivity", removeActivityMutation, vars, &data); err != nil {
 		return err
 	}
 	switch {

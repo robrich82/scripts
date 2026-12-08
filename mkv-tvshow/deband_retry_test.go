@@ -22,7 +22,7 @@ func debandRenameRun(t *testing.T, retry *RetryList, listed bool) (oldPath, newP
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml", extractTagsXML: "<Tags></Tags>"}
 	manual := map[string]ManualEntry{"Banded": {DebandEpisodes: map[string]bool{"S01E01": true}}}
 	p := NewProcessor(Config{MediaDir: dir}, nil, manual, nil, runner, nil, noopTimer{}, retry, nil, nil, nil, nil)
-	captureStdout(t, func() { stats = p.RunDebandOnly() })
+	captureStdout(t, func() { stats = p.RunDebandOnly(t.Context()) })
 	if _, err := os.Stat(newPath); err != nil {
 		t.Fatalf("the file wasn't renamed: %v", err)
 	}

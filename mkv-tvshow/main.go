@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -28,6 +29,7 @@ func main() {
 	flag.Var(&clearHistoryShows, "clear-history", `Delete a show's Plex watch history, and on plex.tv too when the account is the token owner's, given as "Title" or "Title (Year)"; repeat for more shows. Lists the entries and asks first, then exits.`)
 	historyAccount := flag.String("account", "", "With --clear-history, the Plex server account whose history to clear, by name. Defaults to the PLEX_TOKEN owner.")
 	flag.Parse()
+	ctx := context.Background()
 
 	if names := conflictingModes([]oneShotMode{
 		{"--clean", *cleanFlag},
@@ -59,7 +61,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: give each title its own --clear-history, quoted if it has spaces or a year, e.g. --clear-history \"Bluey (2018)\" --clear-history Fargo.\n", flag.Arg(0))
 			os.Exit(1)
 		}
-		runClearHistory(clearHistoryShows, *historyAccount)
+		runClearHistory(ctx, clearHistoryShows, *historyAccount)
 		return
 	}
 
@@ -126,7 +128,7 @@ func main() {
 		cfg := Config{MediaDir: mediaDir}
 		processor := NewProcessor(cfg, nil, debandManualData, nil, mkv, nil, timer, debandRetryList, nil, nil, nil, debandTitleCache)
 		fmt.Printf("Updating DEBAND tags in %s...\n", mediaDir)
-		stats := processor.RunDebandOnly()
+		stats := processor.RunDebandOnly(ctx)
 		fmt.Printf("\nDone. Updated: %d  Failed: %d\n", stats.Success, stats.Failed)
 		exitIfSavesLost(stats.LostSaves)
 		return
@@ -183,7 +185,7 @@ func main() {
 		cfg := Config{MediaDir: mediaDir}
 		checker := NewMissingChecker(cfg, cache, missingManualData, tmdb, prompter, ignoreList)
 		fmt.Printf("Checking for missing episodes in %s...\n", mediaDir)
-		if err := checker.Run(); err != nil {
+		if err := checker.Run(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -211,7 +213,7 @@ func main() {
 		cfg := Config{OverwriteLanguage: *overwriteLanguage}
 		processor := NewProcessor(cfg, cache, langManualData, tmdb, nil, nil, nil, nil, ratingCache, nil, plexClient, nil)
 		fmt.Println("Setting the Plex audio language for every cached show...")
-		stats := processor.RunLanguageOnly()
+		stats := processor.RunLanguageOnly(ctx)
 		fmt.Printf("\nDone. Updated: %d  Skipped: %d  Errors: %d\n", stats.Updated, stats.Skipped, stats.Errors)
 		exitIfSavesLost(stats.LostSaves)
 		return
@@ -231,7 +233,7 @@ func main() {
 		cfg := Config{MediaDir: mediaDir}
 		checker := NewTitleChecker(cfg, cache, titleManualData, tmdb, prompter, mkv, titleCache, timer, retryList)
 		fmt.Printf("Checking episode titles in %s...\n", mediaDir)
-		checker.Run()
+		checker.Run(ctx)
 		exitIfSavesLost(checker.LostSaves)
 		return
 	}
@@ -273,7 +275,7 @@ func main() {
 	}
 
 	if plexClient != nil {
-		if err := plexClient.RefreshLibraries(); err != nil {
+		if err := plexClient.RefreshLibraries(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Plex library refresh failed: %v\n", err)
 		} else {
 			fmt.Println("Plex libraries refreshed.")
@@ -283,7 +285,7 @@ func main() {
 	fmt.Printf("Scanning %s...\n", mediaDir)
 
 	processor := NewProcessor(cfg, cache, manualData, tmdb, mkv, prompter, timer, retryList, ratingCache, sources, plexClient, titleCache)
-	stats := processor.Run()
+	stats := processor.Run(ctx)
 
 	fmt.Printf("\nDone. Success: %d  Failed: %d  Skipped (old): %d  Plex errors: %d\n",
 		stats.Success, stats.Failed, stats.SkippedOld, stats.PlexErrors)

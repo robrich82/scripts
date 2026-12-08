@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -154,7 +155,7 @@ const (
 // ownerFunc is an OwnerLookup from a function.
 type ownerFunc func() (plexTVUser, error)
 
-func (f ownerFunc) User() (plexTVUser, error) { return f() }
+func (f ownerFunc) User(_ context.Context) (plexTVUser, error) { return f() }
 
 // clearPlan is what a run found to clear: the server account and its matched
 // history, and the PLEX_TOKEN owner's matched plex.tv history when the account
@@ -170,14 +171,14 @@ type clearPlan struct {
 
 // planClear reads both histories and matches the targets in them. It changes
 // nothing.
-func planClear(targets []historyTarget, account string, d clearHistoryDeps, retry func(func() error) error) (clearPlan, error) {
+func planClear(ctx context.Context, targets []historyTarget, account string, d clearHistoryDeps, retry func(func() error) error) (clearPlan, error) {
 	// resolveHistoryAccount and plexTVAccount both need the owner: ask once.
-	owner := ownerFunc(sync.OnceValues(d.owner.User))
-	acct, err := resolveHistoryAccount(d.server, owner, account)
+	owner := ownerFunc(sync.OnceValues(func() (plexTVUser, error) { return d.owner.User(ctx) }))
+	acct, err := resolveHistoryAccount(ctx, d.server, owner, account)
 	if err != nil {
 		return clearPlan{}, err
 	}
-	entries, err := d.server.WatchHistory(acct.ID)
+	entries, err := d.server.WatchHistory(ctx, acct.ID)
 	if err != nil {
 		return clearPlan{}, err
 	}
@@ -188,14 +189,14 @@ func planClear(targets []historyTarget, account string, d clearHistoryDeps, retr
 		}
 	}
 	p := clearPlan{acct: acct, server: planHistory(entries, targets)}
-	p.owner, p.cloudSkipped, err = plexTVAccount(owner, acct)
+	p.owner, p.cloudSkipped, err = plexTVAccount(ctx, owner, acct)
 	if err != nil {
 		return clearPlan{}, err
 	}
 	if p.cloudSkipped != "" {
 		return p, nil
 	}
-	p.cloudRead, err = readCloudHistory(d.cloud, p.owner.UUID, retry)
+	p.cloudRead, err = readCloudHistory(ctx, d.cloud, p.owner.UUID, retry)
 	if err != nil {
 		return clearPlan{}, err
 	}
@@ -207,13 +208,13 @@ func planClear(targets []historyTarget, account string, d clearHistoryDeps, retr
 // shows, and the PLEX_TOKEN owner's plex.tv history when that account is
 // theirs, after listing the matches and asking. account is a server account
 // name; "" means the PLEX_TOKEN owner.
-func clearHistory(args []string, account string, d clearHistoryDeps) error {
+func clearHistory(ctx context.Context, args []string, account string, d clearHistoryDeps) error {
 	targets, err := parseHistoryTargets(args)
 	if err != nil {
 		return err
 	}
 	retry := func(f func() error) error { return waitOutRateLimit(d.out, d.sleep, f) }
-	p, err := planClear(targets, account, d, retry)
+	p, err := planClear(ctx, targets, account, d, retry)
 	if err != nil {
 		return fmt.Errorf("%w; nothing was deleted", err)
 	}
@@ -259,13 +260,13 @@ func clearHistory(args []string, account string, d clearHistoryDeps) error {
 	fmt.Fprintf(d.out, "Recorded the entries in %s\n", recordPath)
 
 	record.Failed = deleteEach(d.out, "the server", server.matched, func(e historyEntry) string { return e.HistoryKey },
-		describeHistoryEntry, d.server.DeleteHistory).failed
-	removeCloud := func(id string) error { return retry(func() error { return d.cloud.RemoveActivity(id) }) }
+		describeHistoryEntry, func(key string) error { return d.server.DeleteHistory(ctx, key) }).failed
+	removeCloud := func(id string) error { return retry(func() error { return d.cloud.RemoveActivity(ctx, id) }) }
 	removed := deleteEach(d.out, "plex.tv", cloud.matched, func(e cloudEntry) string { return e.ID }, cloud.describe, removeCloud)
 	record.FailedPlexTV = removed.failed
 	added := 0
 	if len(cloud.matched) > 0 {
-		check := checkCloudRemoved(d, retry, p, targets, removed)
+		check := checkCloudRemoved(ctx, d, retry, p, targets, removed)
 		record.FailedPlexTV, record.PlexTVUnchecked, added = check.failed, check.unchecked, check.added
 	}
 	record.Complete = true
@@ -337,8 +338,8 @@ func failedFields(r historyRecord) string {
 
 // resolveHistoryAccount finds the server account to clear: the one named
 // account, or the PLEX_TOKEN owner's, found by plex.tv username.
-func resolveHistoryAccount(server HistoryClient, owner OwnerLookup, account string) (plexAccount, error) {
-	accounts, err := server.Accounts()
+func resolveHistoryAccount(ctx context.Context, server HistoryClient, owner OwnerLookup, account string) (plexAccount, error) {
+	accounts, err := server.Accounts(ctx)
 	if err != nil {
 		return plexAccount{}, err
 	}
@@ -354,7 +355,7 @@ func resolveHistoryAccount(server HistoryClient, owner OwnerLookup, account stri
 	list := strings.Join(names, ", ")
 	name := account
 	if name == "" {
-		user, err := owner.User()
+		user, err := owner.User(ctx)
 		if tokenRefused(err) != nil {
 			// With --account, plexTVAccount skips plex.tv for this.
 			return plexAccount{}, fmt.Errorf("finding the PLEX_TOKEN owner: %w; pass --account (one of: %s)", err, list)
@@ -726,7 +727,7 @@ func updateHistoryRecord(path string, record historyRecord) error {
 }
 
 // runClearHistory is --clear-history: it exits 1 on any error.
-func runClearHistory(args []string, account string) {
+func runClearHistory(ctx context.Context, args []string, account string) {
 	plexURL, plexToken := os.Getenv("PLEX_URL"), os.Getenv("PLEX_TOKEN")
 	if plexURL == "" || plexToken == "" {
 		fmt.Fprintln(os.Stderr, "Error: --clear-history deletes Plex watch history: set PLEX_URL and PLEX_TOKEN.")
@@ -738,7 +739,7 @@ func runClearHistory(args []string, account string) {
 		os.Exit(1)
 	}
 	plexTV := newPlexTVClient(plexTVBaseURL, plexTVCommunityURL, plexToken)
-	err = clearHistory(args, account, clearHistoryDeps{
+	err = clearHistory(ctx, args, account, clearHistoryDeps{
 		server:    newHTTPPlexClient(plexURL, plexToken),
 		owner:     plexTV,
 		cloud:     plexTV,

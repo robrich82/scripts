@@ -32,7 +32,7 @@ func runOverwrite(t *testing.T, sources []RatingSource, prompter *scriptedPrompt
 		cacheWith(t, map[string]string{"Rated Show": "999"}), map[string]ManualEntry{}, tmdb, runner, prompter,
 		&captureFileTimer{}, emptyRetryList(t), rc, sources, nil, nil)
 	out := captureStdout(t, func() {
-		if stats := p.Run(); stats.Success != 2 {
+		if stats := p.Run(t.Context()); stats.Success != 2 {
 			t.Errorf("stats = %+v; want 2 success", stats)
 		}
 	})
@@ -102,7 +102,7 @@ func TestResolveEpisodeRating_PlexLookupError_NoFallback(t *testing.T) {
 				sessionPromptedRating: map[string]NZRating{},
 			}
 			var got NZRating
-			out := captureStdout(t, func() { got = p.resolveEpisodeRating("12345", "Test Show", "", 1, 1) })
+			out := captureStdout(t, func() { got = p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1) })
 			if got != tc.want {
 				t.Errorf("rating = %q; want %q", got, tc.want)
 			}
@@ -153,7 +153,7 @@ func TestResolveEpisodeRating_RepromptNamesWhatBlankDoes(t *testing.T) {
 				ratingSources:         tc.sources,
 				sessionPromptedRating: map[string]NZRating{},
 			}
-			captureStdout(t, func() { p.resolveEpisodeRating("12345", "Test Show", "", 1, 1) })
+			captureStdout(t, func() { p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1) })
 			if len(pr.prompts) != 2 || !strings.HasSuffix(pr.prompts[1], tc.want) {
 				t.Errorf("prompts %q; want the re-prompt to end %q", pr.prompts, tc.want)
 			}
@@ -174,7 +174,7 @@ func TestResolveEpisodeRating_TypedCodeIsEchoed(t *testing.T) {
 	}
 
 	var got NZRating
-	out := captureStdout(t, func() { got = p.resolveEpisodeRating("12345", "Test Show", "", 1, 1) })
+	out := captureStdout(t, func() { got = p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1) })
 
 	if got != RatingR16 {
 		t.Errorf("got %q; want R16", got)
@@ -220,7 +220,7 @@ func TestRun_RecordsAppliedRating(t *testing.T) {
 			p := NewProcessor(Config{MediaDir: dir, ProcessAll: true},
 				cacheWith(t, map[string]string{"Rated Show": "999"}), map[string]ManualEntry{}, tmdb, tc.runner,
 				&scriptedPrompter{answers: []string{""}}, &captureFileTimer{}, emptyRetryList(t), rc, nil, nil, nil)
-			captureStdout(t, func() { p.Run() })
+			captureStdout(t, func() { p.Run(t.Context()) })
 
 			saved, err := LoadRatingCache(rc.path)
 			if err != nil {

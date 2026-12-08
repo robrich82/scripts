@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,8 +18,8 @@ import (
 // says why plex.tv is left alone: acct is someone else, or plex.tv refuses
 // the token (see tokenRefused). Any other failure is err, so a brief plex.tv
 // outage can't leave its history behind unnoticed.
-func plexTVAccount(owner OwnerLookup, acct plexAccount) (user plexTVUser, skip string, err error) {
-	user, err = owner.User()
+func plexTVAccount(ctx context.Context, owner OwnerLookup, acct plexAccount) (user plexTVUser, skip string, err error) {
+	user, err = owner.User(ctx)
 	switch refused := tokenRefused(err); {
 	case refused != nil:
 		return plexTVUser{}, fmt.Sprintf("plex.tv refused this PLEX_TOKEN (%s), so plex.tv history isn't cleared.", refused.Status), nil
@@ -37,14 +38,14 @@ func plexTVAccount(owner OwnerLookup, acct plexAccount) (user plexTVUser, skip s
 // readCloudHistory reads every item of user uuid's plex.tv watch history, in
 // plex.tv's order, each once. retry runs each page's request, waiting out
 // rate limits.
-func readCloudHistory(c CloudHistoryClient, uuid string, retry func(func() error) error) ([]cloudEntry, error) {
+func readCloudHistory(ctx context.Context, c CloudHistoryClient, uuid string, retry func(func() error) error) ([]cloudEntry, error) {
 	var entries []cloudEntry
 	seenCursor, seenID := make(map[string]bool), make(map[string]bool)
 	after := ""
 	for {
 		var page cloudPage
 		err := retry(func() (err error) {
-			page, err = c.CloudHistoryPage(uuid, after)
+			page, err = c.CloudHistoryPage(ctx, uuid, after)
 			return err
 		})
 		if err != nil {
@@ -95,7 +96,7 @@ type cloudCheck struct {
 // The last read reached past an item when it lists anything after it in the
 // first read. An item it didn't reach past may be where it stopped, so only a
 // true reply counts it deleted.
-func checkCloudRemoved(d clearHistoryDeps, retry func(func() error) error, p clearPlan, targets []historyTarget, res deleteResult) cloudCheck {
+func checkCloudRemoved(ctx context.Context, d clearHistoryDeps, retry func(func() error) error, p clearPlan, targets []historyTarget, res deleteResult) cloudCheck {
 	matched := make(map[string]bool, len(p.cloud.matched))
 	for _, e := range p.cloud.matched {
 		matched[e.ID] = true
@@ -106,7 +107,7 @@ func checkCloudRemoved(d clearHistoryDeps, retry func(func() error) error, p cle
 	}
 	anchor := func(id string) bool { return !matched[id] || res.untried[id] }
 	read := func() ([]cloudEntry, map[string]bool, error) {
-		after, err := readCloudHistory(d.cloud, p.owner.UUID, retry)
+		after, err := readCloudHistory(ctx, d.cloud, p.owner.UUID, retry)
 		if err != nil {
 			return nil, nil, err
 		}

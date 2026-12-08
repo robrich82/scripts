@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -52,23 +53,23 @@ type fakePlexClient struct {
 	refreshMetaErr    error
 }
 
-func (f *fakePlexClient) FindShowByTMDBID(_ string) (string, error) {
+func (f *fakePlexClient) FindShowByTMDBID(ctx context.Context, _ string) (string, error) {
 	return f.showRatingKey, f.findErr
 }
 
-func (f *fakePlexClient) FindShowByTitle(_ string) (string, error) {
+func (f *fakePlexClient) FindShowByTitle(ctx context.Context, _ string) (string, error) {
 	return f.titleRatingKey, f.findTitleErr
 }
 
-func (f *fakePlexClient) FindShowByFilePath(_ string) (string, error) {
+func (f *fakePlexClient) FindShowByFilePath(ctx context.Context, _ string) (string, error) {
 	return f.filePathRatingKey, f.filePathErr
 }
 
-func (f *fakePlexClient) GetSeasons(_ string) ([]PlexSeason, error) {
+func (f *fakePlexClient) GetSeasons(ctx context.Context, _ string) ([]PlexSeason, error) {
 	return f.seasons, f.seasonsErr
 }
 
-func (f *fakePlexClient) GetEpisodes(seasonRatingKey string) ([]PlexEpisodeItem, error) {
+func (f *fakePlexClient) GetEpisodes(ctx context.Context, seasonRatingKey string) ([]PlexEpisodeItem, error) {
 	if f.episodesErr != nil {
 		return nil, f.episodesErr
 	}
@@ -78,11 +79,11 @@ func (f *fakePlexClient) GetEpisodes(seasonRatingKey string) ([]PlexEpisodeItem,
 	return nil, nil
 }
 
-func (f *fakePlexClient) GetContentRating(_ string) (NZRating, error) {
+func (f *fakePlexClient) GetContentRating(ctx context.Context, _ string) (NZRating, error) {
 	return f.contentRating, f.contentRatingErr
 }
 
-func (f *fakePlexClient) SetContentRating(ratingKey string, t PlexItemType, rating NZRating) error {
+func (f *fakePlexClient) SetContentRating(ctx context.Context, ratingKey string, t PlexItemType, rating NZRating) error {
 	f.setRatingCalls = append(f.setRatingCalls, setRatingCall{ratingKey, t, rating})
 	return f.setRatingErr
 }
@@ -90,18 +91,21 @@ func (f *fakePlexClient) SetContentRating(ratingKey string, t PlexItemType, rati
 // SetAudioLanguage records the language this account would actually apply,
 // i.e. langs.Default — multiPlexClient resolves each alt's override before
 // calling its client, so Default is that account's own language.
-func (f *fakePlexClient) SetAudioLanguage(ratingKey string, langs AudioLangs) error {
+func (f *fakePlexClient) SetAudioLanguage(ctx context.Context, ratingKey string, langs AudioLangs) error {
 	f.setLangCalls = append(f.setLangCalls, setLangCall{ratingKey, langs.Default})
 	return f.setLangErr
 }
 
-func (f *fakePlexClient) SetEpisodeMetadata(ratingKey, title, originallyAvailableAt string) error {
+func (f *fakePlexClient) SetEpisodeMetadata(ctx context.Context, ratingKey, title, originallyAvailableAt string) error {
 	f.setEpMetaCalls = append(f.setEpMetaCalls, setEpMetaCall{ratingKey, title, originallyAvailableAt})
 	return f.setEpMetaErr
 }
 
-func (f *fakePlexClient) RefreshLibraries() error        { return f.refreshLibsErr }
-func (f *fakePlexClient) RefreshMetadata(_ string) error { return f.refreshMetaErr }
+func (f *fakePlexClient) RefreshLibraries(ctx context.Context) error { return f.refreshLibsErr }
+
+func (f *fakePlexClient) RefreshMetadata(ctx context.Context, _ string) error {
+	return f.refreshMetaErr
+}
 
 // --- httpPlexClient unit tests ---
 
@@ -145,7 +149,7 @@ func TestHTTPPlexClient_FindShowByTMDBID_Found(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	key, err := c.FindShowByTMDBID("12345")
+	key, err := c.FindShowByTMDBID(t.Context(), "12345")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -170,7 +174,7 @@ func TestHTTPPlexClient_FindShowByTMDBID_NotFound(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	_, err := c.FindShowByTMDBID("12345")
+	_, err := c.FindShowByTMDBID(t.Context(), "12345")
 	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
@@ -190,7 +194,7 @@ func TestHTTPPlexClient_FindShowByTMDBID_SkipsMovieSections(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	_, err := c.FindShowByTMDBID("12345")
+	_, err := c.FindShowByTMDBID(t.Context(), "12345")
 	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
@@ -210,11 +214,11 @@ func TestHTTPPlexClient_FindShowByTMDBID_CachesResult(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	if _, err := c.FindShowByTMDBID("12345"); err != nil {
+	if _, err := c.FindShowByTMDBID(t.Context(), "12345"); err != nil {
 		t.Fatal(err)
 	}
 	callsAfterFirst := calls
-	if _, err := c.FindShowByTMDBID("12345"); err != nil { // should use cache
+	if _, err := c.FindShowByTMDBID(t.Context(), "12345"); err != nil { // should use cache
 		t.Fatal(err)
 	}
 	if calls != callsAfterFirst {
@@ -235,7 +239,7 @@ func TestHTTPPlexClient_GetSeasons(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	seasons, err := c.GetSeasons("5")
+	seasons, err := c.GetSeasons(t.Context(), "5")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -263,7 +267,7 @@ func TestHTTPPlexClient_GetEpisodes(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	eps, err := c.GetEpisodes("10")
+	eps, err := c.GetEpisodes(t.Context(), "10")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -286,7 +290,7 @@ func TestHTTPPlexClient_SetContentRating_SendsCorrectParams(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "mytoken")
-	err := c.SetContentRating("99", PlexTypeEpisode, RatingR16)
+	err := c.SetContentRating(t.Context(), "99", PlexTypeEpisode, RatingR16)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -311,7 +315,7 @@ func TestHTTPPlexClient_SetContentRating_ErrorOnNon2xx(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "bad-token")
-	err := c.SetContentRating("1", PlexTypeShow, RatingM)
+	err := c.SetContentRating(t.Context(), "1", PlexTypeShow, RatingM)
 	if err == nil {
 		t.Error("expected error for non-2xx response")
 	}
@@ -330,7 +334,7 @@ func TestHTTPPlexClient_SetAudioLanguage_SendsCorrectParams(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "mytoken")
-	err := c.SetAudioLanguage("99", AudioLangs{Default: "ja"})
+	err := c.SetAudioLanguage(t.Context(), "99", AudioLangs{Default: "ja"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -371,7 +375,7 @@ func TestHTTPPlexClient_SetAudioLanguage_ErrorOnNon2xx(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "bad-token")
-	err := c.SetAudioLanguage("1", AudioLangs{Default: "en"})
+	err := c.SetAudioLanguage(t.Context(), "1", AudioLangs{Default: "en"})
 	if err == nil {
 		t.Error("expected error for non-2xx response")
 	}
@@ -392,7 +396,7 @@ func TestHTTPPlexClient_FindShowByTMDBID_LegacyGuidString(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	key, err := c.FindShowByTMDBID("12345")
+	key, err := c.FindShowByTMDBID(t.Context(), "12345")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -420,7 +424,7 @@ func TestHTTPPlexClient_FindShowByTMDBID_LegacyLowercaseGuid(t *testing.T) {
 			defer srv.Close()
 
 			c := newHTTPPlexClient(srv.URL, "token")
-			key, err := c.FindShowByTMDBID("12345")
+			key, err := c.FindShowByTMDBID(t.Context(), "12345")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -445,7 +449,7 @@ func TestHTTPPlexClient_GetContentRating_Found(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	rating, err := c.GetContentRating("42")
+	rating, err := c.GetContentRating(t.Context(), "42")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -462,7 +466,7 @@ func TestHTTPPlexClient_GetContentRating_UnknownRating(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	rating, err := c.GetContentRating("42")
+	rating, err := c.GetContentRating(t.Context(), "42")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -479,7 +483,7 @@ func TestHTTPPlexClient_GetContentRating_Empty(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	rating, err := c.GetContentRating("99")
+	rating, err := c.GetContentRating(t.Context(), "99")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -502,7 +506,7 @@ func TestHTTPPlexClient_FindShowByTitle_Found(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	key, err := c.FindShowByTitle("AIKa")
+	key, err := c.FindShowByTitle(t.Context(), "AIKa")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -524,7 +528,7 @@ func TestHTTPPlexClient_FindShowByTitle_NormalisedMatch(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	key, err := c.FindShowByTitle("its always sunny")
+	key, err := c.FindShowByTitle(t.Context(), "its always sunny")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -545,7 +549,7 @@ func TestHTTPPlexClient_FindShowByTitle_NotFound(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	_, err := c.FindShowByTitle("AIKa")
+	_, err := c.FindShowByTitle(t.Context(), "AIKa")
 	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
@@ -565,17 +569,17 @@ func TestHTTPPlexClient_FindShowByTitle_NonASCIITitle(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	if key, err := c.FindShowByTitle("進撃の巨人"); !errors.Is(err, ErrPlexNotFound) {
+	if key, err := c.FindShowByTitle(t.Context(), "進撃の巨人"); !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("other title: got key %q, err %v; want ErrPlexNotFound", key, err)
 	}
-	if key, err := c.FindShowByTitle("鬼滅の刃"); err != nil || key != "99" {
+	if key, err := c.FindShowByTitle(t.Context(), "鬼滅の刃"); err != nil || key != "99" {
 		t.Errorf("exact title: got key %q, err %v; want 99", key, err)
 	}
 	// The caller's query is cleanSearchQuery(folder), which drops the brackets.
-	if key, err := c.FindShowByTitle(cleanSearchQuery("【推しの子】")); err != nil || key != "98" {
+	if key, err := c.FindShowByTitle(t.Context(), cleanSearchQuery("【推しの子】")); err != nil || key != "98" {
 		t.Errorf("cleaned title: got key %q, err %v; want 98", key, err)
 	}
-	if key, err := c.FindShowByTitle(" "); !errors.Is(err, ErrPlexNotFound) {
+	if key, err := c.FindShowByTitle(t.Context(), " "); !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("blank title: got key %q, err %v; want ErrPlexNotFound", key, err)
 	}
 }
@@ -593,7 +597,7 @@ func TestHTTPPlexClient_FindShowByTitle_SkipsMovieSections(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	_, err := c.FindShowByTitle("AIKa")
+	_, err := c.FindShowByTitle(t.Context(), "AIKa")
 	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
@@ -618,7 +622,7 @@ func TestHTTPPlexClient_FindShowByFilePath_Found(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	key, err := c.FindShowByFilePath(filePath)
+	key, err := c.FindShowByFilePath(t.Context(), filePath)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -639,7 +643,7 @@ func TestHTTPPlexClient_FindShowByFilePath_NotFound(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	_, err := c.FindShowByFilePath(`G:\TV\Unknown\S01E01.mkv`)
+	_, err := c.FindShowByFilePath(t.Context(), `G:\TV\Unknown\S01E01.mkv`)
 	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
@@ -658,7 +662,7 @@ func TestHTTPPlexClient_FindShowByFilePath_SkipsMovieSections(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	_, err := c.FindShowByFilePath(`G:\TV\Something\S01E01.mkv`)
+	_, err := c.FindShowByFilePath(t.Context(), `G:\TV\Something\S01E01.mkv`)
 	if !errors.Is(err, ErrPlexNotFound) {
 		t.Errorf("expected ErrPlexNotFound, got %v", err)
 	}
@@ -681,7 +685,7 @@ func TestHTTPPlexClient_RefreshLibraries_RefreshesShowSections(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	if err := c.RefreshLibraries(); err != nil {
+	if err := c.RefreshLibraries(t.Context()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(refreshPaths) != 1 || refreshPaths[0] != "POST /library/sections/1/refresh" {
@@ -702,7 +706,7 @@ func TestHTTPPlexClient_RefreshLibraries_RefreshError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := newHTTPPlexClient(srv.URL, "token").RefreshLibraries()
+	err := newHTTPPlexClient(srv.URL, "token").RefreshLibraries(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "refresh section 1") {
 		t.Errorf("err %v; want it to name section 1", err)
 	}
@@ -719,7 +723,7 @@ func TestHTTPPlexClient_RefreshMetadata_PutsCorrectPath(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	if err := c.RefreshMetadata("42"); err != nil {
+	if err := c.RefreshMetadata(t.Context(), "42"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if gotMethod != http.MethodPut {
@@ -737,7 +741,7 @@ func TestHTTPPlexClient_RefreshMetadata_Non2xxIsError(t *testing.T) {
 	defer srv.Close()
 
 	c := newHTTPPlexClient(srv.URL, "token")
-	err := c.RefreshMetadata("42")
+	err := c.RefreshMetadata(t.Context(), "42")
 	if err == nil || !strings.Contains(err.Error(), "PUT") || !strings.Contains(err.Error(), "404") {
 		t.Errorf("err = %v; want a PUT 404 error", err)
 	}
@@ -775,7 +779,7 @@ func TestMultiPlexClient_SetAudioLanguage_CallsAll(t *testing.T) {
 	mc := newMultiPlexClient(primary,
 		namedPlexClient{name: altAccount, client: alt},
 		namedPlexClient{name: alt2Account, client: alt2})
-	if err := mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"}); err != nil {
+	if err := mc.SetAudioLanguage(t.Context(), "rk1", AudioLangs{Default: "ja"}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	for name, c := range map[string]*fakePlexClient{"primary": primary, "alt": alt, "alt2": alt2} {
@@ -794,7 +798,7 @@ func TestMultiPlexClient_SetAudioLanguage_PerAccountOverrides(t *testing.T) {
 		namedPlexClient{name: alt2Account, client: alt2})
 	// alt overrides the language; alt2 has none and falls back to the default.
 	langs := AudioLangs{Default: "ja", Alts: map[string]string{altAccount: "en"}}
-	if err := mc.SetAudioLanguage("rk1", langs); err != nil {
+	if err := mc.SetAudioLanguage(t.Context(), "rk1", langs); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	want := map[string]string{"primary": "ja", "alt": "en", "alt2": "ja"}
@@ -809,7 +813,7 @@ func TestMultiPlexClient_SetAudioLanguage_PrimaryErrorPropagates(t *testing.T) {
 	primary := &fakePlexClient{setLangErr: errors.New("primary failed")}
 	alt := &fakePlexClient{}
 	mc := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
-	if err := mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"}); err == nil {
+	if err := mc.SetAudioLanguage(t.Context(), "rk1", AudioLangs{Default: "ja"}); err == nil {
 		t.Fatal("expected error from primary")
 	}
 	if len(alt.setLangCalls) != 0 {
@@ -824,7 +828,7 @@ func TestMultiPlexClient_SetAudioLanguage_AltErrorStoredNotPropagated(t *testing
 	mc := newMultiPlexClient(primary,
 		namedPlexClient{name: altAccount, client: alt},
 		namedPlexClient{name: alt2Account, client: alt2})
-	if err := mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"}); err != nil {
+	if err := mc.SetAudioLanguage(t.Context(), "rk1", AudioLangs{Default: "ja"}); err != nil {
 		t.Fatalf("alt error should not propagate: %v", err)
 	}
 	r, ok := mc.(multiAccountReporter)
@@ -849,14 +853,14 @@ func TestMultiPlexClient_SetLanguagePending_RecordMatchesSignature(t *testing.T)
 	primary, alt, alt2 := &fakePlexClient{}, &fakePlexClient{}, &fakePlexClient{}
 	mc := newTwoAltClient(primary, alt, alt2)
 	langs := AudioLangs{Default: "ja", Alts: map[string]string{alt2Account: "en"}}
-	record, _, err := mc.setLanguagePending("rk1", langs, "")
+	record, _, err := mc.setLanguagePending(t.Context(), "rk1", langs, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if want := mc.appliedSignature(langs); record != want || record != "ja-JP|alt=ja-JP|alt2=en-US" {
 		t.Errorf("record = %q; want %q", record, want)
 	}
-	if _, _, err := mc.setLanguagePending("rk1", langs, record); err != nil {
+	if _, _, err := mc.setLanguagePending(t.Context(), "rk1", langs, record); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(primary.setLangCalls) != 1 || len(alt.setLangCalls) != 1 || len(alt2.setLangCalls) != 1 {
@@ -870,7 +874,7 @@ func TestMultiPlexClient_SetLanguagePending_PartialFailure(t *testing.T) {
 	alt := &fakePlexClient{setLangErr: errors.New("alt failed")}
 	alt2 := &fakePlexClient{}
 	mc := newTwoAltClient(&fakePlexClient{}, alt, alt2)
-	record, _, err := mc.setLanguagePending("rk1", AudioLangs{Default: "ja", Alts: map[string]string{alt2Account: "en"}}, "")
+	record, _, err := mc.setLanguagePending(t.Context(), "rk1", AudioLangs{Default: "ja", Alts: map[string]string{alt2Account: "en"}}, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -897,7 +901,7 @@ func TestMultiPlexClient_SetLanguagePending_ChangedLanguage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, alt := &fakePlexClient{}, &fakePlexClient{}
 			mc := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt}).(*multiPlexClient)
-			record, _, err := mc.setLanguagePending("rk1", tc.langs, "ja-JP|alt=ja-JP")
+			record, _, err := mc.setLanguagePending(t.Context(), "rk1", tc.langs, "ja-JP|alt=ja-JP")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -916,7 +920,7 @@ func TestMultiPlexClient_SetLanguagePending_ChangedLanguage(t *testing.T) {
 func TestMultiPlexClient_SetLanguagePending_PrimaryFailure(t *testing.T) {
 	alt := &fakePlexClient{}
 	mc := newMultiPlexClient(&fakePlexClient{setLangErr: errors.New("primary failed")}, namedPlexClient{name: altAccount, client: alt}).(*multiPlexClient)
-	record, _, err := mc.setLanguagePending("rk1", AudioLangs{Default: "ja"}, "")
+	record, _, err := mc.setLanguagePending(t.Context(), "rk1", AudioLangs{Default: "ja"}, "")
 	if err == nil || record != "" || len(alt.setLangCalls) != 0 {
 		t.Errorf("err %v, record %q, alt calls %d; want an error, no record, no alt call", err, record, len(alt.setLangCalls))
 	}
@@ -951,10 +955,10 @@ func TestMultiPlexClient_SetAudioLanguage_AltErrClearedOnSuccess(t *testing.T) {
 	mc := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
 	// First call with alt error.
 	alt.setLangErr = errors.New("alt failed")
-	_ = mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"})
+	_ = mc.SetAudioLanguage(t.Context(), "rk1", AudioLangs{Default: "ja"})
 	// Second call with alt success — the stored error should be cleared.
 	alt.setLangErr = nil
-	_ = mc.SetAudioLanguage("rk1", AudioLangs{Default: "ja"})
+	_ = mc.SetAudioLanguage(t.Context(), "rk1", AudioLangs{Default: "ja"})
 	r := mc.(multiAccountReporter)
 	if got := r.altErrSuffix(); got != "" {
 		t.Errorf("altErrSuffix() should be empty after successful alt call, got %q", got)
@@ -1071,9 +1075,9 @@ func TestHTTPPlexClient_ErrorStatus_ReturnsError(t *testing.T) {
 	c := newHTTPPlexClient(srv.URL, "secrettoken")
 
 	calls := map[string]func() error{
-		"FindShowByTMDBID": func() error { _, err := c.FindShowByTMDBID("1"); return err },
-		"GetContentRating": func() error { _, err := c.GetContentRating("1"); return err },
-		"GetSeasons":       func() error { _, err := c.GetSeasons("1"); return err },
+		"FindShowByTMDBID": func() error { _, err := c.FindShowByTMDBID(t.Context(), "1"); return err },
+		"GetContentRating": func() error { _, err := c.GetContentRating(t.Context(), "1"); return err },
+		"GetSeasons":       func() error { _, err := c.GetSeasons(t.Context(), "1"); return err },
 	}
 	for name, call := range calls {
 		err := call()

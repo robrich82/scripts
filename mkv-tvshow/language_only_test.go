@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -19,7 +20,7 @@ type langPlex struct {
 	lookups int
 }
 
-func (f *langPlex) FindShowByTMDBID(id string) (string, error) {
+func (f *langPlex) FindShowByTMDBID(ctx context.Context, id string) (string, error) {
 	f.lookups++
 	if err := f.tmdbErr[id]; err != nil {
 		return "", err
@@ -30,7 +31,7 @@ func (f *langPlex) FindShowByTMDBID(id string) (string, error) {
 	return "", ErrPlexNotFound
 }
 
-func (f *langPlex) FindShowByTitle(title string) (string, error) {
+func (f *langPlex) FindShowByTitle(ctx context.Context, title string) (string, error) {
 	f.lookups++
 	if k, ok := f.byTitle[title]; ok {
 		return k, nil
@@ -46,7 +47,7 @@ type langTMDB struct {
 	onGet func(id string)
 }
 
-func (f *langTMDB) GetShow(id string) (ShowDetails, error) {
+func (f *langTMDB) GetShow(ctx context.Context, id string) (ShowDetails, error) {
 	if f.onGet != nil {
 		f.onGet(id)
 	}
@@ -91,7 +92,7 @@ func TestRunLanguageOnly_ResultLinesInNameOrder(t *testing.T) {
 	p := NewProcessor(Config{}, cache, nil, tmdb, nil, nil, nil, nil, rc, nil, plex, nil)
 
 	var stats LanguageOnlyStats
-	out := captureStdout(t, func() { stats = p.RunLanguageOnly() })
+	out := captureStdout(t, func() { stats = p.RunLanguageOnly(t.Context()) })
 
 	want := []string{
 		`[SKIP]    alpha (language set earlier)`,
@@ -144,7 +145,7 @@ func TestRunLanguageOnly_SavesAfterEachShow(t *testing.T) {
 	plex := &langPlex{fakePlexClient: &fakePlexClient{}, byTMDB: map[string]string{"1": "k1", "2": "k2"}}
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "1", "Show B": "2"}), nil, tmdb, nil, nil, nil, nil, rc, nil, plex, nil)
 
-	captureStdout(t, func() { p.RunLanguageOnly() })
+	captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
 
 	if onDisk != "ja-JP" {
 		t.Errorf("Show A's language on disk before Show B ran = %q; want ja-JP", onDisk)
@@ -176,7 +177,7 @@ func TestRunLanguageOnly_GUIDNotFound_FallsBackToTitle(t *testing.T) {
 			tmdb := &langTMDB{fakeTMDB: &fakeTMDB{}, langs: map[string]string{"1": "ja"}}
 			p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A (2020)": "1"}), nil, tmdb, nil, nil, nil, nil, rc, nil, plex, nil)
 
-			out := captureStdout(t, func() { p.RunLanguageOnly() })
+			out := captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
 
 			if len(plex.setLangCalls) != 1 || plex.setLangCalls[0].ratingKey != "k9" {
 				t.Errorf("SetAudioLanguage calls %+v; want one, for the title match k9:\n%s", plex.setLangCalls, out)
@@ -194,7 +195,7 @@ func TestRunLanguageOnly_StaleShowKey_ClearedAndReported(t *testing.T) {
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "1"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plex, nil)
 
 	var stats LanguageOnlyStats
-	out := captureStdout(t, func() { stats = p.RunLanguageOnly() })
+	out := captureStdout(t, func() { stats = p.RunLanguageOnly(t.Context()) })
 
 	if !strings.Contains(out, "[SKIP]    Show A (Plex no longer has show old; key cleared, rerun with --language-only to look it up again)") {
 		t.Errorf("stale key not reported:\n%s", out)
@@ -214,7 +215,7 @@ func TestRunLanguageOnly_SetFails_IsError(t *testing.T) {
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "1"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plex, nil)
 
 	var stats LanguageOnlyStats
-	out := captureStdout(t, func() { stats = p.RunLanguageOnly() })
+	out := captureStdout(t, func() { stats = p.RunLanguageOnly(t.Context()) })
 
 	if !strings.Contains(out, "[ERR]     Show A (failed: Plex language: plex: HTTP 500)") || stats.Errors != 1 {
 		t.Errorf("stats %+v; want the failure reported as an error:\n%s", stats, out)
@@ -265,7 +266,7 @@ func TestRunLanguageOnly_SeveralFolders_MergesManualData(t *testing.T) {
 	p := NewProcessor(Config{}, cache, manualData, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
 
 	var stats LanguageOnlyStats
-	out := captureStdout(t, func() { stats = p.RunLanguageOnly() })
+	out := captureStdout(t, func() { stats = p.RunLanguageOnly(t.Context()) })
 
 	if got := strings.TrimSpace(out); got != "[UPDATED] Show (lang: ko-KR|alt=en-US|alt2=de-DE)" {
 		t.Errorf("output %q; want one line for Show: ko and de from show (2005), en from Show", got)
@@ -285,7 +286,7 @@ func TestRunLanguageOnly_EmptyID_Skipped(t *testing.T) {
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": ""}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, emptyRatingCache(t), nil, plex, nil)
 
 	var stats LanguageOnlyStats
-	out := captureStdout(t, func() { stats = p.RunLanguageOnly() })
+	out := captureStdout(t, func() { stats = p.RunLanguageOnly(t.Context()) })
 
 	if out != "" || stats != (LanguageOnlyStats{}) || plex.lookups != 0 {
 		t.Errorf("output %q, stats %+v, lookups %d; want nothing", out, stats, plex.lookups)
@@ -298,7 +299,7 @@ func TestRunLanguageOnly_TitleSearchFails_IsError(t *testing.T) {
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "1"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, emptyRatingCache(t), nil, plex, nil)
 
 	var stats LanguageOnlyStats
-	out := captureStdout(t, func() { stats = p.RunLanguageOnly() })
+	out := captureStdout(t, func() { stats = p.RunLanguageOnly(t.Context()) })
 
 	if got := strings.TrimSpace(out); got != "[ERR]     Show A (failed: Plex lookup: plex: HTTP 500)" || stats != (LanguageOnlyStats{Errors: 1}) {
 		t.Errorf("output %q, stats %+v; want one lookup error", got, stats)
@@ -310,7 +311,7 @@ func TestRunLanguageOnly_NoLanguage_HintNamesFirstFolder(t *testing.T) {
 	cache := cacheWith(t, map[string]string{"Show B": "1", "Show A": "1"})
 	p := NewProcessor(Config{}, cache, nil, &fakeTMDB{}, nil, nil, nil, nil, emptyRatingCache(t), nil, &fakePlexClient{}, nil)
 
-	out := captureStdout(t, func() { p.RunLanguageOnly() })
+	out := captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
 
 	if got := strings.TrimSpace(out); got != `[SKIP]    Show A (TMDB has no original language; set "language" for "Show A" in manual_data.json)` {
 		t.Errorf("output %q", got)
@@ -326,7 +327,7 @@ func TestRunLanguageOnly_AltFailure_ResultLines(t *testing.T) {
 		plexClient := newMultiPlexClient(&fakePlexClient{showRatingKey: "k1"}, namedPlexClient{name: altAccount, client: &fakePlexClient{setLangErr: errors.New("alt failed")}})
 		p := NewProcessor(Config{}, cache, nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
 		var stats LanguageOnlyStats
-		out := captureStdout(t, func() { stats = p.RunLanguageOnly() })
+		out := captureStdout(t, func() { stats = p.RunLanguageOnly(t.Context()) })
 		return strings.TrimSpace(out), stats
 	}
 
@@ -370,7 +371,7 @@ func TestRunLanguageOnly_FailedSave_RetriedAtEnd(t *testing.T) {
 			p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "1", "Show B": "2"}), nil, tmdb, nil, nil, nil, nil, rc, nil, plex, nil)
 
 			var stats LanguageOnlyStats
-			out := captureOutput(t, func() { stats = p.RunLanguageOnly() })
+			out := captureOutput(t, func() { stats = p.RunLanguageOnly(t.Context()) })
 			if want := map[bool]int{true: 0, false: 1}[tc.recovers]; stats.LostSaves != want {
 				t.Errorf("LostSaves = %d; want %d", stats.LostSaves, want)
 			}
@@ -417,7 +418,7 @@ func TestRunLanguageOnly_FailedSave_NamesLastSaved(t *testing.T) {
 	plex := &langPlex{fakePlexClient: &fakePlexClient{}, byTMDB: map[string]string{"1": "k1", "2": "k2"}}
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "1", "Show B": "2"}), nil, tmdb, nil, nil, nil, nil, rc, nil, plex, nil)
 
-	out := captureOutput(t, func() { p.RunLanguageOnly() })
+	out := captureOutput(t, func() { p.RunLanguageOnly(t.Context()) })
 
 	if !strings.Contains(out, "[!] The rating cache "+path+" was last saved after Show A; later Plex keys and audio languages are lost") {
 		t.Errorf("no warning naming Show A:\n%s", out)
@@ -451,7 +452,7 @@ func TestRunLanguageOnly_FailedSave_RecoversMidRun(t *testing.T) {
 	plex := &langPlex{fakePlexClient: &fakePlexClient{}, byTMDB: map[string]string{"1": "k1", "2": "k2", "3": "k3"}}
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "1", "Show B": "2", "Show C": "3"}), nil, tmdb, nil, nil, nil, nil, rc, nil, plex, nil)
 
-	out := captureOutput(t, func() { p.RunLanguageOnly() })
+	out := captureOutput(t, func() { p.RunLanguageOnly(t.Context()) })
 
 	if n := strings.Count(out, "Failed to save rating cache"); n != 2 {
 		t.Errorf("save failure printed %d times; want twice:\n%s", n, out)

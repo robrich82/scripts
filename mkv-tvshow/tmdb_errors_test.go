@@ -58,7 +58,7 @@ func TestRun_SeasonLookupFails_EpisodeFailedNotTagged(t *testing.T) {
 		map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retry, emptyRatingCache(t), nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Failed != 1 || stats.Success != 0 {
 		t.Errorf("stats = %+v; want 1 failed, 0 success", stats)
@@ -87,7 +87,7 @@ func TestRun_SeasonNotOnTMDB_StillTagsWithPlaceholder(t *testing.T) {
 		map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retry, emptyRatingCache(t), nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Success != 1 || stats.Failed != 0 {
 		t.Errorf("stats = %+v; want 1 success", stats)
@@ -115,7 +115,7 @@ func TestRun_ShowLookupFails_ReportedAndEpisodeStillTagged(t *testing.T) {
 		map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if !strings.Contains(out, "[!] TMDB show lookup failed for Err Show") || !strings.Contains(out, "503") {
 		t.Errorf("output doesn't report the show lookup failure:\n%s", out)
@@ -138,7 +138,7 @@ func TestRun_ExtraSeasonLookupFails_ExtraFailedNotTagged(t *testing.T) {
 		manual, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retry, emptyRatingCache(t), nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Failed != 1 || len(runner.calls) != 0 {
 		t.Errorf("stats = %+v, mkvpropedit calls = %d; want the extra failed and untagged", stats, len(runner.calls))
@@ -167,7 +167,7 @@ func TestTitleCheck_SeasonLookupFails_Reported(t *testing.T) {
 			checker := NewTitleChecker(Config{MediaDir: dir}, cacheWith(t, map[string]string{"Err Show": "999"}), nil,
 				tmdbStub(t, http.StatusOK, stubShowOK, tc.status, tc.body), &assertNoAskPrompter{t: t}, nil, newNullTitleCache(t), noopTimer{}, nil)
 
-			out := captureStdout(t, checker.Run)
+			out := captureStdout(t, func() { checker.Run(t.Context()) })
 
 			if got := strings.Contains(out, "[!] TMDB season lookup failed, not checking Err Show - S01E01 - Pilot.mkv"); got != tc.wantWarn {
 				t.Errorf("warning printed = %v, want %v:\n%s", got, tc.wantWarn, out)
@@ -206,7 +206,7 @@ func TestRun_SeasonLookupError_NotCached_NextEpisodeRetries(t *testing.T) {
 		map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retry, emptyRatingCache(t), nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Failed != 1 || stats.Success != 1 {
 		t.Errorf("stats = %+v; want E01 failed, E02 tagged", stats)
@@ -252,7 +252,7 @@ func TestRun_ExtraEpisodeRefLookupFails_ExtraFailedNotTagged(t *testing.T) {
 		manual, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retry, emptyRatingCache(t), nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Failed != 1 || stats.Success != 0 || len(runner.calls) != 0 {
 		t.Errorf("stats = %+v, mkvpropedit calls = %d; want the extra failed and untagged", stats, len(runner.calls))

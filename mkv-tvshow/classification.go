@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -38,8 +39,8 @@ func (c *classificationSource) Name() string { return "NZ Classification Office"
 // FetchShowRating searches the Classification Office site for showName and
 // returns the highest NZ rating found among title-matching results.
 // Returns (RatingNone, nil) when no matching results are found.
-func (c *classificationSource) FetchShowRating(_, showName string) (NZRating, error) {
-	results, err := c.scrapeResults(showName)
+func (c *classificationSource) FetchShowRating(ctx context.Context, _, showName string) (NZRating, error) {
+	results, err := c.scrapeResults(ctx, showName)
 	if err != nil {
 		return RatingNone, err
 	}
@@ -56,7 +57,7 @@ func (c *classificationSource) FetchShowRating(_, showName string) (NZRating, er
 // FetchEpisodeRating implements RatingSource. The Classification Office search
 // page does not reliably separate individual episodes, so this always returns
 // (RatingNone, nil), causing the caller to fall back to FetchShowRating.
-func (c *classificationSource) FetchEpisodeRating(_, _ string, _, _ int) (NZRating, error) {
+func (c *classificationSource) FetchEpisodeRating(ctx context.Context, _, _ string, _, _ int) (NZRating, error) {
 	return RatingNone, nil
 }
 
@@ -67,13 +68,13 @@ type classificationResult struct {
 
 // scrapeResults fetches the search page for showName and returns all (title,
 // rating) pairs it can extract. It does not apply any title matching.
-func (c *classificationSource) scrapeResults(showName string) ([]classificationResult, error) {
+func (c *classificationSource) scrapeResults(ctx context.Context, showName string) ([]classificationResult, error) {
 	searchURL := fmt.Sprintf("%s/find-a-rating/?search=%s",
 		c.baseURL, url.QueryEscape(showName))
 
-	page, err := c.fetch(searchURL)
+	page, err := c.fetch(ctx, searchURL)
 	if connectionDropped(err) { // the site sometimes drops a connection; a second request works
-		if page, err = c.fetch(searchURL); err != nil {
+		if page, err = c.fetch(ctx, searchURL); err != nil {
 			err = fmt.Errorf("%w (after one retry)", err)
 		}
 	}
@@ -85,8 +86,12 @@ func (c *classificationSource) scrapeResults(showName string) ([]classificationR
 
 // fetch returns the whole body, so a page cut off short of its stated length
 // is an error rather than parsed as complete.
-func (c *classificationSource) fetch(pageURL string) ([]byte, error) {
-	resp, err := c.httpClient.Get(pageURL)
+func (c *classificationSource) fetch(ctx context.Context, pageURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

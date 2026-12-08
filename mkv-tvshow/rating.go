@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 )
 
@@ -88,9 +89,9 @@ type RatingSource interface {
 	// FetchShowRating returns the series-level NZ rating.
 	// Returns (RatingNone, nil) when the source has no data for this show.
 	// Returns (RatingNone, err) on network or parse failure.
-	FetchShowRating(tmdbID, showName string) (NZRating, error)
+	FetchShowRating(ctx context.Context, tmdbID, showName string) (NZRating, error)
 	// FetchEpisodeRating returns an episode-specific NZ rating if available.
 	// Returns (RatingNone, nil) when the source has no episode-level data —
 	// the caller should then fall back to FetchShowRating.
-	FetchEpisodeRating(tmdbID, showName string, season, episode int) (NZRating, error)
+	FetchEpisodeRating(ctx context.Context, tmdbID, showName string, season, episode int) (NZRating, error)
 }

@@ -21,7 +21,7 @@ func TestHTTPTMDBClient_SearchTV_Results(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	results, err := c.SearchTV("Test Show")
+	results, err := c.SearchTV(t.Context(), "Test Show")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestHTTPTMDBClient_SearchTV_Empty(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	results, err := c.SearchTV("Nothing")
+	results, err := c.SearchTV(t.Context(), "Nothing")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestHTTPTMDBClient_SearchTV_NetworkError(t *testing.T) {
 	srv.Close() // close immediately to force a connection error
 	c := newHTTPTMDBClient("key", srv.URL)
 
-	_, err := c.SearchTV("anything")
+	_, err := c.SearchTV(t.Context(), "anything")
 	if err == nil {
 		t.Error("expected network error")
 	}
@@ -68,7 +68,7 @@ func TestHTTPTMDBClient_GetShow(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	details, err := c.GetShow("123")
+	details, err := c.GetShow(t.Context(), "123")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestHTTPTMDBClient_GetSeason(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	sr, err := c.GetSeason("123", 1)
+	sr, err := c.GetSeason(t.Context(), "123", 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

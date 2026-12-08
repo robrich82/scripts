@@ -48,7 +48,7 @@ func TestRun_FailedStepsAfterTaggingCountAsFailures(t *testing.T) {
 		failingTimer{timesErr: errors.New("denied"), ctimeErr: errors.New("denied")}, retry, emptyRatingCache(t), nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Success != 0 || stats.Failed != 1 {
 		t.Errorf("stats = %+v; want the file counted as failed", stats)
@@ -89,7 +89,7 @@ func TestApplyMKV_FailedSteps(t *testing.T) {
 			var wrote bool
 			var failed []string
 			out := captureStdout(t, func() {
-				wrote, failed = p.applyMKV("ep.mkv", "T", "", "", "", tc.stampDate, "http://example.com/p.jpg", RatingNone, false)
+				wrote, failed = p.applyMKV(t.Context(), "ep.mkv", "T", "", "", "", tc.stampDate, "http://example.com/p.jpg", RatingNone, false)
 			})
 			if !wrote {
 				t.Error("wrote = false; want true, mkvpropedit succeeded")
@@ -113,7 +113,7 @@ func TestApplyMKV_NotWrittenNamesNoSteps(t *testing.T) {
 	var wrote bool
 	var failed []string
 	captureStdout(t, func() {
-		wrote, failed = p.applyMKV("ep.mkv", "T", "", "", "", "2022-03-01T00:00:00Z", "http://example.com/p.jpg", RatingNone, false)
+		wrote, failed = p.applyMKV(t.Context(), "ep.mkv", "T", "", "", "", "2022-03-01T00:00:00Z", "http://example.com/p.jpg", RatingNone, false)
 	})
 	if wrote || failed != nil {
 		t.Errorf("wrote = %v, failed = %q; want false and none", wrote, failed)
@@ -136,7 +136,7 @@ func TestRun_RatingsOnly_TimestampRestoreFailure(t *testing.T) {
 		failingTimer{ctimeErr: errors.New("denied")}, emptyRetryList(t), rc, nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Success != 0 || stats.Failed != 1 {
 		t.Errorf("stats = %+v; want 1 failed", stats)
@@ -157,7 +157,7 @@ func TestRunDebandOnly_TimestampRestoreFailure(t *testing.T) {
 		failingTimer{timesErr: errors.New("denied")}, nil, nil, nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.RunDebandOnly() })
+	out := captureStdout(t, func() { stats = p.RunDebandOnly(t.Context()) })
 
 	if stats.Success != 0 || stats.Failed != 1 {
 		t.Errorf("stats = %+v; want 1 failed", stats)
@@ -173,7 +173,7 @@ func TestApplyFullTitle_TimestampRestoreFailureIsNamed(t *testing.T) {
 	tc := NewTitleChecker(Config{}, nil, nil, nil, nil, runner, newNullTitleCache(t),
 		failingTimer{timesErr: errors.New("denied"), ctimeErr: errors.New("denied")}, nil)
 
-	out := captureStdout(t, func() { tc.applyFullTitle(path, "Full Title") })
+	out := captureStdout(t, func() { tc.applyFullTitle(t.Context(), path, "Full Title") })
 
 	if want := "[X] MKV title set: Full Title (failed: mtime, ctime)\n"; !strings.Contains(out, want) {
 		t.Errorf("output lacks %q:\n%s", want, out)
@@ -234,7 +234,7 @@ func TestApplyPlexRatings_CountsFailures(t *testing.T) {
 			manual := ManualEntry{Dates: map[string]string{"S01E01": "2022-03-01"}}
 			p := NewProcessor(Config{}, nil, map[string]ManualEntry{"Show A": manual}, tc.tmdb, nil, nil, nil, nil, rc, nil, tc.plex, nil)
 			var errs int
-			captureStdout(t, func() { errs = p.applyPlexRatings("111", nil, "Show A", "Show A", true, manual) })
+			captureStdout(t, func() { errs = p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", true, manual) })
 			if errs != tc.want {
 				t.Errorf("errs = %d; want %d", errs, tc.want)
 			}
@@ -254,7 +254,7 @@ func TestRun_PlexFailuresReachStats(t *testing.T) {
 		map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, emptyRetryList(t), rc, nil, plex, nil)
 
 	var stats Stats
-	captureStdout(t, func() { stats = p.Run() })
+	captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Success != 1 || stats.PlexErrors != 1 {
 		t.Errorf("stats = %+v; want the file a success and 1 Plex error", stats)
@@ -281,7 +281,7 @@ func TestRun_RetryListFollowsFailedSteps(t *testing.T) {
 			p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cacheWith(t, map[string]string{"Step Show": "999"}),
 				map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retry, emptyRatingCache(t), nil, nil, nil)
 
-			captureStdout(t, func() { p.Run() })
+			captureStdout(t, func() { p.Run(t.Context()) })
 
 			if got := onDiskRetry(t, retry).Has(file); got != tc.wantRetry {
 				t.Errorf("on retry list = %v; want %v", got, tc.wantRetry)
@@ -305,7 +305,7 @@ func TestRun_ExtraFailedStepsCountAsFailures(t *testing.T) {
 		failingTimer{ctimeErr: errors.New("denied")}, retry, emptyRatingCache(t), nil, nil, nil)
 
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 	if stats.Success != 0 || stats.Failed != 1 {
 		t.Errorf("stats = %+v; want the extra counted as failed", stats)
@@ -340,7 +340,7 @@ func TestRun_PostRunLibraryRefresh(t *testing.T) {
 				manual, &fakeTMDB{}, runner, &scriptedPrompter{}, &captureFileTimer{}, emptyRetryList(t), emptyRatingCache(t), nil, plex, nil)
 
 			var stats Stats
-			out := captureStdout(t, func() { stats = p.Run() })
+			out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 
 			if stats.Success != 1 || stats.PlexErrors != tc.wantErr {
 				t.Errorf("stats = %+v; want the extra a success and %d Plex errors", stats, tc.wantErr)
@@ -374,7 +374,7 @@ func stepShowRun(t *testing.T, dir, retryPath string, cutoff time.Time, airDate 
 	p := NewProcessor(Config{MediaDir: dir, CutoffDate: cutoff, ProcessAll: true}, cacheWith(t, map[string]string{"Step Show": "999"}),
 		map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retry, emptyRatingCache(t), nil, nil, nil)
 	var stats Stats
-	out := captureStdout(t, func() { stats = p.Run() })
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
 	return stats, out
 }
 
@@ -633,7 +633,7 @@ func TestRun_UndatedExtraRetry(t *testing.T) {
 			p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cacheWith(t, map[string]string{"My Show": "999"}),
 				manual, tc.tmdb, tc.runner, &scriptedPrompter{}, &captureFileTimer{}, retry, emptyRatingCache(t), nil, nil, nil)
 
-			captureStdout(t, func() { p.Run() })
+			captureStdout(t, func() { p.Run(t.Context()) })
 
 			got := onDiskRetry(t, retry)
 			if got.Has(file) != tc.wantOn || got.Attempts(file) != tc.wantFails {

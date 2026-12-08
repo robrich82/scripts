@@ -187,7 +187,7 @@ func runTitledShowWith(t *testing.T, dir string, titles *TitleCache, stats *Stat
 		map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, emptyRetryList(t),
 		nil, nil, nil, titles)
 	var s Stats
-	captureStdout(t, func() { s = p.Run() })
+	captureStdout(t, func() { s = p.Run(t.Context()) })
 	if stats != nil {
 		*stats = s
 	}
@@ -206,7 +206,7 @@ func TestRunDebandOnly_RenameMovesTitleCacheEntry(t *testing.T) {
 	manual := map[string]ManualEntry{"Banded": {DebandEpisodes: map[string]bool{"S01E01": true}}}
 	p := NewProcessor(Config{MediaDir: dir}, nil, manual, nil, runner, nil, noopTimer{}, emptyRetryList(t), nil, nil, nil, titles)
 
-	captureStdout(t, func() { p.RunDebandOnly() })
+	captureStdout(t, func() { p.RunDebandOnly(t.Context()) })
 
 	if got := savedTitles(t, titles); len(got) != 1 || got[newPath] != want {
 		t.Errorf("title cache on disk = %v; want %q under %s", got, want, newPath)
@@ -244,7 +244,7 @@ func runCachedRenameCheck(t *testing.T, mkv MKVRunner) (saved map[string]string,
 	tc := NewTitleChecker(Config{MediaDir: dir}, cacheWith(t, map[string]string{"Show": "999"}), nil, tmdb,
 		&scriptedPrompter{answers: []string{"y"}}, mkv, titles, noopTimer{}, nil)
 
-	out = captureOutput(t, tc.Run)
+	out = captureOutput(t, func() { tc.Run(t.Context()) })
 
 	return savedTitles(t, titles), newPath, out
 }

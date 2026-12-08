@@ -28,7 +28,7 @@ func TestClassificationSource_FetchShowRating_Found(t *testing.T) {
 	defer srv.Close()
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: srv.Client()}
-	rating, err := src.FetchShowRating("", "Attack on Titan")
+	rating, err := src.FetchShowRating(t.Context(), "", "Attack on Titan")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestClassificationSource_FetchShowRating_CaseInsensitiveMatch(t *testing.T)
 	defer srv.Close()
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: srv.Client()}
-	rating, err := src.FetchShowRating("", "Attack on Titan")
+	rating, err := src.FetchShowRating(t.Context(), "", "Attack on Titan")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestClassificationSource_FetchShowRating_NoMatch(t *testing.T) {
 	defer srv.Close()
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: srv.Client()}
-	rating, err := src.FetchShowRating("", "Attack on Titan")
+	rating, err := src.FetchShowRating(t.Context(), "", "Attack on Titan")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestClassificationSource_FetchShowRating_EmptyPage(t *testing.T) {
 	defer srv.Close()
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: srv.Client()}
-	rating, err := src.FetchShowRating("", "Attack on Titan")
+	rating, err := src.FetchShowRating(t.Context(), "", "Attack on Titan")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestClassificationSource_FetchShowRating_NetworkError(t *testing.T) {
 	srv.Close() // close immediately to force a connection error
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: &http.Client{}}
-	_, err := src.FetchShowRating("", "Some Show")
+	_, err := src.FetchShowRating(t.Context(), "", "Some Show")
 	if err == nil {
 		t.Error("expected network error")
 	}
@@ -102,7 +102,7 @@ func TestClassificationSource_FetchShowRating_NetworkError(t *testing.T) {
 
 func TestClassificationSource_FetchEpisodeRating_AlwaysEmpty(t *testing.T) {
 	src := newClassificationSource()
-	r, err := src.FetchEpisodeRating("123", "Some Show", 1, 3)
+	r, err := src.FetchEpisodeRating(t.Context(), "123", "Some Show", 1, 3)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestClassificationSource_MultipleResults_ReturnsHighest(t *testing.T) {
 	defer srv.Close()
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: srv.Client()}
-	rating, err := src.FetchShowRating("", "My Show")
+	rating, err := src.FetchShowRating(t.Context(), "", "My Show")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestClassificationSource_RetriesDroppedConnectionOnce(t *testing.T) {
 				srv := dropServer(t, mode, drops, &requests)
 				src := &classificationSource{baseURL: srv.URL, httpClient: &http.Client{}}
 
-				rating, err := src.FetchShowRating("", "Attack on Titan")
+				rating, err := src.FetchShowRating(t.Context(), "", "Attack on Titan")
 
 				if requests.Load() != 2 {
 					t.Errorf("%d requests; want 2", requests.Load())
@@ -237,7 +237,7 @@ func TestClassificationSource_TimeoutNotRetried(t *testing.T) {
 	t.Cleanup(srv.Close)
 	src := &classificationSource{baseURL: srv.URL, httpClient: &http.Client{Timeout: 100 * time.Millisecond}}
 
-	_, err := src.FetchShowRating("", "Attack on Titan")
+	_, err := src.FetchShowRating(t.Context(), "", "Attack on Titan")
 
 	if err == nil || connectionDropped(err) || requests.Load() != 1 {
 		t.Errorf("err %v after %d requests; want a timeout after 1", err, requests.Load())

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,12 +61,12 @@ type ShowDetails struct {
 
 // TMDBClient is the interface for all TMDB API calls made by this tool.
 type TMDBClient interface {
-	SearchTV(query string) ([]ShowResult, error)
-	GetShow(id string) (ShowDetails, error)
-	GetSeason(showID string, season int) (SeasonResult, error)
+	SearchTV(ctx context.Context, query string) ([]ShowResult, error)
+	GetShow(ctx context.Context, id string) (ShowDetails, error)
+	GetSeason(ctx context.Context, showID string, season int) (SeasonResult, error)
 	// GetContentRatings returns the NZ content rating for a TV series.
 	// Returns (RatingNone, nil) when no NZ rating is present in TMDB.
-	GetContentRatings(showID string) (NZRating, error)
+	GetContentRatings(ctx context.Context, showID string) (NZRating, error)
 }
 
 // httpTMDBClient is the production TMDBClient that makes real HTTP requests.
@@ -106,8 +107,12 @@ var errTMDBNotFound = errors.New("TMDB request failed: status 404 Not Found")
 // (invalid api_key, rate-limit) with a JSON body that would otherwise decode
 // into an empty struct — indistinguishable from a genuine "no data" result, and
 // worse, that empty result then gets cached for the rest of the run.
-func (c *httpTMDBClient) getTMDB(u string) (*http.Response, error) {
-	resp, err := c.client.Get(u)
+func (c *httpTMDBClient) getTMDB(ctx context.Context, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, redactAPIKey(err)
+	}
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, redactAPIKey(err)
 	}
@@ -122,9 +127,9 @@ func (c *httpTMDBClient) getTMDB(u string) (*http.Response, error) {
 	return resp, nil
 }
 
-func (c *httpTMDBClient) SearchTV(query string) ([]ShowResult, error) {
+func (c *httpTMDBClient) SearchTV(ctx context.Context, query string) ([]ShowResult, error) {
 	params := url.Values{"api_key": {c.apiKey}, "query": {query}, "include_adult": {"true"}}
-	resp, err := c.getTMDB(c.baseURL + "/search/tv?" + params.Encode())
+	resp, err := c.getTMDB(ctx, c.baseURL+"/search/tv?"+params.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -143,9 +148,9 @@ func (c *httpTMDBClient) SearchTV(query string) ([]ShowResult, error) {
 	return data.Results, nil
 }
 
-func (c *httpTMDBClient) GetShow(id string) (ShowDetails, error) {
+func (c *httpTMDBClient) GetShow(ctx context.Context, id string) (ShowDetails, error) {
 	params := url.Values{"api_key": {c.apiKey}}
-	resp, err := c.getTMDB(fmt.Sprintf("%s/tv/%s?%s", c.baseURL, id, params.Encode()))
+	resp, err := c.getTMDB(ctx, fmt.Sprintf("%s/tv/%s?%s", c.baseURL, id, params.Encode()))
 	if err != nil {
 		return ShowDetails{}, err
 	}
@@ -162,9 +167,9 @@ func (c *httpTMDBClient) GetShow(id string) (ShowDetails, error) {
 	return d, nil
 }
 
-func (c *httpTMDBClient) GetContentRatings(showID string) (NZRating, error) {
+func (c *httpTMDBClient) GetContentRatings(ctx context.Context, showID string) (NZRating, error) {
 	params := url.Values{"api_key": {c.apiKey}}
-	resp, err := c.getTMDB(
+	resp, err := c.getTMDB(ctx,
 		fmt.Sprintf("%s/tv/%s/content_ratings?%s", c.baseURL, showID, params.Encode()),
 	)
 	if err != nil {
@@ -199,18 +204,18 @@ func (c *httpTMDBClient) GetContentRatings(showID string) (NZRating, error) {
 func (c *httpTMDBClient) Name() string { return "TMDB" }
 
 // FetchShowRating implements RatingSource by calling GetContentRatings.
-func (c *httpTMDBClient) FetchShowRating(tmdbID, _ string) (NZRating, error) {
-	return c.GetContentRatings(tmdbID)
+func (c *httpTMDBClient) FetchShowRating(ctx context.Context, tmdbID, _ string) (NZRating, error) {
+	return c.GetContentRatings(ctx, tmdbID)
 }
 
 // FetchEpisodeRating implements RatingSource. TMDB has no per-episode NZ ratings.
-func (c *httpTMDBClient) FetchEpisodeRating(_, _ string, _, _ int) (NZRating, error) {
+func (c *httpTMDBClient) FetchEpisodeRating(ctx context.Context, _, _ string, _, _ int) (NZRating, error) {
 	return RatingNone, nil
 }
 
-func (c *httpTMDBClient) GetSeason(showID string, season int) (SeasonResult, error) {
+func (c *httpTMDBClient) GetSeason(ctx context.Context, showID string, season int) (SeasonResult, error) {
 	params := url.Values{"api_key": {c.apiKey}}
-	resp, err := c.getTMDB(
+	resp, err := c.getTMDB(ctx,
 		fmt.Sprintf("%s/tv/%s/season/%d?%s", c.baseURL, showID, season, params.Encode()),
 	)
 	if err != nil {

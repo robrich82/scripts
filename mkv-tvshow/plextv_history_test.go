@@ -282,7 +282,7 @@ func TestReadCloudHistory_PagesAndShows(t *testing.T) {
 		{ID: "m1", Date: "2026-11-17T10:00:00.000Z", Type: "MOVIE", Title: "Bluey"},
 		cloudShowItem("sh2", "Peppa Pig", 0, "2026-11-16T10:00:00.000Z"),
 	}
-	got, err := readCloudHistory(f.client(), "u-1", noRetry)
+	got, err := readCloudHistory(t.Context(), f.client(), "u-1", noRetry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestReadCloudHistory_DuplicateIDs(t *testing.T) {
 	f.pageSize = 2
 	a, b, c := cloudShowItem("a", "A", 2001, ""), cloudShowItem("b", "B", 2002, ""), cloudShowItem("c", "C", 2003, "")
 	f.history = []cloudEntry{a, b, b, c}
-	got, err := readCloudHistory(f.client(), "u-1", noRetry)
+	got, err := readCloudHistory(t.Context(), f.client(), "u-1", noRetry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestReadCloudHistory_StuckPaging(t *testing.T) {
 			f.pageSize = 1
 			f.history = []cloudEntry{cloudShowItem("a", "A", 0, ""), cloudShowItem("b", "B", 0, ""), cloudShowItem("c", "C", 0, "")}
 			tc.stick(f)
-			if _, err := readCloudHistory(f.client(), "u-1", noRetry); err == nil || !strings.Contains(err.Error(), "can't be read whole") {
+			if _, err := readCloudHistory(t.Context(), f.client(), "u-1", noRetry); err == nil || !strings.Contains(err.Error(), "can't be read whole") {
 				t.Errorf("err = %v; want a stuck-paging error", err)
 			}
 			if f.graphHits != tc.pages {
@@ -348,7 +348,7 @@ func TestReadCloudHistory_RetriesEachPage(t *testing.T) {
 	retry := func(fn func() error) error {
 		return waitOutRateLimit(&strings.Builder{}, func(d time.Duration) { slept = append(slept, d) }, fn)
 	}
-	got, err := readCloudHistory(f.client(), "u-1", retry)
+	got, err := readCloudHistory(t.Context(), f.client(), "u-1", retry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestReadCloudHistory_RetriesEachPage(t *testing.T) {
 func TestCloudHistoryPage_GraphQLError(t *testing.T) {
 	f := newFakePlexTV(t)
 	f.historyErr = "user not found"
-	if _, err := f.client().CloudHistoryPage("u-1", ""); err == nil || !strings.Contains(err.Error(), "user not found") {
+	if _, err := f.client().CloudHistoryPage(t.Context(), "u-1", ""); err == nil || !strings.Contains(err.Error(), "user not found") {
 		t.Errorf("err = %v; want plex.tv's error", err)
 	}
 }
@@ -369,7 +369,7 @@ func TestCloudHistoryPage_GraphQLError(t *testing.T) {
 func TestCloudHistoryPage_StatusKeepsErrors(t *testing.T) {
 	f := newFakePlexTV(t)
 	f.historyErr, f.historyStatus = "Variable $first is invalid", http.StatusBadRequest
-	_, err := f.client().CloudHistoryPage("u-1", "")
+	_, err := f.client().CloudHistoryPage(t.Context(), "u-1", "")
 	var status *plexTVStatusError
 	if !errors.As(err, &status) || status.Code != http.StatusBadRequest || !strings.Contains(err.Error(), "Variable $first is invalid") {
 		t.Errorf("err = %v; want the 400 with plex.tv's message", err)
@@ -388,7 +388,7 @@ func TestCloudHistoryPage_MalformedReplies(t *testing.T) {
 		{`not json`, "decode GetWatchHistoryHub"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }))
-		_, err := newPlexTVClient(srv.URL, srv.URL, secretToken).CloudHistoryPage("u-1", "")
+		_, err := newPlexTVClient(srv.URL, srv.URL, secretToken).CloudHistoryPage(t.Context(), "u-1", "")
 		srv.Close()
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v; want %q", tc.body, err, tc.want)
@@ -408,7 +408,7 @@ func TestRetryAfterHeader(t *testing.T) {
 }
 
 func TestCloudHistoryPage_NoUUID(t *testing.T) {
-	if _, err := newPlexTVClient(closedServerURL(), closedServerURL(), secretToken).CloudHistoryPage("", ""); err == nil {
+	if _, err := newPlexTVClient(closedServerURL(), closedServerURL(), secretToken).CloudHistoryPage(t.Context(), "", ""); err == nil {
 		t.Error("read a history with no user id")
 	}
 }
@@ -433,7 +433,7 @@ func TestRemoveActivity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakePlexTV(t)
 			tc.set(f)
-			err := f.client().RemoveActivity("e1")
+			err := f.client().RemoveActivity(t.Context(), "e1")
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -477,7 +477,7 @@ func TestRemoveActivity_RateLimited(t *testing.T) {
 			limit.Extensions.Code, limit.Extensions.RetryAfter = "RATE_LIMITED", tc.after
 			f.removeExtra = []graphQLError{limit}
 			var limited *rateLimitError
-			err := f.client().RemoveActivity("e1")
+			err := f.client().RemoveActivity(t.Context(), "e1")
 			if !errors.As(err, &limited) || limited.After != tc.want {
 				t.Errorf("err = %v; want a %s rate limit", err, tc.want)
 			}
@@ -511,7 +511,7 @@ func TestRemoveActivity_HTTP429(t *testing.T) {
 	defer srv.Close()
 	c := newPlexTVClient(srv.URL, srv.URL, secretToken)
 	var limited *rateLimitError
-	if err := c.RemoveActivity("e1"); !errors.As(err, &limited) || limited.After != 30*time.Second {
+	if err := c.RemoveActivity(t.Context(), "e1"); !errors.As(err, &limited) || limited.After != 30*time.Second {
 		t.Errorf("err = %v; want a 30s rate limit", err)
 	}
 }
@@ -548,7 +548,7 @@ func TestRemoveActivity_UnreadableReplies(t *testing.T) {
 				fmt.Fprint(w, tc.body)
 			}))
 			defer srv.Close()
-			err := newPlexTVClient(srv.URL, srv.URL, secretToken).RemoveActivity("e1")
+			err := newPlexTVClient(srv.URL, srv.URL, secretToken).RemoveActivity(t.Context(), "e1")
 			var u *unconfirmedError
 			if err == nil || errors.As(err, &u) != tc.unconfirmed || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, unconfirmed %v; want unconfirmed %v, naming %q", err, u != nil, tc.unconfirmed, tc.want)
@@ -568,7 +568,7 @@ func TestRemoveActivity_HTTP429CutOff(t *testing.T) {
 	}))
 	defer srv.Close()
 	var limited *rateLimitError
-	if err := newPlexTVClient(srv.URL, srv.URL, secretToken).RemoveActivity("e1"); !errors.As(err, &limited) || limited.After != 30*time.Second {
+	if err := newPlexTVClient(srv.URL, srv.URL, secretToken).RemoveActivity(t.Context(), "e1"); !errors.As(err, &limited) || limited.After != 30*time.Second {
 		t.Errorf("err = %v; want a 30s rate limit", err)
 	}
 }
@@ -591,7 +591,7 @@ func TestRemoveActivity_TrailingData(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }))
 			defer srv.Close()
-			err := newPlexTVClient(srv.URL, srv.URL, secretToken).RemoveActivity("e1")
+			err := newPlexTVClient(srv.URL, srv.URL, secretToken).RemoveActivity(t.Context(), "e1")
 			var u *unconfirmedError
 			if (tc.want == "" && err != nil) || (tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want))) || errors.As(err, &u) != tc.unconfirmed {
 				t.Errorf("err = %v, unconfirmed %v; want %q, unconfirmed %v", err, u != nil, tc.want, tc.unconfirmed)
