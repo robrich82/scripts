@@ -1,6 +1,6 @@
 module mkv-music
 
-go 1.27.4
+go 1.27.5
 
 require (
 	go.senan.xyz/taglib v0.15.0
