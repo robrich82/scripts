@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,12 +111,12 @@ func tokenRefused(err error) *plexTVStatusError {
 
 // OwnerLookup finds the account that owns the Plex token.
 type OwnerLookup interface {
-	User() (plexTVUser, error)
+	User(ctx context.Context) (plexTVUser, error)
 }
 
 // User implements OwnerLookup.
-func (c *plexTVClient) User() (plexTVUser, error) {
-	req, err := http.NewRequest(http.MethodGet, c.baseURL+"/api/v2/user", nil)
+func (c *plexTVClient) User(ctx context.Context) (plexTVUser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v2/user", nil)
 	if err != nil {
 		return plexTVUser{}, err
 	}

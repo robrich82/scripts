@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,48 +44,48 @@ type PlexClient interface {
 	// FindShowByTMDBID searches all "show" library sections for an item whose
 	// Guid list contains "tmdb://{tmdbID}". Returns the ratingKey on success,
 	// or ErrPlexNotFound if no match exists.
-	FindShowByTMDBID(tmdbID string) (string, error)
+	FindShowByTMDBID(ctx context.Context, tmdbID string) (string, error)
 	// FindShowByTitle searches all "show" library sections for an item whose
 	// title matches title (see titleMatcher). Used as a fallback when the show uses a
 	// non-TMDB agent (e.g. HAMA for anime). Returns ErrPlexNotFound if absent.
-	FindShowByTitle(title string) (string, error)
+	FindShowByTitle(ctx context.Context, title string) (string, error)
 	// FindShowByFilePath searches all "show" library sections for the show that
 	// owns the episode file at filePath. It queries episode metadata filtered by
 	// part.file and returns the grandparentRatingKey (show ratingKey) of the
 	// matching episode. Used as a last resort when TMDB GUID and title matching
 	// both fail (e.g. when the Plex title differs from the filesystem folder
 	// name). Returns ErrPlexNotFound if no episode with that path exists.
-	FindShowByFilePath(filePath string) (string, error)
+	FindShowByFilePath(ctx context.Context, filePath string) (string, error)
 	// GetSeasons returns the ratingKey and season number for every season of
 	// the show identified by showRatingKey.
-	GetSeasons(showRatingKey string) ([]PlexSeason, error)
+	GetSeasons(ctx context.Context, showRatingKey string) ([]PlexSeason, error)
 	// GetEpisodes returns the ratingKey and episode/season numbers for every
 	// episode of the season identified by seasonRatingKey.
-	GetEpisodes(seasonRatingKey string) ([]PlexEpisodeItem, error)
+	GetEpisodes(ctx context.Context, seasonRatingKey string) ([]PlexEpisodeItem, error)
 	// GetContentRating returns the NZ content rating currently stored in Plex
 	// for the item identified by ratingKey, stripping the "nz/" prefix before
 	// parsing. Returns RatingNone when unset or not a recognised NZ rating.
-	GetContentRating(ratingKey string) (NZRating, error)
+	GetContentRating(ctx context.Context, ratingKey string) (NZRating, error)
 	// SetContentRating updates the contentRating field on a Plex item and
 	// locks it to prevent automatic overwriting.
-	SetContentRating(ratingKey string, itemType PlexItemType, rating NZRating) error
+	SetContentRating(ctx context.Context, ratingKey string, itemType PlexItemType, rating NZRating) error
 	// SetAudioLanguage sets the preferred audio language on the show identified
 	// by ratingKey. Languages are BCP-47/ISO 639-1 tags (e.g. "ja", "en", "ko").
 	// A single-account client applies langs.Default; multiPlexClient gives each
 	// account its own language. Applied at the show level only; no locking so the
 	// user can override in Plex.
-	SetAudioLanguage(ratingKey string, langs AudioLangs) error
+	SetAudioLanguage(ctx context.Context, ratingKey string, langs AudioLangs) error
 	// RefreshLibraries triggers a metadata scan of all Plex TV show library
 	// sections so that newly processed files are picked up without manual
 	// intervention.
-	RefreshLibraries() error
+	RefreshLibraries(ctx context.Context) error
 	// RefreshMetadata triggers a metadata refresh for the item identified by
 	// ratingKey, causing Plex to re-read embedded metadata from the files.
-	RefreshMetadata(ratingKey string) error
+	RefreshMetadata(ctx context.Context, ratingKey string) error
 	// SetEpisodeMetadata updates the title, sort title, and/or originally
 	// available date on a Plex episode item. Non-empty fields are written and
 	// locked; empty fields are left unchanged.
-	SetEpisodeMetadata(ratingKey, title, originallyAvailableAt string) error
+	SetEpisodeMetadata(ctx context.Context, ratingKey, title, originallyAvailableAt string) error
 }
 
 // httpPlexClient is the production PlexClient that communicates with a real
@@ -141,16 +142,16 @@ func newHTTPPlexClient(baseURL, token string) *httpPlexClient {
 }
 
 // plexGet is plexRequest with GET.
-func (c *httpPlexClient) plexGet(path string) (*http.Response, error) {
-	return c.plexRequest(http.MethodGet, path)
+func (c *httpPlexClient) plexGet(ctx context.Context, path string) (*http.Response, error) {
+	return c.plexRequest(ctx, http.MethodGet, path)
 }
 
 // plexRequest sends method to path (relative to baseURL) with an
 // Accept: application/json header. The Plex token goes in a header, not the
 // URL, so transport errors (which print the URL) can't leak it.
-func (c *httpPlexClient) plexRequest(method, path string) (*http.Response, error) {
+func (c *httpPlexClient) plexRequest(ctx context.Context, method, path string) (*http.Response, error) {
 	u := c.baseURL + path
-	req, err := http.NewRequest(method, u, nil)
+	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -170,12 +171,12 @@ func (c *httpPlexClient) plexRequest(method, path string) (*http.Response, error
 }
 
 // FindShowByTMDBID implements PlexClient.
-func (c *httpPlexClient) FindShowByTMDBID(tmdbID string) (string, error) {
+func (c *httpPlexClient) FindShowByTMDBID(ctx context.Context, tmdbID string) (string, error) {
 	if key, ok := c.showKeyCache[tmdbID]; ok {
 		return key, nil
 	}
 	wantGUID := "tmdb://" + tmdbID
-	key, err := c.findShow(func(item plexShowItem) bool {
+	key, err := c.findShow(ctx, func(item plexShowItem) bool {
 		return plexItemHasTMDBID(item.Guid, item.GuidLower, wantGUID, tmdbID)
 	})
 	if err == nil {
@@ -188,8 +189,8 @@ func (c *httpPlexClient) FindShowByTMDBID(tmdbID string) (string, error) {
 // ErrPlexNotFound. It searches the section listings fetched earlier in this
 // run, then fresh listings, as Plex may have added the show since; a cached
 // match in any section wins over a copy newly added to another.
-func (c *httpPlexClient) findShow(match func(plexShowItem) bool) (string, error) {
-	sections, err := c.showSectionKeys()
+func (c *httpPlexClient) findShow(ctx context.Context, match func(plexShowItem) bool) (string, error) {
+	sections, err := c.showSectionKeys(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -199,7 +200,7 @@ func (c *httpPlexClient) findShow(match func(plexShowItem) bool) (string, error)
 			if fresh && fetched[section] {
 				continue
 			}
-			items, wasFetched, err := c.sectionListing(section, fresh)
+			items, wasFetched, err := c.sectionListing(ctx, section, fresh)
 			if err != nil {
 				return "", err
 			}
@@ -215,8 +216,8 @@ func (c *httpPlexClient) findShow(match func(plexShowItem) bool) (string, error)
 }
 
 // showSectionKeys returns the keys of Plex's show library sections.
-func (c *httpPlexClient) showSectionKeys() ([]string, error) {
-	resp, err := c.plexGet("/library/sections")
+func (c *httpPlexClient) showSectionKeys(ctx context.Context) ([]string, error) {
+	resp, err := c.plexGet(ctx, "/library/sections")
 	if err != nil {
 		return nil, fmt.Errorf("plex: list sections: %w", err)
 	}
@@ -246,11 +247,11 @@ func (c *httpPlexClient) showSectionKeys() ([]string, error) {
 // earlier in this run, unless fresh or there is none. fetched reports a
 // request. Without includeGuids=1, Plex lists a modern-agent show with only
 // its plex:// guid, so a TMDB ID would never match.
-func (c *httpPlexClient) sectionListing(sectionKey string, fresh bool) (items []plexShowItem, fetched bool, err error) {
+func (c *httpPlexClient) sectionListing(ctx context.Context, sectionKey string, fresh bool) (items []plexShowItem, fetched bool, err error) {
 	if items, ok := c.sectionItems[sectionKey]; ok && !fresh {
 		return items, false, nil
 	}
-	resp, err := c.plexGet("/library/sections/" + sectionKey + "/all?type=2&includeGuids=1")
+	resp, err := c.plexGet(ctx, "/library/sections/"+sectionKey+"/all?type=2&includeGuids=1")
 	if err != nil {
 		return nil, false, fmt.Errorf("plex: list section %s: %w", sectionKey, err)
 	}
@@ -316,8 +317,8 @@ func guidStringMatchesTMDBID(s, tmdbID string) bool {
 }
 
 // GetSeasons implements PlexClient.
-func (c *httpPlexClient) GetSeasons(showRatingKey string) ([]PlexSeason, error) {
-	resp, err := c.plexGet("/library/metadata/" + showRatingKey + "/children")
+func (c *httpPlexClient) GetSeasons(ctx context.Context, showRatingKey string) ([]PlexSeason, error) {
+	resp, err := c.plexGet(ctx, "/library/metadata/"+showRatingKey+"/children")
 	if err != nil {
 		return nil, fmt.Errorf("plex: get seasons for %s: %w", showRatingKey, err)
 	}
@@ -346,8 +347,8 @@ func (c *httpPlexClient) GetSeasons(showRatingKey string) ([]PlexSeason, error) 
 }
 
 // GetEpisodes implements PlexClient.
-func (c *httpPlexClient) GetEpisodes(seasonRatingKey string) ([]PlexEpisodeItem, error) {
-	resp, err := c.plexGet("/library/metadata/" + seasonRatingKey + "/children")
+func (c *httpPlexClient) GetEpisodes(ctx context.Context, seasonRatingKey string) ([]PlexEpisodeItem, error) {
+	resp, err := c.plexGet(ctx, "/library/metadata/"+seasonRatingKey+"/children")
 	if err != nil {
 		return nil, fmt.Errorf("plex: get episodes for %s: %w", seasonRatingKey, err)
 	}
@@ -386,12 +387,12 @@ func (c *httpPlexClient) GetEpisodes(seasonRatingKey string) ([]PlexEpisodeItem,
 // agent (e.g. HAMA for anime). A title with no ASCII letters or digits (e.g.
 // 進撃の巨人) normalises to "", like every other such title, so it must match
 // exactly, ignoring case.
-func (c *httpPlexClient) FindShowByTitle(title string) (string, error) {
+func (c *httpPlexClient) FindShowByTitle(ctx context.Context, title string) (string, error) {
 	matches := titleMatcher(title)
 	if matches == nil {
 		return "", ErrPlexNotFound
 	}
-	return c.findShow(func(item plexShowItem) bool { return matches(item.Title) })
+	return c.findShow(ctx, func(item plexShowItem) bool { return matches(item.Title) })
 }
 
 // titleMatcher reports whether a Plex title matches title: by normalised
@@ -414,13 +415,13 @@ func titleMatcher(title string) func(string) bool {
 // then returns the grandparentRatingKey of the first match — the show's Plex
 // ratingKey. This is the most reliable fallback for shows whose Plex title
 // differs from the filesystem folder name (e.g. anime using HAMA agent).
-func (c *httpPlexClient) FindShowByFilePath(filePath string) (string, error) {
-	sections, err := c.showSectionKeys()
+func (c *httpPlexClient) FindShowByFilePath(ctx context.Context, filePath string) (string, error) {
+	sections, err := c.showSectionKeys(ctx)
 	if err != nil {
 		return "", err
 	}
 	for _, section := range sections {
-		key, err := c.findShowInSectionByFilePath(section, filePath)
+		key, err := c.findShowInSectionByFilePath(ctx, section, filePath)
 		if err != nil {
 			return "", err
 		}
@@ -431,9 +432,9 @@ func (c *httpPlexClient) FindShowByFilePath(filePath string) (string, error) {
 	return "", ErrPlexNotFound
 }
 
-func (c *httpPlexClient) findShowInSectionByFilePath(sectionKey, filePath string) (string, error) {
+func (c *httpPlexClient) findShowInSectionByFilePath(ctx context.Context, sectionKey, filePath string) (string, error) {
 	path := "/library/sections/" + sectionKey + "/all?type=4&part.file=" + url.QueryEscape(filePath)
-	resp, err := c.plexGet(path)
+	resp, err := c.plexGet(ctx, path)
 	if err != nil {
 		return "", fmt.Errorf("plex: list section %s by file: %w", sectionKey, err)
 	}
@@ -470,8 +471,8 @@ func normalizeShowTitle(s string) string {
 }
 
 // GetContentRating implements PlexClient.
-func (c *httpPlexClient) GetContentRating(ratingKey string) (NZRating, error) {
-	resp, err := c.plexGet("/library/metadata/" + ratingKey)
+func (c *httpPlexClient) GetContentRating(ctx context.Context, ratingKey string) (NZRating, error) {
+	resp, err := c.plexGet(ctx, "/library/metadata/"+ratingKey)
 	if err != nil {
 		return RatingNone, fmt.Errorf("plex: get metadata %s: %w", ratingKey, err)
 	}
@@ -499,13 +500,13 @@ func (c *httpPlexClient) GetContentRating(ratingKey string) (NZRating, error) {
 // sections, triggering a metadata refresh so Plex picks up any new or changed
 // files without requiring a manual library scan. It sends POST, the method
 // the API defines; GET works today but is undocumented.
-func (c *httpPlexClient) RefreshLibraries() error {
-	sections, err := c.showSectionKeys()
+func (c *httpPlexClient) RefreshLibraries(ctx context.Context) error {
+	sections, err := c.showSectionKeys(ctx)
 	if err != nil {
 		return err
 	}
 	for _, section := range sections {
-		refreshResp, err := c.plexRequest(http.MethodPost, "/library/sections/"+section+"/refresh")
+		refreshResp, err := c.plexRequest(ctx, http.MethodPost, "/library/sections/"+section+"/refresh")
 		if err != nil {
 			return fmt.Errorf("plex: refresh section %s: %w", section, err)
 		}
@@ -517,8 +518,8 @@ func (c *httpPlexClient) RefreshLibraries() error {
 // RefreshMetadata implements PlexClient. It sends a PUT (the method the API
 // defines) to the refresh endpoint for a specific library item, causing Plex
 // to re-read embedded metadata from the files on disk.
-func (c *httpPlexClient) RefreshMetadata(ratingKey string) error {
-	resp, err := c.plexRequest(http.MethodPut, "/library/metadata/"+ratingKey+"/refresh")
+func (c *httpPlexClient) RefreshMetadata(ctx context.Context, ratingKey string) error {
+	resp, err := c.plexRequest(ctx, http.MethodPut, "/library/metadata/"+ratingKey+"/refresh")
 	if err != nil {
 		return fmt.Errorf("plex: refresh metadata %s: %w", ratingKey, err)
 	}
@@ -527,7 +528,7 @@ func (c *httpPlexClient) RefreshMetadata(ratingKey string) error {
 }
 
 // SetEpisodeMetadata implements PlexClient.
-func (c *httpPlexClient) SetEpisodeMetadata(ratingKey, title, originallyAvailableAt string) error {
+func (c *httpPlexClient) SetEpisodeMetadata(ctx context.Context, ratingKey, title, originallyAvailableAt string) error {
 	if title == "" && originallyAvailableAt == "" {
 		return nil
 	}
@@ -541,7 +542,7 @@ func (c *httpPlexClient) SetEpisodeMetadata(ratingKey, title, originallyAvailabl
 		path += "&originallyAvailableAt.value=" + url.QueryEscape(originallyAvailableAt) + "&originallyAvailableAt.locked=1"
 	}
 
-	req, err := http.NewRequest(http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}
@@ -596,11 +597,11 @@ func plexAudioLangTag(code string) string {
 // overrides. The code is sent as a region-qualified BCP-47 tag (see
 // plexAudioLangTag) to match Plex Web, so the value shows correctly in the
 // per-item Settings dialog rather than as "Account default".
-func (c *httpPlexClient) SetAudioLanguage(ratingKey string, langs AudioLangs) error {
+func (c *httpPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string, langs AudioLangs) error {
 	path := fmt.Sprintf("/library/metadata/%s/prefs?audioLanguage=%s",
 		ratingKey, url.QueryEscape(plexAudioLangTag(langs.Default)))
 
-	req, err := http.NewRequest(http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}
@@ -628,7 +629,7 @@ func (c *httpPlexClient) SetAudioLanguage(ratingKey string, langs AudioLangs) er
 // what was applied per account and report any per-account failures.
 type multiAccountReporter interface {
 	appliedSignature(langs AudioLangs) string
-	setLanguagePending(ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error)
+	setLanguagePending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error)
 	altErrSuffix() string
 }
 
@@ -756,38 +757,38 @@ func newMultiPlexClient(primary PlexClient, alts ...namedPlexClient) PlexClient 
 	return &multiPlexClient{primary: primary, alts: alts}
 }
 
-func (m *multiPlexClient) FindShowByTMDBID(tmdbID string) (string, error) {
-	return m.primary.FindShowByTMDBID(tmdbID)
+func (m *multiPlexClient) FindShowByTMDBID(ctx context.Context, tmdbID string) (string, error) {
+	return m.primary.FindShowByTMDBID(ctx, tmdbID)
 }
 
-func (m *multiPlexClient) FindShowByTitle(title string) (string, error) {
-	return m.primary.FindShowByTitle(title)
+func (m *multiPlexClient) FindShowByTitle(ctx context.Context, title string) (string, error) {
+	return m.primary.FindShowByTitle(ctx, title)
 }
 
-func (m *multiPlexClient) FindShowByFilePath(filePath string) (string, error) {
-	return m.primary.FindShowByFilePath(filePath)
+func (m *multiPlexClient) FindShowByFilePath(ctx context.Context, filePath string) (string, error) {
+	return m.primary.FindShowByFilePath(ctx, filePath)
 }
 
-func (m *multiPlexClient) GetSeasons(showRatingKey string) ([]PlexSeason, error) {
-	return m.primary.GetSeasons(showRatingKey)
+func (m *multiPlexClient) GetSeasons(ctx context.Context, showRatingKey string) ([]PlexSeason, error) {
+	return m.primary.GetSeasons(ctx, showRatingKey)
 }
 
-func (m *multiPlexClient) GetEpisodes(seasonRatingKey string) ([]PlexEpisodeItem, error) {
-	return m.primary.GetEpisodes(seasonRatingKey)
+func (m *multiPlexClient) GetEpisodes(ctx context.Context, seasonRatingKey string) ([]PlexEpisodeItem, error) {
+	return m.primary.GetEpisodes(ctx, seasonRatingKey)
 }
 
-func (m *multiPlexClient) GetContentRating(ratingKey string) (NZRating, error) {
-	return m.primary.GetContentRating(ratingKey)
+func (m *multiPlexClient) GetContentRating(ctx context.Context, ratingKey string) (NZRating, error) {
+	return m.primary.GetContentRating(ctx, ratingKey)
 }
 
-func (m *multiPlexClient) SetContentRating(ratingKey string, itemType PlexItemType, rating NZRating) error {
-	return m.primary.SetContentRating(ratingKey, itemType, rating)
+func (m *multiPlexClient) SetContentRating(ctx context.Context, ratingKey string, itemType PlexItemType, rating NZRating) error {
+	return m.primary.SetContentRating(ctx, ratingKey, itemType, rating)
 }
 
 // SetAudioLanguage sets every account's language: setLanguagePending with
 // nothing applied yet.
-func (m *multiPlexClient) SetAudioLanguage(ratingKey string, langs AudioLangs) error {
-	_, _, err := m.setLanguagePending(ratingKey, langs, "")
+func (m *multiPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string, langs AudioLangs) error {
+	_, _, err := m.setLanguagePending(ctx, ratingKey, langs, "")
 	return err
 }
 
@@ -799,11 +800,11 @@ func (m *multiPlexClient) SetAudioLanguage(ratingKey string, langs AudioLangs) e
 // altErrSuffix. record is the signature to cache: applied plus each account
 // that succeeded, without a failed alt, so the next run retries that alt alone.
 // pushed reports whether any account succeeded.
-func (m *multiPlexClient) setLanguagePending(ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error) { //nolint:unparam // pushed is read through multiAccountReporter
+func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error) { //nolint:unparam // pushed is read through multiAccountReporter
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
 	if tag, ok := done[""]; !ok || tag != plexAudioLangTag(langs.Default) {
-		if err := m.primary.SetAudioLanguage(ratingKey, langs); err != nil {
+		if err := m.primary.SetAudioLanguage(ctx, ratingKey, langs); err != nil {
 			return "", false, err
 		}
 		done[""] = plexAudioLangTag(langs.Default)
@@ -814,7 +815,7 @@ func (m *multiPlexClient) setLanguagePending(ratingKey string, langs AudioLangs,
 		if tag, ok := done[a.name]; ok && tag == plexAudioLangTag(lang) {
 			continue
 		}
-		if m.altErrs[i] = a.client.SetAudioLanguage(ratingKey, AudioLangs{Default: lang}); m.altErrs[i] != nil {
+		if m.altErrs[i] = a.client.SetAudioLanguage(ctx, ratingKey, AudioLangs{Default: lang}); m.altErrs[i] != nil {
 			delete(done, a.name)
 			continue
 		}
@@ -853,18 +854,22 @@ func parseLangSignature(sig string) map[string]string {
 	}
 	return done
 }
-func (m *multiPlexClient) RefreshLibraries() error { return m.primary.RefreshLibraries() }
-func (m *multiPlexClient) RefreshMetadata(ratingKey string) error {
-	return m.primary.RefreshMetadata(ratingKey)
+
+func (m *multiPlexClient) RefreshLibraries(ctx context.Context) error {
+	return m.primary.RefreshLibraries(ctx)
 }
 
-func (m *multiPlexClient) SetEpisodeMetadata(ratingKey, title, originallyAvailableAt string) error {
-	return m.primary.SetEpisodeMetadata(ratingKey, title, originallyAvailableAt)
+func (m *multiPlexClient) RefreshMetadata(ctx context.Context, ratingKey string) error {
+	return m.primary.RefreshMetadata(ctx, ratingKey)
+}
+
+func (m *multiPlexClient) SetEpisodeMetadata(ctx context.Context, ratingKey, title, originallyAvailableAt string) error {
+	return m.primary.SetEpisodeMetadata(ctx, ratingKey, title, originallyAvailableAt)
 }
 
 // SetContentRating implements PlexClient. It sends a PUT to the metadata
 // endpoint setting contentRating and locking the field.
-func (c *httpPlexClient) SetContentRating(ratingKey string, itemType PlexItemType, rating NZRating) error {
+func (c *httpPlexClient) SetContentRating(ctx context.Context, ratingKey string, itemType PlexItemType, rating NZRating) error {
 	// Plex identifies content rating systems by a country prefix (e.g. "nz/M",
 	// "nz/R16"). Without the prefix the value is stored as a raw string and
 	// won't be recognised as an NZ classification rating.
@@ -872,7 +877,7 @@ func (c *httpPlexClient) SetContentRating(ratingKey string, itemType PlexItemTyp
 	path := fmt.Sprintf("/library/metadata/%s?type=%d&id=%s&contentRating.value=%s&contentRating.locked=1",
 		ratingKey, itemType, ratingKey, url.QueryEscape(plexRating))
 
-	req, err := http.NewRequest(http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}

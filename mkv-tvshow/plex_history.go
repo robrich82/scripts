@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,10 +11,10 @@ import (
 
 // HistoryClient reads and deletes a Plex server's watch history.
 type HistoryClient interface {
-	Accounts() ([]plexAccount, error)
+	Accounts(ctx context.Context) ([]plexAccount, error)
 	// WatchHistory returns every history entry of the account with this id.
-	WatchHistory(accountID int) ([]historyEntry, error)
-	DeleteHistory(historyKey string) error
+	WatchHistory(ctx context.Context, accountID int) ([]historyEntry, error)
+	DeleteHistory(ctx context.Context, historyKey string) error
 }
 
 // plexAccount is a Plex server account: id 1 is the owner, and the rest
@@ -51,8 +52,8 @@ func validHistoryKey(historyKey string) bool {
 }
 
 // Accounts implements HistoryClient.
-func (c *httpPlexClient) Accounts() ([]plexAccount, error) {
-	resp, err := c.plexGet("/accounts")
+func (c *httpPlexClient) Accounts(ctx context.Context) ([]plexAccount, error) {
+	resp, err := c.plexGet(ctx, "/accounts")
 	if err != nil {
 		return nil, fmt.Errorf("plex: list accounts: %w", err)
 	}
@@ -71,13 +72,13 @@ func (c *httpPlexClient) Accounts() ([]plexAccount, error) {
 // WatchHistory implements HistoryClient, a page at a time. It stops at an
 // empty page, or once it has totalSize entries if the server sent that: a
 // page can be short of the size asked for with more to come.
-func (c *httpPlexClient) WatchHistory(accountID int) ([]historyEntry, error) {
+func (c *httpPlexClient) WatchHistory(ctx context.Context, accountID int) ([]historyEntry, error) {
 	var all []historyEntry
 	seen := make(map[string]bool)
 	for start := 0; ; {
 		path := fmt.Sprintf("/status/sessions/history/all?accountID=%d&sort=viewedAt:desc&X-Plex-Container-Start=%d&X-Plex-Container-Size=%d",
 			accountID, start, historyPageSize)
-		page, total, err := c.historyPage(path)
+		page, total, err := c.historyPage(ctx, path)
 		if err != nil {
 			return nil, err
 		}
@@ -111,8 +112,8 @@ func (c *httpPlexClient) WatchHistory(accountID int) ([]historyEntry, error) {
 	}
 }
 
-func (c *httpPlexClient) historyPage(path string) ([]historyEntry, int, error) {
-	resp, err := c.plexGet(path)
+func (c *httpPlexClient) historyPage(ctx context.Context, path string) ([]historyEntry, int, error) {
+	resp, err := c.plexGet(ctx, path)
 	if err != nil {
 		return nil, 0, fmt.Errorf("plex: list watch history: %w", err)
 	}
@@ -130,11 +131,11 @@ func (c *httpPlexClient) historyPage(path string) ([]historyEntry, int, error) {
 }
 
 // DeleteHistory implements HistoryClient.
-func (c *httpPlexClient) DeleteHistory(historyKey string) error {
+func (c *httpPlexClient) DeleteHistory(ctx context.Context, historyKey string) error {
 	if !validHistoryKey(historyKey) {
 		return fmt.Errorf("plex: %q is not a watch history key", historyKey)
 	}
-	resp, err := c.plexRequest(http.MethodDelete, historyKey)
+	resp, err := c.plexRequest(ctx, http.MethodDelete, historyKey)
 	if err != nil {
 		return fmt.Errorf("plex: delete watch history: %w", err)
 	}

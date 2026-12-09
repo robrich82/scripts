@@ -30,7 +30,7 @@ func TestTitleCheck_FileTitleDiffersFromCache_SetsTitle(t *testing.T) {
 	titles.Set(path, wantFullTitle)
 	runner.titles = map[string]string{path: "Release.Group.S01E02.1080p"}
 
-	out := captureOutput(t, tc.Run)
+	out := captureOutput(t, func() { tc.Run(t.Context()) })
 
 	if len(runner.calls) != 1 || !strings.Contains(strings.Join(runner.calls[0].args, " "), "title="+wantFullTitle) {
 		t.Fatalf("Apply calls = %v; want one setting %q:\n%s", runner.calls, wantFullTitle, out)
@@ -53,7 +53,7 @@ func TestTitleCheck_FileHasTitle_CachesWithoutWriting(t *testing.T) {
 			}
 			runner.titles = map[string]string{path: wantFullTitle}
 
-			out := captureOutput(t, tc.Run)
+			out := captureOutput(t, func() { tc.Run(t.Context()) })
 
 			if len(runner.calls) != 0 {
 				t.Errorf("Apply called %d times, want none:\n%s", len(runner.calls), out)
@@ -90,7 +90,7 @@ func TestTitleCheck_UnreadableTitle_TrustsCache(t *testing.T) {
 				titles.Set(path, tt.cached)
 			}
 
-			out := captureOutput(t, tc.Run)
+			out := captureOutput(t, func() { tc.Run(t.Context()) })
 
 			if len(runner.calls) != tt.wantCalls {
 				t.Errorf("Apply called %d times, want %d:\n%s", len(runner.calls), tt.wantCalls, out)
@@ -110,7 +110,7 @@ func TestTitleCheck_NoMKVMerge_WarnsOnce(t *testing.T) {
 	tc := NewTitleChecker(Config{MediaDir: dir}, cacheWith(t, map[string]string{"Show": "999"}), nil, tmdb,
 		&assertNoAskPrompter{t}, runner, newNullTitleCache(t), noopTimer{}, nil)
 
-	out := captureOutput(t, tc.Run)
+	out := captureOutput(t, func() { tc.Run(t.Context()) })
 
 	if n := strings.Count(out, "mkvmerge not in PATH"); n != 1 {
 		t.Errorf("warning printed %d times, want 1:\n%s", n, out)
@@ -159,22 +159,22 @@ func TestTitleFromIdentify(t *testing.T) {
 func TestTitleCheck_RealMKV_ReplacesReleaseTitle(t *testing.T) {
 	dir := t.TempDir()
 	path, runner := muxTestMKV(t, dir, "Show - S01E02 - New Title.mkv", "--title", "Release.Group.S01E02")
-	if got, err := runner.ReadTitle(path); err != nil || got != "Release.Group.S01E02" {
+	if got, err := runner.ReadTitle(t.Context(), path); err != nil || got != "Release.Group.S01E02" {
 		t.Fatalf("ReadTitle before = %q, %v; want the release title", got, err)
 	}
 	titles := newNullTitleCache(t)
 	titles.Set(path, wantFullTitle)
 	tc := NewTitleChecker(Config{}, nil, nil, nil, nil, runner, titles, noopTimer{}, nil)
 
-	out := captureOutput(t, func() { tc.applyFullTitle(path, wantFullTitle) })
+	out := captureOutput(t, func() { tc.applyFullTitle(t.Context(), path, wantFullTitle) })
 
-	if got, err := runner.ReadTitle(path); err != nil || got != wantFullTitle {
+	if got, err := runner.ReadTitle(t.Context(), path); err != nil || got != wantFullTitle {
 		t.Errorf("ReadTitle after = %q, %v; want %q:\n%s", got, err, wantFullTitle, out)
 	}
 }
 
 func TestRealMKVRunner_ReadTitle_NoMKVMerge(t *testing.T) {
-	if _, err := (&realMKVRunner{}).ReadTitle("x.mkv"); !errors.Is(err, errNoMKVMerge) {
+	if _, err := (&realMKVRunner{}).ReadTitle(t.Context(), "x.mkv"); !errors.Is(err, errNoMKVMerge) {
 		t.Errorf("err = %v; want errNoMKVMerge", err)
 	}
 }
@@ -184,13 +184,13 @@ func TestRealMKVRunner_ReadTitle_NoMKVMerge(t *testing.T) {
 func TestRealMKVRunner_ReadTitle(t *testing.T) {
 	dir := t.TempDir()
 	path, runner := muxTestMKV(t, dir, "untitled.mkv")
-	if got, err := runner.ReadTitle(path); err != nil || got != "" {
+	if got, err := runner.ReadTitle(t.Context(), path); err != nil || got != "" {
 		t.Errorf("ReadTitle(untitled) = %q, %v; want \"\", nil", got, err)
 	}
-	if _, err := runner.ReadTitle(debandTestFile(t)); err == nil || !strings.Contains(err.Error(), "didn't recognise") {
+	if _, err := runner.ReadTitle(t.Context(), debandTestFile(t)); err == nil || !strings.Contains(err.Error(), "didn't recognise") {
 		t.Errorf("ReadTitle(non-MKV) err = %v; want didn't recognise", err)
 	}
-	if _, err := runner.ReadTitle(filepath.Join(dir, "missing.mkv")); err == nil || !strings.Contains(err.Error(), "could not be opened") {
+	if _, err := runner.ReadTitle(t.Context(), filepath.Join(dir, "missing.mkv")); err == nil || !strings.Contains(err.Error(), "could not be opened") {
 		t.Errorf("ReadTitle(missing) err = %v; want could not be opened", err)
 	}
 }

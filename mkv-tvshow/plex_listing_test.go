@@ -69,11 +69,11 @@ func TestHTTPPlexClient_ReusesSectionListing(t *testing.T) {
 	c := newHTTPPlexClient(srv.URL, "tok")
 
 	for id, want := range map[string]string{"129": "77", "354912": "78", "1399": "88"} {
-		if rk, err := c.FindShowByTMDBID(id); err != nil || rk != want {
+		if rk, err := c.FindShowByTMDBID(t.Context(), id); err != nil || rk != want {
 			t.Errorf("FindShowByTMDBID(%s) = %q, %v; want %s", id, rk, err, want)
 		}
 	}
-	if rk, err := c.FindShowByTitle("show c"); err != nil || rk != "88" {
+	if rk, err := c.FindShowByTitle(t.Context(), "show c"); err != nil || rk != "88" {
 		t.Errorf("FindShowByTitle(show c) = %q, %v; want 88", rk, err)
 	}
 	if got := listed(); got["1"] != 1 || got["2"] != 1 {
@@ -90,14 +90,14 @@ func TestHTTPPlexClient_MissListsEachSectionOnce(t *testing.T) {
 	})
 	c := newHTTPPlexClient(srv.URL, "tok")
 
-	if rk, err := c.FindShowByTMDBID("129"); err != nil || rk != "77" {
+	if rk, err := c.FindShowByTMDBID(t.Context(), "129"); err != nil || rk != "77" {
 		t.Fatalf("FindShowByTMDBID(129) = %q, %v; want 77", rk, err)
 	}
 	if got := listed(); got["1"] != 1 || got["2"] != 0 {
 		t.Fatalf("after a hit in section 1: listings %v; want section 1 once, section 2 never", got)
 	}
 
-	if _, err := c.FindShowByTitle("Missing Show"); !errors.Is(err, ErrPlexNotFound) {
+	if _, err := c.FindShowByTitle(t.Context(), "Missing Show"); !errors.Is(err, ErrPlexNotFound) {
 		t.Fatalf("missing show: err %v; want ErrPlexNotFound", err)
 	}
 	if got := listed(); got["1"] != 2 || got["2"] != 1 {
@@ -116,10 +116,10 @@ func TestHTTPPlexClient_FreshPassFindsAddedShow(t *testing.T) {
 	})
 	c := newHTTPPlexClient(srv.URL, "tok")
 
-	if _, err := c.FindShowByTMDBID("129"); err != nil {
+	if _, err := c.FindShowByTMDBID(t.Context(), "129"); err != nil {
 		t.Fatal(err)
 	}
-	if rk, err := c.FindShowByTitle("Show B"); err != nil || rk != "78" {
+	if rk, err := c.FindShowByTitle(t.Context(), "Show B"); err != nil || rk != "78" {
 		t.Errorf("FindShowByTitle(Show B) = %q, %v; want 78 from the fresh listing", rk, err)
 	}
 }
@@ -132,10 +132,10 @@ func TestHTTPPlexClient_FreshPassListingError(t *testing.T) {
 	})
 	c := newHTTPPlexClient(srv.URL, "tok")
 
-	if _, err := c.FindShowByTMDBID("129"); err != nil {
+	if _, err := c.FindShowByTMDBID(t.Context(), "129"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := c.FindShowByTMDBID("999")
+	_, err := c.FindShowByTMDBID(t.Context(), "999")
 	if err == nil || errors.Is(err, ErrPlexNotFound) || !strings.Contains(err.Error(), "list section 1") {
 		t.Errorf("err %v; want the section 1 listing error", err)
 	}
@@ -148,7 +148,7 @@ func TestHTTPPlexClient_TitleLookupListingError(t *testing.T) {
 		"2": {showsJSON(showJSON("88", "Show C", "tmdb://1399"))},
 	})
 
-	_, err := newHTTPPlexClient(srv.URL, "tok").FindShowByTitle("Show C")
+	_, err := newHTTPPlexClient(srv.URL, "tok").FindShowByTitle(t.Context(), "Show C")
 	if err == nil || errors.Is(err, ErrPlexNotFound) || !strings.Contains(err.Error(), "list section 1") {
 		t.Errorf("err %v; want the section 1 listing error", err)
 	}
@@ -161,7 +161,7 @@ func TestHTTPPlexClient_RefreshLibraries_SectionsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := newHTTPPlexClient(srv.URL, "tok").RefreshLibraries()
+	err := newHTTPPlexClient(srv.URL, "tok").RefreshLibraries(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "list sections") {
 		t.Errorf("err %v; want the section list error", err)
 	}

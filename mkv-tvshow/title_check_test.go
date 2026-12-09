@@ -168,7 +168,7 @@ func TestTitleCheck_SkipsPlaceholderRename(t *testing.T) {
 		nil,
 	)
 
-	tc.Run()
+	tc.Run(t.Context())
 
 	// File must not have been renamed.
 	if _, err := os.Stat(mkvPath); os.IsNotExist(err) {
@@ -186,7 +186,7 @@ func TestApplyFullTitle_RestoresTimestamps(t *testing.T) {
 	timer := &captureFileTimer{}
 	tc := NewTitleChecker(Config{}, nil, nil, nil, nil, runner, newNullTitleCache(t), timer, nil)
 
-	tc.applyFullTitle(path, "Full Title")
+	tc.applyFullTitle(t.Context(), path, "Full Title")
 
 	if len(runner.calls) != 1 {
 		t.Fatalf("Apply called %d times, want 1", len(runner.calls))
@@ -204,7 +204,7 @@ func TestApplyFullTitle_StatError_DoesNotSetTitle(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done."}
 	tc := NewTitleChecker(Config{}, nil, nil, nil, nil, runner, newNullTitleCache(t), &captureFileTimer{}, nil)
 
-	out := captureStdout(t, func() { tc.applyFullTitle(path, "Full Title") })
+	out := captureStdout(t, func() { tc.applyFullTitle(t.Context(), path, "Full Title") })
 
 	if len(runner.calls) != 0 {
 		t.Errorf("Apply called %d times, want none: timestamps couldn't be restored", len(runner.calls))
@@ -238,7 +238,7 @@ func runRenameCheckWith(t *testing.T, dir string, retry *RetryList, titles *Titl
 	tmdb := &fakeTMDB{seasonResult: SeasonResult{Episodes: []Episode{{EpisodeNumber: 2, Name: "New Title"}}}}
 	tc := NewTitleChecker(Config{MediaDir: dir}, cacheWith(t, map[string]string{"Show": "999"}), nil, tmdb,
 		prompter, nil, titles, noopTimer{}, retry)
-	return tc, captureOutput(t, tc.Run)
+	return tc, captureOutput(t, func() { tc.Run(t.Context()) })
 }
 
 // A rename moves the file's retry entry, with its failed-run count, to the new name.

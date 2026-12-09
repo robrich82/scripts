@@ -108,7 +108,7 @@ func TestHTTPPlexClient_WatchHistory_PagesOneAccount(t *testing.T) {
 	f := &fakePMS{t: t, history: append(blueyEpisodes(historyPageSize*2+7), episode(9999, 2, "Not mine", "Ep"))}
 	c := newHTTPPlexClient(f.serve().URL, secretToken)
 
-	got, err := c.WatchHistory(1)
+	got, err := c.WatchHistory(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,14 +130,14 @@ func TestHTTPPlexClient_WatchHistory_ErrorOnNon2xx(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
-	if _, err := newHTTPPlexClient(srv.URL, secretToken).WatchHistory(1); err == nil {
+	if _, err := newHTTPPlexClient(srv.URL, secretToken).WatchHistory(t.Context(), 1); err == nil {
 		t.Error("expected an error for a 401")
 	}
 }
 
 func TestHTTPPlexClient_Accounts(t *testing.T) {
 	f := &fakePMS{t: t, accounts: []plexAccount{{ID: 1, Name: "Owner"}, {ID: 5, Name: "Stephanie"}}}
-	got, err := newHTTPPlexClient(f.serve().URL, secretToken).Accounts()
+	got, err := newHTTPPlexClient(f.serve().URL, secretToken).Accounts(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestHTTPPlexClient_Accounts(t *testing.T) {
 func TestHTTPPlexClient_DeleteHistory(t *testing.T) {
 	f := &fakePMS{t: t}
 	c := newHTTPPlexClient(f.serve().URL, secretToken)
-	if err := c.DeleteHistory(historyKeyPrefix + "45"); err != nil {
+	if err := c.DeleteHistory(t.Context(), historyKeyPrefix+"45"); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{historyKeyPrefix + "45"}; !slices.Equal(f.deleted, want) {
@@ -163,7 +163,7 @@ func TestHTTPPlexClient_DeleteHistory_RefusesOtherPaths(t *testing.T) {
 	f := &fakePMS{t: t}
 	c := newHTTPPlexClient(f.serve().URL, secretToken)
 	for _, key := range []string{"/library/metadata/1", historyKeyPrefix, historyKeyPrefix + "1/../../library/sections/1", historyKeyPrefix + "all", historyKeyPrefix + "+1", historyKeyPrefix + "1?x=1", ""} {
-		if err := c.DeleteHistory(key); err == nil {
+		if err := c.DeleteHistory(t.Context(), key); err == nil {
 			t.Errorf("DeleteHistory(%q) succeeded; want an error", key)
 		}
 	}
@@ -175,7 +175,7 @@ func TestHTTPPlexClient_DeleteHistory_RefusesOtherPaths(t *testing.T) {
 // Without totalSize, paging goes on until an empty page.
 func TestHTTPPlexClient_WatchHistory_NoTotalSize(t *testing.T) {
 	f := &fakePMS{t: t, omitTotal: true, history: blueyEpisodes(historyPageSize + 3)}
-	got, err := newHTTPPlexClient(f.serve().URL, secretToken).WatchHistory(1)
+	got, err := newHTTPPlexClient(f.serve().URL, secretToken).WatchHistory(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestHTTPPlexClient_WatchHistory_NoTotalSize(t *testing.T) {
 func TestHTTPPlexClient_WatchHistory_ShortPages(t *testing.T) {
 	for _, omitTotal := range []bool{false, true} {
 		f := &fakePMS{t: t, pageCap: 100, omitTotal: omitTotal, history: blueyEpisodes(250)}
-		got, err := newHTTPPlexClient(f.serve().URL, secretToken).WatchHistory(1)
+		got, err := newHTTPPlexClient(f.serve().URL, secretToken).WatchHistory(t.Context(), 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,7 +202,7 @@ func TestHTTPPlexClient_WatchHistory_ShortPages(t *testing.T) {
 // A totalSize larger than the history ends at the empty page, not in a loop.
 func TestHTTPPlexClient_WatchHistory_OverReportedTotal(t *testing.T) {
 	f := &fakePMS{t: t, totalOver: 10000, history: blueyEpisodes(historyPageSize)}
-	got, err := newHTTPPlexClient(f.serve().URL, secretToken).WatchHistory(1)
+	got, err := newHTTPPlexClient(f.serve().URL, secretToken).WatchHistory(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestHTTPPlexClient_WatchHistory_IgnoredOffsetFails(t *testing.T) {
 				writeJSON(w, map[string]any{"MediaContainer": container})
 			}))
 			defer srv.Close()
-			if _, err := newHTTPPlexClient(srv.URL, secretToken).WatchHistory(1); err == nil || !strings.Contains(err.Error(), "can't be read in full") {
+			if _, err := newHTTPPlexClient(srv.URL, secretToken).WatchHistory(t.Context(), 1); err == nil || !strings.Contains(err.Error(), "can't be read in full") {
 				t.Errorf("err = %v; want one saying the history can't be read in full", err)
 			}
 		})
@@ -251,7 +251,7 @@ func TestHTTPPlexClient_WatchHistory_DropsShiftedRepeat(t *testing.T) {
 		}})
 	}))
 	defer srv.Close()
-	got, err := newHTTPPlexClient(srv.URL, secretToken).WatchHistory(1)
+	got, err := newHTTPPlexClient(srv.URL, secretToken).WatchHistory(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestHTTPPlexClient_WatchHistory_DropsShiftedRepeat(t *testing.T) {
 // A malformed key fails the fetch, before any plan or prompt.
 func TestHTTPPlexClient_WatchHistory_RejectsBadKey(t *testing.T) {
 	f := &fakePMS{t: t, history: []historyEntry{episode(1, 1, "Bluey", "Ep"), {Type: "episode", Title: "No key", AccountID: 1}}}
-	if _, err := newHTTPPlexClient(f.serve().URL, secretToken).WatchHistory(1); err == nil {
+	if _, err := newHTTPPlexClient(f.serve().URL, secretToken).WatchHistory(t.Context(), 1); err == nil {
 		t.Error("expected an error for an entry with no historyKey")
 	}
 }
@@ -280,7 +280,7 @@ func TestHTTPPlexClient_DeleteHistory_RedirectFails(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
-	err := newHTTPPlexClient(srv.URL, secretToken).DeleteHistory(historyKeyPrefix + "45")
+	err := newHTTPPlexClient(srv.URL, secretToken).DeleteHistory(t.Context(), historyKeyPrefix+"45")
 	if err == nil || !strings.Contains(err.Error(), "refusing a redirect that would send DELETE as GET") {
 		t.Errorf("err = %v; want a redirect error", err)
 	}
@@ -302,7 +302,7 @@ func TestHTTPPlexClient_WatchHistory_ShiftedTailOfRepeats(t *testing.T) {
 		writeJSON(w, map[string]any{"MediaContainer": map[string]any{"totalSize": historyPageSize + 1, "Metadata": page}})
 	}))
 	defer srv.Close()
-	got, err := newHTTPPlexClient(srv.URL, secretToken).WatchHistory(1)
+	got, err := newHTTPPlexClient(srv.URL, secretToken).WatchHistory(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,13 +319,13 @@ func TestHistoryClients_NonJSONReplyFails(t *testing.T) {
 	}))
 	defer srv.Close()
 	pms := newHTTPPlexClient(srv.URL, secretToken)
-	if _, err := pms.Accounts(); err == nil {
+	if _, err := pms.Accounts(t.Context()); err == nil {
 		t.Error("Accounts: expected an error")
 	}
-	if _, err := pms.WatchHistory(1); err == nil {
+	if _, err := pms.WatchHistory(t.Context(), 1); err == nil {
 		t.Error("WatchHistory: expected an error")
 	}
-	if _, err := newPlexTVClient(srv.URL, srv.URL, secretToken).User(); err == nil {
+	if _, err := newPlexTVClient(srv.URL, srv.URL, secretToken).User(t.Context()); err == nil {
 		t.Error("User: expected an error")
 	}
 }

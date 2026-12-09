@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -45,30 +46,30 @@ type fakeTMDB struct {
 	contentRatingErr error
 }
 
-func (f *fakeTMDB) SearchTV(_ string) ([]ShowResult, error) {
+func (f *fakeTMDB) SearchTV(ctx context.Context, _ string) ([]ShowResult, error) {
 	return f.searchResults, f.searchErr
 }
 
-func (f *fakeTMDB) GetShow(_ string) (ShowDetails, error) {
+func (f *fakeTMDB) GetShow(ctx context.Context, _ string) (ShowDetails, error) {
 	return f.showDetails, f.showErr
 }
 
-func (f *fakeTMDB) GetSeason(_ string, _ int) (SeasonResult, error) {
+func (f *fakeTMDB) GetSeason(ctx context.Context, _ string, _ int) (SeasonResult, error) {
 	return f.seasonResult, f.seasonErr
 }
 
-func (f *fakeTMDB) GetContentRatings(_ string) (NZRating, error) {
+func (f *fakeTMDB) GetContentRatings(ctx context.Context, _ string) (NZRating, error) {
 	return f.contentRating, f.contentRatingErr
 }
 
 // fakeTMDB also implements RatingSource so it can be used in ratingSources slices.
 func (f *fakeTMDB) Name() string { return "fakeTMDB" }
 
-func (f *fakeTMDB) FetchShowRating(_ string, _ string) (NZRating, error) {
+func (f *fakeTMDB) FetchShowRating(ctx context.Context, _ string, _ string) (NZRating, error) {
 	return f.contentRating, f.contentRatingErr
 }
 
-func (f *fakeTMDB) FetchEpisodeRating(_, _ string, _, _ int) (NZRating, error) {
+func (f *fakeTMDB) FetchEpisodeRating(ctx context.Context, _, _ string, _, _ int) (NZRating, error) {
 	return RatingNone, nil
 }
 
@@ -79,11 +80,11 @@ type fakeRatingSource struct {
 }
 
 func (f *fakeRatingSource) Name() string { return "fakeSource" }
-func (f *fakeRatingSource) FetchShowRating(_, _ string) (NZRating, error) {
+func (f *fakeRatingSource) FetchShowRating(ctx context.Context, _, _ string) (NZRating, error) {
 	return f.showRating, nil
 }
 
-func (f *fakeRatingSource) FetchEpisodeRating(_, _ string, _, _ int) (NZRating, error) {
+func (f *fakeRatingSource) FetchEpisodeRating(ctx context.Context, _, _ string, _, _ int) (NZRating, error) {
 	return f.episodeRating, nil
 }
 
@@ -127,7 +128,7 @@ func TestResolveShowID_AlreadyInCache_ProcessAll(t *testing.T) {
 	p := newTestProcessor(t, "", Config{ProcessAll: true}, cache,
 		&fakeTMDB{}, &fakeMKVRunner{}, &scriptedPrompter{})
 
-	id := p.resolveShowID("Show A")
+	id := p.resolveShowID(t.Context(), "Show A")
 	if id != "111" {
 		t.Errorf("got %q, want \"111\"", id)
 	}
@@ -138,7 +139,7 @@ func TestResolveShowID_AlreadyInCache_PromptYes(t *testing.T) {
 	p := newTestProcessor(t, "", Config{}, cache,
 		&fakeTMDB{}, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"y"}})
 
-	id := p.resolveShowID("Show B")
+	id := p.resolveShowID(t.Context(), "Show B")
 	if id != "222" {
 		t.Errorf("got %q, want \"222\"", id)
 	}
@@ -149,7 +150,7 @@ func TestResolveShowID_AlreadyInCache_PromptNo(t *testing.T) {
 	p := newTestProcessor(t, "", Config{}, cache,
 		&fakeTMDB{}, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"n"}})
 
-	id := p.resolveShowID("Show C")
+	id := p.resolveShowID(t.Context(), "Show C")
 	if id != "SKIP" {
 		t.Errorf("got %q, want SKIP", id)
 	}
@@ -164,7 +165,7 @@ func TestResolveShowID_AlreadyInCache_TypoDefaultsToSkip(t *testing.T) {
 	p := newTestProcessor(t, "", Config{}, cache,
 		&fakeTMDB{}, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"nn"}})
 
-	id := p.resolveShowID("Show D")
+	id := p.resolveShowID(t.Context(), "Show D")
 	if id != "SKIP" {
 		t.Errorf("got %q, want SKIP (typo should default to skip)", id)
 	}
@@ -176,7 +177,7 @@ func TestResolveShowID_NewShow_AcceptFirstResult(t *testing.T) {
 	p := newTestProcessor(t, "", Config{}, cache,
 		tmdb, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"y"}})
 
-	id := p.resolveShowID("New Show")
+	id := p.resolveShowID(t.Context(), "New Show")
 	if id != "456" {
 		t.Errorf("got %q, want \"456\"", id)
 	}
@@ -191,7 +192,7 @@ func TestResolveShowID_NewShow_ManualID(t *testing.T) {
 	p := newTestProcessor(t, "", Config{}, cache,
 		tmdb, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"99999"}})
 
-	id := p.resolveShowID("My Show")
+	id := p.resolveShowID(t.Context(), "My Show")
 	if id != "99999" {
 		t.Errorf("got %q, want \"99999\"", id)
 	}
@@ -203,7 +204,7 @@ func TestResolveShowID_NewShow_SkipAnswer(t *testing.T) {
 	p := newTestProcessor(t, "", Config{}, cache,
 		tmdb, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"s"}})
 
-	id := p.resolveShowID("My Show")
+	id := p.resolveShowID(t.Context(), "My Show")
 	if id != "SKIP" {
 		t.Errorf("got %q, want SKIP", id)
 	}
@@ -215,7 +216,7 @@ func TestResolveShowID_NewShow_NoResults_ManualID(t *testing.T) {
 	p := newTestProcessor(t, "", Config{}, cache,
 		tmdb, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"77777"}})
 
-	id := p.resolveShowID("Obscure Show")
+	id := p.resolveShowID(t.Context(), "Obscure Show")
 	if id != "77777" {
 		t.Errorf("got %q, want \"77777\"", id)
 	}
@@ -227,8 +228,8 @@ func TestResolveShowID_SessionSkipped_NoRePrompt(t *testing.T) {
 	prompter := &scriptedPrompter{answers: []string{"s"}} // only one answer queued
 	p := newTestProcessor(t, "", Config{}, cache, tmdb, &fakeMKVRunner{}, prompter)
 
-	p.resolveShowID("Skipped Show")       // consumes the one answer
-	id := p.resolveShowID("Skipped Show") // should not prompt again
+	p.resolveShowID(t.Context(), "Skipped Show")       // consumes the one answer
+	id := p.resolveShowID(t.Context(), "Skipped Show") // should not prompt again
 	if id != "SKIP" {
 		t.Errorf("got %q, want SKIP", id)
 	}
@@ -331,7 +332,7 @@ func TestNormalizeFilename_ThreeEpisodes_Renamed(t *testing.T) {
 func TestApplyMKV_MkvpropeditNotFound(t *testing.T) {
 	runner := &fakeMKVRunner{avail: false}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	ok := wroteMKV(p.applyMKV("file.mkv", "Title", "", "id", "", "", "", RatingNone, false))
+	ok := wroteMKV(p.applyMKV(t.Context(), "file.mkv", "Title", "", "id", "", "", "", RatingNone, false))
 	if ok {
 		t.Error("expected false when mkvpropedit not available")
 	}
@@ -347,7 +348,7 @@ func TestApplyMKV_Success_ArgsIncludeEditAndTitle(t *testing.T) {
 		tagsPath:    "tags.xml",
 	}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	p.applyMKV("show.mkv", "My Title", "", "", "", "", "", RatingNone, false)
+	p.applyMKV(t.Context(), "show.mkv", "My Title", "", "", "", "", "", RatingNone, false)
 
 	if len(runner.calls) == 0 {
 		t.Fatal("expected Apply to be called")
@@ -361,7 +362,7 @@ func TestApplyMKV_Success_ArgsIncludeEditAndTitle(t *testing.T) {
 func TestApplyMKV_WithDate_SetsDateArg(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml"}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	p.applyMKV("show.mkv", "T", "", "", "2021-05-10T00:00:00Z", "", "", RatingNone, false)
+	p.applyMKV(t.Context(), "show.mkv", "T", "", "", "2021-05-10T00:00:00Z", "", "", RatingNone, false)
 
 	args := runner.calls[0].args
 	if !containsAll(args, "--set", "date=2021-05-10T00:00:00Z") {
@@ -377,7 +378,7 @@ func TestApplyMKV_WithPoster_AddsAttachment(t *testing.T) {
 		posterPath:  "poster.jpg",
 	}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	p.applyMKV("show.mkv", "T", "", "", "", "", "http://example.com/poster.jpg", RatingNone, false)
+	p.applyMKV(t.Context(), "show.mkv", "T", "", "", "", "", "http://example.com/poster.jpg", RatingNone, false)
 
 	args := runner.calls[0].args
 	if !containsAll(args, "--add-attachment", "poster.jpg") {
@@ -409,7 +410,7 @@ func TestApplyMKV_ExistingCovers_ReplacedByNewPoster(t *testing.T) {
 				posterPath:  "poster.jpg",
 			}
 			p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-			p.applyMKV("show.mkv", "T", "", "", "", "", "http://example.com/poster.jpg", RatingNone, false)
+			p.applyMKV(t.Context(), "show.mkv", "T", "", "", "", "", "http://example.com/poster.jpg", RatingNone, false)
 
 			args := runner.calls[0].args
 			idx := slices.Index(args, "--delete-attachment")
@@ -447,7 +448,7 @@ func TestApplyMKV_ExistingCover_KeptWithoutNewPoster(t *testing.T) {
 			}
 			p := &Processor{mkv: runner, timer: &captureFileTimer{}}
 			out := captureStdout(t, func() {
-				p.applyMKV("show.mkv", "T", "", "", "", "", tc.posterURL, RatingNone, false)
+				p.applyMKV(t.Context(), "show.mkv", "T", "", "", "", "", tc.posterURL, RatingNone, false)
 			})
 
 			for _, a := range runner.calls[0].args {
@@ -467,7 +468,7 @@ func TestApplyMKV_Success_SetsTimestamps(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyRC: 0, applyResult: "Done.", tagsPath: "t.xml"}
 	timer := &captureFileTimer{}
 	p := &Processor{mkv: runner, timer: timer}
-	p.applyMKV("show.mkv", "T", "", "", "2020-06-15T00:00:00Z", "2020-06-15T00:00:00Z", "", RatingNone, false)
+	p.applyMKV(t.Context(), "show.mkv", "T", "", "", "2020-06-15T00:00:00Z", "2020-06-15T00:00:00Z", "", RatingNone, false)
 
 	want := time.Date(2020, 6, 15, 0, 0, 0, 0, time.Local)
 	if len(timer.setTimesCalls) == 0 {
@@ -488,7 +489,7 @@ func TestApplyMKV_Failure_NoTimestamps(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyRC: 2, applyResult: "Error"}
 	timer := &captureFileTimer{}
 	p := &Processor{mkv: runner, timer: timer}
-	p.applyMKV("show.mkv", "T", "", "", "2020-01-01T00:00:00Z", "2020-01-01T00:00:00Z", "", RatingNone, false)
+	p.applyMKV(t.Context(), "show.mkv", "T", "", "", "2020-01-01T00:00:00Z", "2020-01-01T00:00:00Z", "", RatingNone, false)
 
 	if len(timer.setTimesCalls) != 0 || len(timer.setCreationTimeCalls) != 0 {
 		t.Error("timestamps should not be set on failure")
@@ -500,7 +501,7 @@ func TestApplyMKV_Failure_NoTimestamps(t *testing.T) {
 func TestApplyDebandOnlyMKV_MkvpropeditNotFound(t *testing.T) {
 	runner := &fakeMKVRunner{avail: false}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	ok := tagOnlyOK(p.applyDebandOnlyMKV("file.mkv", true))
+	ok := tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), "file.mkv", true))
 	if ok {
 		t.Error("expected false when mkvpropedit unavailable")
 	}
@@ -519,7 +520,7 @@ func debandTestFile(t *testing.T) string {
 func TestApplyDebandOnlyMKV_ExtractTagsFails(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, extractTagsErr: fmt.Errorf("mkvextract not found")}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	ok := tagOnlyOK(p.applyDebandOnlyMKV(debandTestFile(t), true))
+	ok := tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), debandTestFile(t), true))
 	if ok {
 		t.Error("expected false when ExtractTags fails")
 	}
@@ -538,7 +539,9 @@ func TestApplyDebandOnlyMKV_StatError_DoesNotTag(t *testing.T) {
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
 
 	var ok bool
-	out := captureStdout(t, func() { ok = tagOnlyOK(p.applyDebandOnlyMKV(filepath.Join(t.TempDir(), "missing.mkv"), true)) })
+	out := captureStdout(t, func() {
+		ok = tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), filepath.Join(t.TempDir(), "missing.mkv"), true))
+	})
 	if ok {
 		t.Error("expected false when the file can't be stat'd")
 	}
@@ -569,7 +572,7 @@ func TestApplyDebandOnlyMKV_Success_RestoresTimestamps(t *testing.T) {
 	}
 	timer := &captureFileTimer{}
 	p := &Processor{mkv: runner, timer: timer}
-	ok := tagOnlyOK(p.applyDebandOnlyMKV(filePath, true))
+	ok := tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), filePath, true))
 	if !ok {
 		t.Fatal("expected success")
 	}
@@ -589,7 +592,7 @@ func TestApplyDebandOnlyMKV_PassesUpdatedXMLToApply(t *testing.T) {
 		extractTagsXML: `<Tags><Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets></Tag></Tags>`,
 	}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	p.applyDebandOnlyMKV(debandTestFile(t), true)
+	p.applyDebandOnlyMKV(t.Context(), debandTestFile(t), true)
 
 	if len(runner.calls) == 0 {
 		t.Fatal("expected Apply to be called")
@@ -616,7 +619,7 @@ func TestApplyRatingOnlyMKV_RestoresTimestamps(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml"}
 	timer := &captureFileTimer{}
 	p := &Processor{mkv: runner, timer: timer}
-	ok := tagOnlyOK(p.applyRatingOnlyMKV(filePath, RatingR16))
+	ok := tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), filePath, RatingR16))
 	if !ok {
 		t.Fatal("expected success")
 	}
@@ -633,7 +636,7 @@ func TestApplyRatingOnlyMKV_RestoresTimestamps(t *testing.T) {
 func TestApplyRatingOnlyMKV_RatingNone_NoMkvpropedit(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	ok := tagOnlyOK(p.applyRatingOnlyMKV("file.mkv", RatingNone))
+	ok := tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), "file.mkv", RatingNone))
 	if !ok {
 		t.Error("expected true (nothing to do)")
 	}
@@ -646,7 +649,7 @@ func TestApplyRatingOnlyMKV_Failure_NoTimestampRestore(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, applyRC: 2, applyResult: "Error"}
 	timer := &captureFileTimer{}
 	p := &Processor{mkv: runner, timer: timer}
-	ok := tagOnlyOK(p.applyRatingOnlyMKV(debandTestFile(t), RatingPG))
+	ok := tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), debandTestFile(t), RatingPG))
 	if ok {
 		t.Error("expected false on mkvpropedit failure")
 	}
@@ -658,7 +661,7 @@ func TestApplyRatingOnlyMKV_Failure_NoTimestampRestore(t *testing.T) {
 func TestApplyRatingOnlyMKV_ExtractTagsFails_ReturnsFalse(t *testing.T) {
 	runner := &fakeMKVRunner{avail: true, extractTagsErr: fmt.Errorf("mkvextract not found")}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	ok := tagOnlyOK(p.applyRatingOnlyMKV(debandTestFile(t), RatingM))
+	ok := tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), debandTestFile(t), RatingM))
 	if ok {
 		t.Error("expected false when ExtractTags fails")
 	}
@@ -677,7 +680,7 @@ func TestApplyRatingOnlyMKV_PreservesExistingDebandTag(t *testing.T) {
 		extractTagsXML: existingXML,
 	}
 	p := &Processor{mkv: runner, timer: &captureFileTimer{}}
-	ok := tagOnlyOK(p.applyRatingOnlyMKV(debandTestFile(t), RatingM))
+	ok := tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), debandTestFile(t), RatingM))
 	if !ok {
 		t.Fatal("expected success")
 	}
@@ -702,7 +705,7 @@ func TestResolveEpisodeRating_InvalidInput_RePrompts(t *testing.T) {
 		sessionPromptedRating: make(map[string]NZRating),
 	}
 
-	got := p.resolveEpisodeRating("12345", "Test Show", "", 1, 1)
+	got := p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1)
 	if got != RatingR16 {
 		t.Errorf("got %q, want R16", got)
 	}
@@ -728,7 +731,7 @@ func TestResolveEpisodeRating_BlankAcceptsPlexDefault(t *testing.T) {
 		sessionPromptedRating: make(map[string]NZRating),
 	}
 
-	got := p.resolveEpisodeRating("12345", "Test Show", "", 1, 1)
+	got := p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1)
 	if got != RatingM {
 		t.Errorf("got %q, want M (Plex default)", got)
 	}
@@ -751,7 +754,7 @@ func TestResolveEpisodeRating_BlankWithNoPlexDefault_Skips(t *testing.T) {
 		sessionPromptedRating: make(map[string]NZRating),
 	}
 
-	got := p.resolveEpisodeRating("12345", "Test Show", "", 1, 1)
+	got := p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1)
 	if got != RatingNone {
 		t.Errorf("got %q, want RatingNone when Plex has no rating and user skips", got)
 	}
@@ -777,7 +780,7 @@ func TestResolveEpisodeRating_BlankUsesPlexTitleFallback(t *testing.T) {
 		sessionPromptedRating: make(map[string]NZRating),
 	}
 
-	got := p.resolveEpisodeRating("12345", "AIKa", "", 1, 1)
+	got := p.resolveEpisodeRating(t.Context(), "12345", "AIKa", "", 1, 1)
 	if got != Rating16 {
 		t.Errorf("got %q, want 16 (Plex title-fallback default)", got)
 	}
@@ -804,7 +807,7 @@ func TestResolveEpisodeRating_BlankUsesPlexFilePathFallback(t *testing.T) {
 		sessionPromptedRating: make(map[string]NZRating),
 	}
 
-	got := p.resolveEpisodeRating("12345", "AIKa", `G:\TV\AIKa (1997)\Season 01\ep1.mkv`, 1, 1)
+	got := p.resolveEpisodeRating(t.Context(), "12345", "AIKa", `G:\TV\AIKa (1997)\Season 01\ep1.mkv`, 1, 1)
 	if got != Rating16 {
 		t.Errorf("got %q, want 16 (Plex file-path fallback default)", got)
 	}
@@ -824,7 +827,7 @@ func TestResolveEpisodeRating_CachedRating_ReturnsSilently(t *testing.T) {
 		sessionPromptedRating: make(map[string]NZRating),
 	}
 
-	got := p.resolveEpisodeRating("12345", "Test Show", "", 1, 1)
+	got := p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1)
 	if got != RatingR16 {
 		t.Errorf("got %q, want R16 (silent cache hit)", got)
 	}
@@ -844,7 +847,7 @@ func TestResolveEpisodeRating_SourceFoundRating_PromptsForConfirmation(t *testin
 		sessionPromptedRating: make(map[string]NZRating),
 	}
 
-	got := p.resolveEpisodeRating("12345", "Test Show", "", 1, 1)
+	got := p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1)
 	if got != RatingR16 {
 		t.Errorf("got %q, want R16 (confirmed source rating)", got)
 	}
@@ -867,7 +870,7 @@ func TestResolveEpisodeRating_SourceFoundRating_CanBeOverridden(t *testing.T) {
 		sessionPromptedRating: make(map[string]NZRating),
 	}
 
-	got := p.resolveEpisodeRating("12345", "Test Show", "", 1, 1)
+	got := p.resolveEpisodeRating(t.Context(), "12345", "Test Show", "", 1, 1)
 	if got != RatingM {
 		t.Errorf("got %q, want M (user override of source rating)", got)
 	}
@@ -891,7 +894,7 @@ func TestApplyRatingOnlyMKV_AlreadyApplied_SkipsWrite(t *testing.T) {
 	timer := &captureFileTimer{}
 	p := &Processor{mkv: runner, timer: timer, ratingCache: rc}
 
-	ok := tagOnlyOK(p.applyRatingOnlyMKV(filePath, RatingR16))
+	ok := tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), filePath, RatingR16))
 	if !ok {
 		t.Error("expected true (already applied counts as success)")
 	}
@@ -926,7 +929,7 @@ func TestProcessorRun_SkipsOldFiles(t *testing.T) {
 		ProcessAll: true,
 	}, cache, &fakeTMDB{}, runner, &scriptedPrompter{})
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.SkippedOld != 1 {
 		t.Errorf("got SkippedOld=%d, want 1", stats.SkippedOld)
@@ -954,7 +957,7 @@ func TestProcessorRun_SkipsNonMKV(t *testing.T) {
 		ProcessAll: true,
 	}, cache, &fakeTMDB{}, runner, &scriptedPrompter{})
 
-	p.Run()
+	p.Run(t.Context())
 	if len(runner.calls) != 0 {
 		t.Error("Apply should not be called for non-MKV files")
 	}
@@ -979,7 +982,7 @@ func TestProcessorRun_SkipsShowOnSKIP(t *testing.T) {
 	}, cache, &fakeTMDB{searchResults: []ShowResult{{ID: 1}}}, runner,
 		&scriptedPrompter{answers: []string{"s"}})
 
-	p.Run()
+	p.Run(t.Context())
 	if len(runner.calls) != 0 {
 		t.Error("Apply should not be called for skipped shows")
 	}
@@ -1018,7 +1021,7 @@ func TestProcessorRun_SuccessPath(t *testing.T) {
 		ProcessAll: true,
 	}, cache, tmdb, runner, &scriptedPrompter{})
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Errorf("got Success=%d, want 1", stats.Success)
@@ -1065,7 +1068,7 @@ func TestProcessorRun_NoEpisodeDate_FallsBackToPreviousEpisode(t *testing.T) {
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 	if stats.Success != 1 {
 		t.Fatalf("expected success, got %+v", stats)
 	}
@@ -1098,7 +1101,7 @@ func TestProcessorRun_NoEpisodeDate_NoPrevious_FallsBackToSeasonDate(t *testing.
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 	if stats.Success != 1 {
 		t.Fatalf("expected success, got %+v", stats)
 	}
@@ -1131,7 +1134,7 @@ func TestProcessorRun_NoEpisodeDate_NoSeasonDate_FallsBackToShowDate(t *testing.
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 	if stats.Success != 1 {
 		t.Fatalf("expected success, got %+v", stats)
 	}
@@ -1162,7 +1165,7 @@ func TestProcessorRun_FallbackDate_AddsToRetryList(t *testing.T) {
 	retryList := emptyRetryList(t)
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retryList, emptyRatingCache(t), nil, nil, nil)
 
-	p.Run()
+	p.Run(t.Context())
 
 	if !onDiskRetry(t, retryList).Has(mkvPath) {
 		t.Errorf("expected %q to be in retry list after fallback date", mkvPath)
@@ -1191,7 +1194,7 @@ func TestProcessorRun_RealDate_RemovesFromRetryList(t *testing.T) {
 	retryList.Add(mkvPath) // pre-populate as if a previous run used a fallback
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retryList, emptyRatingCache(t), nil, nil, nil)
 
-	p.Run()
+	p.Run(t.Context())
 
 	if onDiskRetry(t, retryList).Has(mkvPath) {
 		t.Errorf("expected %q to be removed from retry list after real date found", mkvPath)
@@ -1226,7 +1229,7 @@ func TestProcessorRun_RetryList_BypassesCutoff(t *testing.T) {
 	retryList.Add(mkvPath) // file is in retry list despite being old
 	p := NewProcessor(Config{MediaDir: dir, CutoffDate: time.Now(), ProcessAll: true}, cache, map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, retryList, emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Errorf("expected file in retry list to be processed despite old mod time, got %+v", stats)
@@ -1265,7 +1268,7 @@ func TestProcessorRun_ManualExtra_Processed(t *testing.T) {
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, manualData, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Fatalf("expected Success=1, got %+v", stats)
@@ -1315,7 +1318,7 @@ func TestProcessorRun_ManualExtra_EpisodeRef_UsesEpisodeData(t *testing.T) {
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, manualData, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Fatalf("expected Success=1, got %+v", stats)
@@ -1368,7 +1371,7 @@ func TestProcessorRun_ManualExtra_OpEdSuffix_FilenameTitle(t *testing.T) {
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, manualData, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Fatalf("expected Success=1, got %+v", stats)
@@ -1420,7 +1423,7 @@ func TestProcessorRun_ManualExtra_EpisodePatternInName_TreatedAsExtra(t *testing
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, manualData, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Fatalf("expected Success=1, got %+v", stats)
@@ -1476,7 +1479,7 @@ func TestProcessorRun_ManualExtra_EpisodeRef_NoSeason_DerivesSeasonFromEpisode(t
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, manualData, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Fatalf("expected Success=1, got %+v", stats)
@@ -1524,7 +1527,7 @@ func TestProcessorRun_ManualExtra_EpisodeRef_DateOverridesEpisodeDate(t *testing
 	timer := &captureFileTimer{}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, manualData, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Fatalf("expected Success=1, got %+v", stats)
@@ -1560,7 +1563,7 @@ func TestProcessorRun_ManualExtra_NoEntry_Skipped(t *testing.T) {
 		ProcessAll: true,
 	}, cache, &fakeTMDB{}, runner, &scriptedPrompter{})
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 	if stats.Success != 0 || stats.Failed != 0 {
 		t.Errorf("expected no processing for unknown extra, got %+v", stats)
 	}
@@ -1595,7 +1598,7 @@ func TestProcessorRun_ManualDate_NoTMDBDate_SetsTimestamp(t *testing.T) {
 	}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, manualData, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Fatalf("expected Success=1, got %+v", stats)
@@ -1636,7 +1639,7 @@ func TestProcessorRun_ManualDate_OverridesTMDBDate(t *testing.T) {
 	}
 	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true}, cache, manualData, tmdb, runner, &scriptedPrompter{}, timer, emptyRetryList(t), emptyRatingCache(t), nil, nil, nil)
 
-	stats := p.Run()
+	stats := p.Run(t.Context())
 
 	if stats.Success != 1 {
 		t.Fatalf("expected Success=1, got %+v", stats)
@@ -1668,7 +1671,7 @@ func TestRunLanguageOnly_SetsLanguageForCachedShows(t *testing.T) {
 	cache := cacheWith(t, map[string]string{"Show A": "111", "Show B": "222"})
 
 	p := NewProcessor(Config{}, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	p.RunLanguageOnly()
+	p.RunLanguageOnly(t.Context())
 
 	if len(plexClient.setLangCalls) != 2 {
 		t.Fatalf("expected 2 SetAudioLanguage calls, got %d", len(plexClient.setLangCalls))
@@ -1691,7 +1694,7 @@ func TestRunLanguageOnly_SkipsAlreadyApplied(t *testing.T) {
 	cache := cacheWith(t, map[string]string{"Show A": "111"})
 
 	p := NewProcessor(Config{}, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	p.RunLanguageOnly()
+	p.RunLanguageOnly(t.Context())
 
 	if len(plexClient.setLangCalls) != 0 {
 		t.Errorf("expected no SetAudioLanguage calls (already applied), got %d", len(plexClient.setLangCalls))
@@ -1708,7 +1711,7 @@ func TestRunLanguageOnly_OverwriteLanguage_ReappliesAlreadySet(t *testing.T) {
 	cache := cacheWith(t, map[string]string{"Show A": "111"})
 
 	p := NewProcessor(Config{OverwriteLanguage: true}, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	p.RunLanguageOnly()
+	p.RunLanguageOnly(t.Context())
 
 	if len(plexClient.setLangCalls) != 1 {
 		t.Fatalf("expected 1 SetAudioLanguage call with --overwrite-language, got %d", len(plexClient.setLangCalls))
@@ -1726,7 +1729,7 @@ func TestRunLanguageOnly_AltFailure_RetriesOnlyThatAlt(t *testing.T) {
 	run := func(cfg Config, primary, alt *fakePlexClient) string {
 		plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
 		p := NewProcessor(cfg, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
-		return captureStdout(t, func() { p.RunLanguageOnly() })
+		return captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
 	}
 
 	out := run(Config{}, &fakePlexClient{showRatingKey: "plex-99"}, &fakePlexClient{setLangErr: errors.New("alt failed")})
@@ -1767,7 +1770,7 @@ func TestRunLanguageOnly_AltNotFound_KeepsPlexKey(t *testing.T) {
 	alt := &fakePlexClient{setLangErr: ErrPlexNotFound}
 	plexClient := newMultiPlexClient(&fakePlexClient{showRatingKey: "plex-99"}, namedPlexClient{name: altAccount, client: alt})
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "111"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	out := captureStdout(t, func() { p.RunLanguageOnly() })
+	out := captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
 
 	if key, ok := rc.GetPlexKey("111"); !ok || key != "plex-99" {
 		t.Errorf("Plex key = %q, %v; want plex-99 kept", key, ok)
@@ -1800,7 +1803,7 @@ func TestRunLanguageOnly_AltTokensRemoved_PrimaryNotPushed(t *testing.T) {
 			rc.SetLanguageApplied("111", tc.cached)
 			primary := &fakePlexClient{showRatingKey: "plex-99"}
 			p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "111"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, tc.plex(primary), nil)
-			out := captureStdout(t, func() { p.RunLanguageOnly() })
+			out := captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
 			if len(primary.setLangCalls) != 0 {
 				t.Errorf("primary pushed %d times; want 0", len(primary.setLangCalls))
 			}
@@ -1822,7 +1825,7 @@ func TestRunLanguageOnly_NewAltAccount_SetsOnlyIt(t *testing.T) {
 	primary, alt := &fakePlexClient{showRatingKey: "plex-99"}, &fakePlexClient{}
 	plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
 	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "111"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	captureStdout(t, func() { p.RunLanguageOnly() })
+	captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
 	if len(primary.setLangCalls) != 0 || len(alt.setLangCalls) != 1 {
 		t.Errorf("calls: primary %d, alt %d; want 0 and 1", len(primary.setLangCalls), len(alt.setLangCalls))
 	}
@@ -1837,7 +1840,7 @@ func TestRunLanguageOnly_ShowNotInPlex_Skipped(t *testing.T) {
 	cache := cacheWith(t, map[string]string{"Show A": "111"})
 
 	p := NewProcessor(Config{}, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	p.RunLanguageOnly() // should not panic or error
+	p.RunLanguageOnly(t.Context()) // should not panic or error
 
 	if len(plexClient.setLangCalls) != 0 {
 		t.Errorf("expected no calls for show not in Plex, got %d", len(plexClient.setLangCalls))
@@ -1855,7 +1858,7 @@ func TestRunLanguageOnly_UsesCachedPlexKey(t *testing.T) {
 	cache := cacheWith(t, map[string]string{"Show A": "111"})
 
 	p := NewProcessor(Config{}, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	p.RunLanguageOnly()
+	p.RunLanguageOnly(t.Context())
 
 	if len(plexClient.setLangCalls) != 1 || plexClient.setLangCalls[0].ratingKey != "plex-cached" {
 		t.Errorf("expected SetAudioLanguage on cached key, got %+v", plexClient.setLangCalls)
@@ -1873,7 +1876,7 @@ func TestRunLanguageOnly_TitleFallbackStripsYear(t *testing.T) {
 	cache := cacheWith(t, map[string]string{"Kill la Kill (2013)": "111"})
 
 	p := NewProcessor(Config{}, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	p.RunLanguageOnly()
+	p.RunLanguageOnly(t.Context())
 
 	if len(plexClient.setLangCalls) != 1 {
 		t.Fatalf("expected 1 SetAudioLanguage call, got %d", len(plexClient.setLangCalls))
@@ -1893,7 +1896,7 @@ func TestRatingsOnly_DoesNotSetPlexAudioLanguage(t *testing.T) {
 
 	p := NewProcessor(Config{RatingsOnly: true}, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
 	// applyPlexRatings is called internally; simulate by calling it directly.
-	p.applyPlexRatings("111", nil, "Show A", "", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", nil, "Show A", "", false, ManualEntry{})
 
 	if len(plexClient.setLangCalls) != 0 {
 		t.Errorf("--ratings-only must not set Plex audio language, got %d calls", len(plexClient.setLangCalls))
@@ -1908,7 +1911,7 @@ func TestApplyPlexRatings_AudioLanguage(t *testing.T) {
 	tmdb := &langTMDB{fakeTMDB: &fakeTMDB{}, langs: map[string]string{"111": "ja"}}
 	run := func(cfg Config, plexClient *fakePlexClient) string {
 		p := NewProcessor(cfg, cacheWith(t, map[string]string{"Show A": "111"}), nil, tmdb, nil, nil, nil, nil, rc, nil, plexClient, nil)
-		return captureStdout(t, func() { p.applyPlexRatings("111", nil, "Show A", "Show A", false, ManualEntry{}) })
+		return captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
 	}
 
 	plexClient := &fakePlexClient{showRatingKey: "plex-99"}
@@ -1936,7 +1939,7 @@ func TestApplyPlexRatings_AudioLanguage(t *testing.T) {
 	tmdb.errs = map[string]error{"222": errors.New("tmdb down")}
 	plexClient = &fakePlexClient{showRatingKey: "plex-2"}
 	p := NewProcessor(Config{}, emptyCache(t), nil, tmdb, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	out = captureStdout(t, func() { p.applyPlexRatings("222", nil, "Show B", "Show B", false, ManualEntry{}) })
+	out = captureStdout(t, func() { p.applyPlexRatings(t.Context(), "222", nil, "Show B", "Show B", false, ManualEntry{}) })
 	if !strings.Contains(out, "[!] TMDB show lookup failed for ID 222 (original language unknown): tmdb down") || len(plexClient.setLangCalls) != 0 {
 		t.Errorf("TMDB error: %d calls; want none and a warning:\n%s", len(plexClient.setLangCalls), out)
 	}
@@ -1959,7 +1962,7 @@ func TestApplyPlexRatings_AudioLanguage_AltAccounts(t *testing.T) {
 		primary, alt = &fakePlexClient{showRatingKey: "plex-99"}, &fakePlexClient{setLangErr: altErr}
 		plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
 		p := NewProcessor(Config{}, emptyCache(t), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
-		out = captureStdout(t, func() { p.applyPlexRatings("111", nil, "Show A", "Show A", false, ManualEntry{}) })
+		out = captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
 		return out, primary, alt
 	}
 	const failed = `[i] Plex: audio language for "Show A" set to "ja-JP|alt=ja-JP"; alt: alt failed`
@@ -1994,7 +1997,7 @@ func TestRunLanguageOnly_ManualDataLanguageOverride(t *testing.T) {
 	}
 
 	p := NewProcessor(Config{}, cache, manualData, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	p.RunLanguageOnly()
+	p.RunLanguageOnly(t.Context())
 
 	if len(plexClient.setLangCalls) != 1 {
 		t.Fatalf("expected 1 SetAudioLanguage call, got %d", len(plexClient.setLangCalls))
@@ -2028,7 +2031,7 @@ func TestApplyPlexRatings_SetsDateFromDatesOverride(t *testing.T) {
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings("111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 1 {
 		t.Fatalf("expected 1 SetEpisodeMetadata call, got %d", len(plexClient.setEpMetaCalls))
@@ -2069,7 +2072,7 @@ func TestApplyPlexRatings_UsesOverrideIDForRemappedSeason(t *testing.T) {
 		cfg:            Config{},
 	}
 	// Season 2 is remapped to TMDB show 999.
-	p.applyPlexRatings("111", map[int]string{1: "111", 2: "999"}, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", map[int]string{1: "111", 2: "999"}, "My Show", "My Show", false, ManualEntry{})
 
 	got := map[string]NZRating{}
 	for _, c := range plexClient.setRatingCalls {
@@ -2111,7 +2114,7 @@ func TestApplyPlexRatings_SetsTitleFromTitleOverrides_WhenDateAlsoSet(t *testing
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings("111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 1 {
 		t.Fatalf("expected 1 SetEpisodeMetadata call, got %d", len(plexClient.setEpMetaCalls))
@@ -2147,7 +2150,7 @@ func TestApplyPlexRatings_TitleOverrideSkipped_WhenNoDate(t *testing.T) {
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings("111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 0 {
 		t.Errorf("expected no SetEpisodeMetadata calls when dates is absent, got %d", len(plexClient.setEpMetaCalls))
@@ -2181,7 +2184,7 @@ func TestApplyPlexRatings_InverseMappingApplied(t *testing.T) {
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings("111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 1 {
 		t.Fatalf("expected 1 SetEpisodeMetadata call, got %d: %+v", len(plexClient.setEpMetaCalls), plexClient.setEpMetaCalls)
@@ -2210,7 +2213,7 @@ func TestApplyPlexRatings_NoManualData_NoMetadataCalls(t *testing.T) {
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings("111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 0 {
 		t.Errorf("expected no SetEpisodeMetadata calls with no manual data, got %d", len(plexClient.setEpMetaCalls))
@@ -2235,7 +2238,7 @@ func TestApplyRatingOnlyMKV_StatError_DoesNotTag(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.mkv")
 
 	var ok bool
-	out := captureStdout(t, func() { ok = tagOnlyOK(p.applyRatingOnlyMKV(path, RatingM)) })
+	out := captureStdout(t, func() { ok = tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), path, RatingM)) })
 	if ok {
 		t.Error("expected false when the file can't be stat'd")
 	}
@@ -2256,10 +2259,12 @@ func TestApplyPaths_MkvpropeditWarningIsSuccess(t *testing.T) {
 	tags := `<Tags><Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets></Tag></Tags>`
 	paths := map[string]func(p *Processor, file string) bool{
 		"applyMKV": func(p *Processor, file string) bool {
-			return wroteMKV(p.applyMKV(file, "T", "", "", "2020-06-15T00:00:00Z", "2020-06-15T00:00:00Z", "", RatingNone, false))
+			return wroteMKV(p.applyMKV(t.Context(), file, "T", "", "", "2020-06-15T00:00:00Z", "2020-06-15T00:00:00Z", "", RatingNone, false))
 		},
-		"applyRatingOnlyMKV": func(p *Processor, file string) bool { return tagOnlyOK(p.applyRatingOnlyMKV(file, RatingPG)) },
-		"applyDebandOnlyMKV": func(p *Processor, file string) bool { return tagOnlyOK(p.applyDebandOnlyMKV(file, true)) },
+		"applyRatingOnlyMKV": func(p *Processor, file string) bool {
+			return tagOnlyOK(p.applyRatingOnlyMKV(t.Context(), file, RatingPG))
+		},
+		"applyDebandOnlyMKV": func(p *Processor, file string) bool { return tagOnlyOK(p.applyDebandOnlyMKV(t.Context(), file, true)) },
 	}
 	for name, apply := range paths {
 		for _, tc := range []struct {

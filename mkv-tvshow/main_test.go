@@ -48,7 +48,7 @@ func runMainEnv(t *testing.T, dir, cfgHome string, extraEnv []string, args ...st
 // runMainStdin is runMainEnv with stdin, for the prompts a mode asks.
 func runMainStdin(t *testing.T, dir, cfgHome string, extraEnv []string, stdin string, args ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestRunMainHelper$", "--"}, args...)...)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestRunMainHelper$", "--"}, args...)...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(stdin)
 	var env []string

@@ -41,7 +41,7 @@ func TestDownloadPoster(t *testing.T) {
 			defer srv.Close()
 			dir := setTempDir(t)
 
-			path, err := (&realMKVRunner{}).DownloadPoster(srv.URL + "/poster.jpg")
+			path, err := (&realMKVRunner{}).DownloadPoster(t.Context(), srv.URL+"/poster.jpg")
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v; want %q", err, tc.wantErr)

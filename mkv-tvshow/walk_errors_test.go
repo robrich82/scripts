@@ -40,17 +40,17 @@ func TestWalks_UnreadableRootWarns(t *testing.T) {
 	walks := map[string]func(t *testing.T){
 		"Run": func(t *testing.T) {
 			t.Helper()
-			newProcessor(t).Run()
+			newProcessor(t).Run(t.Context())
 		},
 		"RunDebandOnly": func(t *testing.T) {
 			t.Helper()
-			newProcessor(t).RunDebandOnly()
+			newProcessor(t).RunDebandOnly(t.Context())
 		},
 		"TitleChecker.Run": func(t *testing.T) {
 			t.Helper()
 			tc := NewTitleChecker(Config{MediaDir: root}, cacheWith(t, map[string]string{}), nil,
 				&fakeTMDB{}, &scriptedPrompter{}, nil, newNullTitleCache(t), noopTimer{}, nil)
-			tc.Run()
+			tc.Run(t.Context())
 		},
 		"showFoldersWithMKV": func(t *testing.T) { //nolint:thelper // reports its own assertion line
 			if got := showFoldersWithMKV(root); len(got) != 0 {

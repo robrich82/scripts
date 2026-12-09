@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -78,7 +79,7 @@ func NewMissingChecker(
 // missing content. Whole missing seasons are identified before individual
 // missing episodes. The user is offered the option to add items to an ignore
 // list after each show.
-func (mc *MissingChecker) Run() error {
+func (mc *MissingChecker) Run(ctx context.Context) error {
 	today := time.Now().Format("2006-01-02")
 
 	entries, err := os.ReadDir(mc.cfg.MediaDir)
@@ -109,7 +110,7 @@ func (mc *MissingChecker) Run() error {
 		showDir := filepath.Join(mc.cfg.MediaDir, folder)
 
 		// Fetch show details (includes season list and show name).
-		details, err := mc.tmdb.GetShow(showID)
+		details, err := mc.tmdb.GetShow(ctx, showID)
 		if err != nil {
 			fmt.Printf("Warning: could not fetch TMDB data for %q (ID %s): %v\n", folder, showID, err)
 			continue
@@ -172,7 +173,7 @@ func (mc *MissingChecker) Run() error {
 			}
 
 			// Fetch the full episode list for the effective TMDB show/season.
-			sr, err := mc.tmdb.GetSeason(effectiveID, effectiveSeason)
+			sr, err := mc.tmdb.GetSeason(ctx, effectiveID, effectiveSeason)
 			if err != nil {
 				fmt.Printf("Warning: could not fetch season %d for %q: %v\n", localSeason, folder, err)
 				continue

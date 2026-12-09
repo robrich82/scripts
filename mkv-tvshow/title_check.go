@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -72,7 +73,7 @@ func NewTitleChecker(
 //  2. Sets the MKV title metadata to the full (untruncated) TMDB title when the
 //     file's differs, and caches it so normal mode will not overwrite it with
 //     the filename title.
-func (tc *TitleChecker) Run() {
+func (tc *TitleChecker) Run(ctx context.Context) {
 	showFiles := map[string][]string{}
 	var showOrder []string
 
@@ -153,7 +154,7 @@ func (tc *TitleChecker) Run() {
 				if override, hasOverride := entry.TitleOverrides[epKey]; hasOverride {
 					decoded := decodeOverrideTitles(override)
 					effectivePath := tc.checkMismatch(path, file, stem, dir, ext, fileTitles, decoded, "Override", override)
-					tc.applyFullTitle(effectivePath, buildFullMKVTitle(stem, decoded))
+					tc.applyFullTitle(ctx, effectivePath, buildFullMKVTitle(stem, decoded))
 					continue
 				}
 			}
@@ -162,7 +163,7 @@ func (tc *TitleChecker) Run() {
 
 			cKey := fmt.Sprintf("%s_S%d", tmdbID, tmdbSeason)
 			if _, ok := seasonCache[cKey]; !ok {
-				sr, err := tc.tmdb.GetSeason(tmdbID, tmdbSeason)
+				sr, err := tc.tmdb.GetSeason(ctx, tmdbID, tmdbSeason)
 				switch {
 				case err == nil:
 					seasonCache[cKey] = sr
@@ -213,7 +214,7 @@ func (tc *TitleChecker) Run() {
 			// until TMDB is updated. Skip the rename prompt and use the file's
 			// own title for MKV metadata.
 			if allPlaceholders(tmdbTitles) && !allPlaceholders(fileTitles) {
-				tc.applyFullTitle(path, buildFullMKVTitle(stem, fileTitles))
+				tc.applyFullTitle(ctx, path, buildFullMKVTitle(stem, fileTitles))
 				continue
 			}
 
@@ -225,7 +226,7 @@ func (tc *TitleChecker) Run() {
 			fsTitlePart := strings.Join(fsTitles, " "+multiEpTitleSep+" ")
 
 			effectivePath := tc.checkMismatch(path, file, stem, dir, ext, fileTitles, tmdbTitles, "TMDB", fsTitlePart)
-			tc.applyFullTitle(effectivePath, buildFullMKVTitle(stem, tmdbTitles))
+			tc.applyFullTitle(ctx, effectivePath, buildFullMKVTitle(stem, tmdbTitles))
 		}
 
 		saver.save(showFolder)
@@ -308,14 +309,14 @@ func (tc *TitleChecker) checkMismatch(path, file, stem, dir, ext string, fileTit
 // cutoff filter is not affected. Skips the write when the file already has the
 // title (caching it), or when mkvpropedit is absent. When the file's title
 // can't be read, the title cache decides whether it already has it.
-func (tc *TitleChecker) applyFullTitle(path, fullTitle string) {
+func (tc *TitleChecker) applyFullTitle(ctx context.Context, path, fullTitle string) {
 	if fullTitle == "" {
 		return
 	}
 	if tc.mkv == nil || !tc.mkv.Available() {
 		return
 	}
-	current, err := tc.mkv.ReadTitle(path)
+	current, err := tc.mkv.ReadTitle(ctx, path)
 	if err != nil {
 		tc.warnUnreadTitle(path, err)
 		if cached, ok := tc.titleCache.Get(path); ok && cached == fullTitle {

@@ -125,7 +125,7 @@ func TestRun_MultiEpisodeRenameOntoExistingFile_Refused(t *testing.T) {
 		map[string]ManualEntry{}, tmdb, runner, &scriptedPrompter{}, &captureFileTimer{}, emptyRetryList(t),
 		nil, nil, nil, titles)
 
-	out := captureStdout(t, func() { p.Run() })
+	out := captureStdout(t, func() { p.Run(t.Context()) })
 
 	assertContent(t, oldPath, name)
 	assertContent(t, filepath.Join(show, taken), taken)

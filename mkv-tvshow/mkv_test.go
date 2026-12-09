@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ type applyCall struct {
 
 func (f *fakeMKVRunner) Available() bool { return f.avail }
 
-func (f *fakeMKVRunner) ProbeAttachments(_ string) (AttachmentInfo, error) {
+func (f *fakeMKVRunner) ProbeAttachments(ctx context.Context, _ string) (AttachmentInfo, error) {
 	return f.attachments, f.probeErr
 }
 
@@ -51,7 +52,7 @@ func (f *fakeMKVRunner) WriteTempTags(xml string) (string, error) {
 	return f.tagsPath, f.tagsErr
 }
 
-func (f *fakeMKVRunner) DownloadPoster(_ string) (string, error) {
+func (f *fakeMKVRunner) DownloadPoster(ctx context.Context, _ string) (string, error) {
 	return f.posterPath, f.posterErr
 }
 
@@ -59,11 +60,11 @@ func (f *fakeMKVRunner) Cleanup(paths ...string) {
 	f.cleaned = append(f.cleaned, paths...)
 }
 
-func (f *fakeMKVRunner) ExtractTags(_ string) (string, error) {
+func (f *fakeMKVRunner) ExtractTags(ctx context.Context, _ string) (string, error) {
 	return f.extractTagsXML, f.extractTagsErr
 }
 
-func (f *fakeMKVRunner) ReadTitle(filePath string) (string, error) {
+func (f *fakeMKVRunner) ReadTitle(ctx context.Context, filePath string) (string, error) {
 	switch {
 	case f.readTitleErr != nil:
 		return "", f.readTitleErr

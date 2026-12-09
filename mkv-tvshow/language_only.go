@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -27,7 +28,7 @@ const (
 // cache without scanning any files, printing a result line per show. Shows go
 // in case-insensitive order of their first folder name, and the rating cache
 // is saved after each one. plex must not be nil.
-func (p *Processor) RunLanguageOnly() LanguageOnlyStats {
+func (p *Processor) RunLanguageOnly(ctx context.Context) LanguageOnlyStats {
 	shows := make(map[string][]string) // TMDB ID → its folders' base names
 	for folder, id := range p.cache.AllEntries() {
 		if id != "" {
@@ -49,7 +50,7 @@ func (p *Processor) RunLanguageOnly() LanguageOnlyStats {
 	var stats LanguageOnlyStats
 	saver := newRatingSaver(p.ratingCache, "Plex keys and audio languages")
 	for _, id := range ids {
-		switch p.languageOnlyShow(id, shows[id]) {
+		switch p.languageOnlyShow(ctx, id, shows[id]) {
 		case languageUpdated:
 			stats.Updated++
 		case languageSkipped:
@@ -81,9 +82,9 @@ func mergedLanguageEntry(folders []string, manualData map[string]ManualEntry) Ma
 // languageOnlyShow sets the audio language of the show tmdbID, cached under
 // the given sorted folder names, and prints its result line, named by the
 // first folder. Plex is searched only when the language is due.
-func (p *Processor) languageOnlyShow(tmdbID string, folders []string) languageOnlyResult {
+func (p *Processor) languageOnlyShow(ctx context.Context, tmdbID string, folders []string) languageOnlyResult {
 	name := folders[0]
-	langs, err := p.showAudioLangs(tmdbID, mergedLanguageEntry(folders, p.manualData))
+	langs, err := p.showAudioLangs(ctx, tmdbID, mergedLanguageEntry(folders, p.manualData))
 	if err != nil {
 		fmt.Printf("[ERR]     %s: TMDB show: %v\n", name, err)
 		return languageError
@@ -100,7 +101,7 @@ func (p *Processor) languageOnlyShow(tmdbID string, folders []string) languageOn
 
 	showKey, _ := p.ratingCache.GetPlexKey(tmdbID)
 	if showKey == "" {
-		showKey, err = p.findPlexShow(tmdbID, name)
+		showKey, err = p.findPlexShow(ctx, tmdbID, name)
 		if err != nil {
 			fmt.Printf("[ERR]     %s (failed: Plex lookup: %v)\n", name, err)
 			return languageError
@@ -112,7 +113,7 @@ func (p *Processor) languageOnlyShow(tmdbID string, folders []string) languageOn
 		p.ratingCache.SetPlexKey(tmdbID, showKey)
 	}
 
-	set, altSuffix, err := p.setAudioLanguage(showKey, tmdbID, langs, applied)
+	set, altSuffix, err := p.setAudioLanguage(ctx, showKey, tmdbID, langs, applied)
 	switch {
 	case errors.Is(err, ErrPlexNotFound):
 		fmt.Printf("[SKIP]    %s (Plex no longer has show %s; key cleared, rerun with --language-only to look it up again)\n", name, showKey)
@@ -130,12 +131,12 @@ func (p *Processor) languageOnlyShow(tmdbID string, folders []string) languageOn
 
 // findPlexShow returns the show's Plex key, found by TMDB GUID or else by its
 // folder name, or "" when Plex doesn't have it.
-func (p *Processor) findPlexShow(tmdbID, showName string) (string, error) {
-	key, err := p.plex.FindShowByTMDBID(tmdbID)
+func (p *Processor) findPlexShow(ctx context.Context, tmdbID, showName string) (string, error) {
+	key, err := p.plex.FindShowByTMDBID(ctx, tmdbID)
 	if errors.Is(err, ErrPlexNotFound) || (err == nil && key == "") {
 		// Plex display titles don't include years, so the folder name loses its
 		// year suffix and Unicode lookalikes first.
-		key, err = p.plex.FindShowByTitle(cleanSearchQuery(showName))
+		key, err = p.plex.FindShowByTitle(ctx, cleanSearchQuery(showName))
 	}
 	if errors.Is(err, ErrPlexNotFound) {
 		return "", nil
