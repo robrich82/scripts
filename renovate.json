@@ -4,7 +4,6 @@
     "config:recommended"
   ],
   "automerge": true,
-  "platformAutomerge": false,
   "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
   "osvVulnerabilityAlerts": true,
   "lockFileMaintenance": {
