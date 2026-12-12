@@ -65,12 +65,6 @@
       "matchDepNames": ["go"],
       "matchUpdateTypes": ["minor"],
       "prBodyNotes": ["CI stays red until golangci-lint has a release built with this Go; Renovate adds it to this PR once there is one."]
-    },
-    {
-      "description": "Lock file maintenance has no release timestamps, so renovate/stability-days never clears. mise.toml pins every tool exactly; only ffmpeg's test-only conda deps can move.",
-      "matchUpdateTypes": ["lockFileMaintenance"],
-      "matchManagers": ["mise"],
-      "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ]
 }
