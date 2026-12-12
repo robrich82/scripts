@@ -13,6 +13,11 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-26.04
+    env:
+      # renovate: datasource=npm depName=renovate
+      RENOVATE_VERSION: 45.16.2
+      # npx locks nothing: only install dependency versions at least a day old (npm >= 11.10).
+      NPM_CONFIG_MIN_RELEASE_AGE: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -26,4 +31,4 @@ jobs:
 
       # No file argument: a named file is validated as global, not repo, config.
       # --strict also fails on options Renovate would migrate.
-      - run: npx --yes --package renovate@45.16.2 -- renovate-config-validator --strict
+      - run: npx --yes --package "renovate@$RENOVATE_VERSION" -- renovate-config-validator --strict

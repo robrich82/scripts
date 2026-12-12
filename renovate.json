@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "customManagers:githubActionsVersions"
   ],
   "automerge": true,
   "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
@@ -21,16 +22,6 @@
   "timezone": "Pacific/Auckland",
   "prConcurrentLimit": 20,
   "prHourlyLimit": 0,
-  "customManagers": [
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/renovate\\.yml$/"],
-      "matchStrings": ["--package renovate@(?<currentValue>\\S+)"],
-      "depNameTemplate": "renovate",
-      "datasourceTemplate": "npm",
-      "versioningTemplate": "npm"
-    }
-  ],
   "packageRules": [
     {
       "description": "Renovate releases several times a day; bump the validator weekly.",
