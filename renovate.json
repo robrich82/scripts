@@ -8,7 +8,7 @@
   "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
   "osvVulnerabilityAlerts": true,
   "lockFileMaintenance": {
-    "description": "Only mise.lock: Renovate has no lock file maintenance for go.sum.",
+    "description": "mise.lock and the validator's pnpm-lock.yaml: Renovate has no lock file maintenance for go.sum.",
     "enabled": true,
     "automerge": true,
     "schedule": ["before 6am on monday"]
@@ -24,9 +24,9 @@
   "prHourlyLimit": 0,
   "packageRules": [
     {
-      "description": "Renovate releases several times a day; bump the validator weekly.",
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["renovate"],
+      "description": "Renovate and pnpm release often; bump the validator and its pnpm weekly.",
+      "matchManagers": ["npm"],
+      "matchDepNames": ["renovate", "pnpm"],
       "schedule": ["before 6am on monday"]
     },
     {

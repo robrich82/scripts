@@ -1,0 +1,11 @@
+# Own lockfile for the Renovate config validator, so CI doesn't npx an unlocked tree.
+# Install only versions at least a day old (minutes).
+minimumReleaseAge: 1440
+
+# re2 compiles the native regex engine Renovate itself uses; without it the validator falls
+# back to JS RegExp and passes patterns Renovate rejects. The rest aren't needed to validate.
+allowBuilds:
+  re2: true
+  core-js-pure: false
+  dtrace-provider: false
+  protobufjs: false
