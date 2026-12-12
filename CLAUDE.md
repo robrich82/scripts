@@ -71,3 +71,6 @@ The Plex API OpenAPI spec is at `openapi.json` in the repo root. Refer to it thr
 
 ## TMDB API
 Use the `tmdb-api` skill for TMDB endpoints, parameters and response fields. It fetches TMDB's OpenAPI spec to the gitignored `tmdb-openapi.json` when that is missing or over 30 days old.
+
+## Renovate
+The hosted Mend app runs `renovate.json`, and the `renovate-approve` app approves its PRs, which satisfies `main`'s one-review rule. `.github/workflows/renovate.yml` runs the pinned `renovate-config-validator --strict` when the config changes. It isn't a required check. Renovate config gotchas are in the global CLAUDE.md.
