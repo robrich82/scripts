@@ -2,10 +2,10 @@ name: Renovate config
 
 on:
   pull_request:
-    paths: [renovate.json, .github/workflows/renovate.yml]
+    paths: [renovate.json, .github/workflows/renovate.yml, .github/renovate-validator/**]
   push:
     branches: [main]
-    paths: [renovate.json, .github/workflows/renovate.yml]
+    paths: [renovate.json, .github/workflows/renovate.yml, .github/renovate-validator/**]
 
 permissions:
   contents: read
@@ -13,11 +13,6 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-26.04
-    env:
-      # renovate: datasource=npm depName=renovate
-      RENOVATE_VERSION: 45.16.2
-      # npx locks nothing: only install dependency versions at least a day old (npm >= 11.10).
-      NPM_CONFIG_MIN_RELEASE_AGE: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -25,10 +20,26 @@ jobs:
       - name: Parse renovate.json as strict JSON
         run: jq empty renovate.json
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: .github/renovate-validator/package.json
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
+      - name: Install the validator from its lockfile
+        working-directory: .github/renovate-validator
+        run: pnpm install --frozen-lockfile
+
       # No file argument: a named file is validated as global, not repo, config.
-      # --strict also fails on options Renovate would migrate.
-      - run: npx --yes --package "renovate@$RENOVATE_VERSION" -- renovate-config-validator --strict
+      # --strict also fails on options Renovate would migrate. Without re2 the validator checks
+      # regexes with JS RegExp, warns, and still exits 0, so fail on the warning.
+      - name: Validate renovate.json
+        shell: bash
+        run: |
+          .github/renovate-validator/node_modules/.bin/renovate-config-validator --strict 2>&1 | tee "$RUNNER_TEMP/validator.log"
+          if grep -q 'RE2 not usable' "$RUNNER_TEMP/validator.log"; then
+            echo "::error::re2 didn't load, so regexes were checked with JS RegExp, not RE2"
+            exit 1
+          fi

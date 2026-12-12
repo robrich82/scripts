@@ -49,7 +49,8 @@ jobs:
               case $f in
                 .claude/hooks/* | .claude/settings.json | .claude/skills/*) hooks=true ;;
                 *.md | LICENSE | .gitignore | .git-blame-ignore-revs | openapi.json | renovate.json | .claude/agents/* | \
-                  .github/ISSUE_TEMPLATE/* | .github/workflows/plex-openapi.yml | .github/workflows/renovate.yml) ;;
+                  .github/ISSUE_TEMPLATE/* | .github/workflows/plex-openapi.yml | .github/workflows/renovate.yml | \
+                  .github/renovate-validator/*) ;;
                 *) everything=true ;;
               esac
             done <<<"$files"
