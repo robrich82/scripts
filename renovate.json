@@ -15,9 +15,12 @@
   "minimumReleaseAge": "1 day",
   "vulnerabilityAlerts": {
     "description": "Renovate defaults this to null, so security-fix PRs would skip the wait.",
-    "minimumReleaseAge": "1 day"
+    "minimumReleaseAge": "1 day",
+    "addLabels": ["vulnerability"]
   },
+  "timezone": "Pacific/Auckland",
   "prConcurrentLimit": 20,
+  "prHourlyLimit": 0,
   "customManagers": [
     {
       "customType": "regex",
@@ -51,7 +54,6 @@
       "matchManagers": ["gomod"],
       "matchDepTypes": ["indirect"],
       "enabled": true,
-    "automerge": true,
       "groupName": "Go indirect dependencies"
     },
     {
@@ -68,6 +70,7 @@
       "groupName": "Go"
     },
     {
+      "description": "Explain on Go minor bumps why CI is red until golangci-lint catches up.",
       "matchDepNames": ["go"],
       "matchUpdateTypes": ["minor"],
       "prBodyNotes": ["CI stays red until golangci-lint has a release built with this Go; Renovate adds it to this PR once there is one."]
