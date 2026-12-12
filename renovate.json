@@ -24,9 +24,9 @@
   "prHourlyLimit": 0,
   "packageRules": [
     {
-      "description": "Renovate releases several times a day; bump the validator weekly.",
+      "description": "Renovate and pnpm release often; bump the validator and its pnpm weekly.",
       "matchManagers": ["npm"],
-      "matchDepNames": ["renovate"],
+      "matchDepNames": ["renovate", "pnpm"],
       "schedule": ["before 6am on monday"]
     },
     {
