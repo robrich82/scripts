@@ -49,3 +49,10 @@ func hasModifierArtifacts(s string) bool {
 	}
 	return false
 }
+
+// confirmed reports whether ans is a yes to a y/N prompt: "y" or "yes", in
+// any case.
+func confirmed(ans string) bool {
+	ans = strings.TrimSpace(ans)
+	return strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")
+}

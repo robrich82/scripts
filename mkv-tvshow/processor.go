@@ -470,7 +470,7 @@ func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string
 	if id, ok := p.cache.Get(cacheKey); ok {
 		if !p.cfg.ProcessAll {
 			ans, _ := p.prompter.Ask(fmt.Sprintf("\nShow '%s' found in cache. Process? [y/n]: ", showFolder))
-			if strings.ToLower(strings.TrimSpace(ans)) != "y" {
+			if !confirmed(ans) {
 				p.sessionSkipped[showFolder] = true
 				return "SKIP"
 			}
@@ -483,7 +483,7 @@ func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string
 		p.cache.Set(cacheKey, id)
 		if !p.cfg.ProcessAll {
 			ans, _ := p.prompter.Ask(fmt.Sprintf("\nShow '%s' found in cache. Process? [y/n]: ", showFolder))
-			if strings.ToLower(strings.TrimSpace(ans)) != "y" {
+			if !confirmed(ans) {
 				p.sessionSkipped[showFolder] = true
 				return "SKIP"
 			}
@@ -516,9 +516,9 @@ func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string
 		ans, _ := p.prompter.Ask("Correct? [y/n] or enter TMDB ID: ")
 		ans = strings.TrimSpace(ans)
 		switch strings.ToLower(ans) {
-		case "y", "":
+		case "y", "yes", "":
 			resID = fmt.Sprintf("%d", best.ID)
-		case "n", "s":
+		case "n", "no", "s":
 			p.sessionSkipped[showFolder] = true
 			return "SKIP"
 		default:

@@ -435,7 +435,7 @@ func resolveTMDBID(ctx context.Context, dir, title, year, libType string, tmdb T
 			}
 		} else {
 			switch strings.ToLower(ans) {
-			case "y", "":
+			case "y", "yes", "":
 				return topID
 			case "a":
 				*autoAll = true
@@ -520,7 +520,7 @@ func retagOnlyAudio(ctx context.Context, tc trimCandidate, track Track, editor M
 		switch strings.ToLower(strings.TrimSpace(ans)) {
 		case "a":
 			*all = true
-		case "y":
+		case "y", "yes":
 			// proceed
 		default:
 			fmt.Printf("[SKIP]   %s (retag skipped)\n", basename)
@@ -585,7 +585,7 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	oldFails := loadFailedCache(stateDir)
 	if len(oldFails) > 0 {
 		ans, _ := prompter.Ask(fmt.Sprintf("Found %d previously failed files. Run only these? (y/n): ", len(oldFails)))
-		if strings.ToLower(strings.TrimSpace(ans)) == "y" {
+		if confirmed(ans) {
 			filesToScan = oldFails
 		}
 	}
@@ -960,7 +960,7 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 				switch ans {
 				case "a":
 					autoAll = true
-				case "y":
+				case "y", "yes":
 					// proceed
 				default:
 					fmt.Printf("[SKIP]   %s (lang fix skipped)\n", basename)
@@ -1029,7 +1029,7 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 				switch ans {
 				case "a":
 					autoAll = true
-				case "y":
+				case "y", "yes":
 					// proceed
 				default:
 					fmt.Printf("[SKIP]   %s (trim skipped)\n", basename)

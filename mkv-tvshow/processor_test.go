@@ -137,13 +137,17 @@ func TestResolveShowID_AlreadyInCache_ProcessAll(t *testing.T) {
 }
 
 func TestResolveShowID_AlreadyInCache_PromptYes(t *testing.T) {
-	cache := cacheWith(t, map[string]string{"Show B": "222"})
-	p := newTestProcessor(t, "", Config{}, cache,
-		&fakeTMDB{}, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"y"}})
+	for _, ans := range []string{"y", "yes", "YES"} {
+		t.Run(ans, func(t *testing.T) {
+			cache := cacheWith(t, map[string]string{"Show B": "222"})
+			p := newTestProcessor(t, "", Config{}, cache,
+				&fakeTMDB{}, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{ans}})
 
-	id := p.resolveShowID(t.Context(), "Show B")
-	if id != "222" {
-		t.Errorf("got %q, want \"222\"", id)
+			id := p.resolveShowID(t.Context(), "Show B")
+			if id != "222" {
+				t.Errorf("got %q, want \"222\"", id)
+			}
+		})
 	}
 }
 
@@ -174,17 +178,40 @@ func TestResolveShowID_AlreadyInCache_TypoDefaultsToSkip(t *testing.T) {
 }
 
 func TestResolveShowID_NewShow_AcceptFirstResult(t *testing.T) {
-	cache := emptyCache(t)
-	tmdb := &fakeTMDB{searchResults: []ShowResult{{ID: 456, Name: "New Show", FirstAirDate: "2021-01-01"}}}
-	p := newTestProcessor(t, "", Config{}, cache,
-		tmdb, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"y"}})
+	for _, ans := range []string{"y", "yes", "Yes"} {
+		t.Run(ans, func(t *testing.T) {
+			cache := emptyCache(t)
+			tmdb := &fakeTMDB{searchResults: []ShowResult{{ID: 456, Name: "New Show", FirstAirDate: "2021-01-01"}}}
+			p := newTestProcessor(t, "", Config{}, cache,
+				tmdb, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{ans}})
 
-	id := p.resolveShowID(t.Context(), "New Show")
-	if id != "456" {
-		t.Errorf("got %q, want \"456\"", id)
+			id := p.resolveShowID(t.Context(), "New Show")
+			if id != "456" {
+				t.Errorf("got %q, want \"456\"", id)
+			}
+			if cached, _ := cache.Get("New Show"); cached != "456" {
+				t.Errorf("cache not updated: got %q", cached)
+			}
+		})
 	}
-	if cached, _ := cache.Get("New Show"); cached != "456" {
-		t.Errorf("cache not updated: got %q", cached)
+}
+
+// "no" rejects the match; it is not a TMDB ID to save.
+func TestResolveShowID_NewShow_RejectFirstResult(t *testing.T) {
+	for _, ans := range []string{"n", "no", "NO", "s"} {
+		t.Run(ans, func(t *testing.T) {
+			cache := emptyCache(t)
+			tmdb := &fakeTMDB{searchResults: []ShowResult{{ID: 456, Name: "New Show"}}}
+			p := newTestProcessor(t, "", Config{}, cache,
+				tmdb, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{ans}})
+
+			if id := p.resolveShowID(t.Context(), "New Show"); id != "SKIP" {
+				t.Errorf("got %q, want SKIP", id)
+			}
+			if cached, ok := cache.Get("New Show"); ok {
+				t.Errorf("cache saved %q after a no", cached)
+			}
+		})
 	}
 }
 

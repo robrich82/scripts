@@ -991,6 +991,13 @@ func stdinPrompter(prompt string) (string, error) {
 	return "", stdinScanner.Err()
 }
 
+// confirmed reports whether ans is a yes to a y/N prompt: "y" or "yes", in
+// any case.
+func confirmed(ans string) bool {
+	ans = strings.TrimSpace(ans)
+	return strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")
+}
+
 // tmdbIDPattern matches a bare numeric TMDB ID or one embedded in a
 // themoviedb.org URL (e.g. https://www.themoviedb.org/movie/12345-some-title).
 var tmdbIDPattern = regexp.MustCompile(`^(?:(?:https?://)?(?:www\.)?themoviedb\.org/movie/)?(\d+)(?:[-/?#].*)?$`)

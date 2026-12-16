@@ -80,3 +80,10 @@ func (p *linePrompter) Ask(prompt string) (string, error) {
 	}
 	return strings.TrimSpace(a.line), nil
 }
+
+// confirmed reports whether ans is a yes to a y/N prompt: "y" or "yes", in
+// any case.
+func confirmed(ans string) bool {
+	ans = strings.TrimSpace(ans)
+	return strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")
+}

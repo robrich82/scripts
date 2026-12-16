@@ -137,7 +137,7 @@ func runSetRating(ratingStr, mediaDir string, prompter Prompter) {
 	}
 
 	ans, _ := prompter.Ask(fmt.Sprintf("\nApply %s to these %d show(s)? [y/N]: ", rating, len(plans)))
-	if strings.ToLower(strings.TrimSpace(ans)) != "y" {
+	if !confirmed(ans) {
 		fmt.Println("Aborted; no changes made.")
 		return
 	}

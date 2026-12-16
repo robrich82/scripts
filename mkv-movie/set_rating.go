@@ -121,7 +121,7 @@ func runSetRating(ratingStr, dir string, prompter func(string) (string, error)) 
 	}
 
 	ans, _ := prompter(fmt.Sprintf("\nApply %s to these %d movie(s)? [y/N]: ", rating, len(plans)))
-	if strings.ToLower(strings.TrimSpace(ans)) != "y" {
+	if !confirmed(ans) {
 		fmt.Println("Aborted; no changes made.")
 		return
 	}
