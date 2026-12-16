@@ -125,7 +125,7 @@ func newPlexHTTPClient() *http.Client {
 			}
 			// The token would go out in cleartext, even to the same host.
 			if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
-				return fmt.Errorf("refusing a redirect from https to %s; set PLEX_URL to the address it redirects to", req.URL.Scheme)
+				return fmt.Errorf("refusing a redirect from https to %s, which would send the Plex token unencrypted", req.URL.Scheme)
 			}
 			if req.URL.Host != via[0].URL.Host {
 				req.Header.Del("X-Plex-Token")
