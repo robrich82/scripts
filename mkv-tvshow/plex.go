@@ -110,13 +110,19 @@ type plexShowItem struct {
 
 // newPlexHTTPClient drops X-Plex-Token from a redirect that leaves the
 // request's host: Go only strips Authorization and Cookie on its own. It
-// refuses a redirect that would change the request's method.
+// refuses a redirect that would change the request's method, or leave https.
 func newPlexHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: httpTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
+			}
+			// The token would go out in cleartext, even to the same host. This
+			// runs before the method check, whose advice to follow the redirect
+			// would point at the http address.
+			if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("refusing a redirect from https to %s, which could expose the Plex token", req.URL.Scheme)
 			}
 			// A 301/302/303 turns a PUT, POST or DELETE into a GET, whose 2xx
 			// would read as the write succeeding.
