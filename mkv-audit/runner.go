@@ -440,7 +440,7 @@ func resolveTMDBID(ctx context.Context, dir, title, year, libType string, tmdb T
 			case "a":
 				*autoAll = true
 				return topID
-			case "n":
+			case "n", "no":
 				return ""
 			case "s":
 				*skipAll = true
