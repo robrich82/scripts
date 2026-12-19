@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended",
+    "config:best-practices",
     "customManagers:githubActionsVersions"
   ],
   "automerge": true,
@@ -23,6 +23,12 @@
   "prConcurrentLimit": 20,
   "prHourlyLimit": 0,
   "packageRules": [
+    {
+      "description": "config:best-practices waits 3 days for npm; keep npm at the repo-wide 1 day. Version updates only, so the preset's exemptions (lock file maintenance, pin, replacement) stand.",
+      "matchDatasources": ["npm"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "minimumReleaseAge": "1 day"
+    },
     {
       "description": "Renovate and pnpm release often; bump the validator and its pnpm weekly.",
       "matchManagers": ["npm"],
