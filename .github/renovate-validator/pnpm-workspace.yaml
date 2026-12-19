@@ -14,6 +14,6 @@ allowBuilds:
 # the fixes; force them. Drop an entry once a reinstall without it passes `pnpm audit`.
 overrides:
   tar@<8.0.2: ^8.1.7
-  glob@<14.0.6: ^14.0.9
+  glob@<14.0.6: ^15.0.0
   minimatch@>=7.0.0 <11.0.8: ^11.0.12
   css-what@<8.1.0: ^8.1.0
