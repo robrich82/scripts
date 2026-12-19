@@ -71,6 +71,12 @@
       "matchDepNames": ["go"],
       "matchUpdateTypes": ["minor"],
       "prBodyNotes": ["CI stays red until golangci-lint has a release built with this Go; Renovate adds it to this PR once there is one."]
+    },
+    {
+      "description": "Finished libraries that sw-update gets through bodgit/sevenzip, whose latest release still requires them; keep them off the dashboard's abandoned list.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/bodgit/plumbing", "github.com/bodgit/windows", "github.com/hashicorp/golang-lru/v2"],
+      "abandonmentThreshold": null
     }
   ]
 }
