@@ -17,7 +17,7 @@ In a worktree, run `mise run` and these skills from the worktree directory, and 
 
 The tasks are declared in `mise.toml`. Each is a pair of scripts in `tasks/`: `<name>.sh` runs under `sh` on macOS and Linux, and `<name>.ps1` under `pwsh` on Windows, whatever shell `mise run` is typed in. Make every change to both. Every task but `clean`, `openapi` and `tmdb-openapi` takes module directory names and defaults to all of them.
 
-The repo is a mise monorepo: the root `mise.toml` lists each module under `[monorepo].config_roots`, and each module's own `mise.toml` declares `[deps.go]` and includes `tasks/module.toml`. Inside a module, a bare task name means that module's task, so `mise run test` in `mkv-movie/` runs `mise run //:test mkv-movie`; reach a root task from there as `//:<task>`.
+The repo is a mise monorepo: the root `mise.toml` lists each module, plus `.github/renovate-validator` (so a root `mise lock` keeps its Node and pnpm), under `[monorepo].config_roots`, and each module's own `mise.toml` declares `[deps.go]` and includes `tasks/module.toml`. Inside a module, a bare task name means that module's task, so `mise run test` in `mkv-movie/` runs `mise run //:test mkv-movie`; reach a root task from there as `//:<task>`.
 
 - `mise deps --monorepo` — `go mod download` in each module whose `go.mod`/`go.sum` changed. Run it in a fresh worktree.
 

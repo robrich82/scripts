@@ -1,8 +1,10 @@
 # `mise deps --monorepo` installs each module's Go dependencies. List a new module here too.
+# .github/renovate-validator is listed so a root `mise lock` keeps its Node and pnpm in mise.lock
+# instead of pruning them, which would fail that CI job's `mise install --locked`.
 monorepo_root = true
 
 [monorepo]
-config_roots = ["cbz-fix", "mkv-audit", "mkv-movie", "mkv-music", "mkv-tvshow", "sw-update"]
+config_roots = ["cbz-fix", "mkv-audit", "mkv-movie", "mkv-music", "mkv-tvshow", "sw-update", ".github/renovate-validator"]
 lockfile = true
 
 [env]
