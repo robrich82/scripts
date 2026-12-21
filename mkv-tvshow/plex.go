@@ -805,6 +805,7 @@ func (m *multiPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string
 // failure is returned, and then nothing is recorded. Alt failures are kept for
 // altErrSuffix. record is the signature to cache: applied plus each account
 // that succeeded, without a failed alt, so the next run retries that alt alone.
+// An alt the show is hidden from is recorded with hiddenTagPrefix instead.
 // pushed reports whether any account succeeded.
 func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error) { //nolint:unparam // pushed is read through multiAccountReporter
 	m.altErrs = make([]error, len(m.alts))
@@ -818,10 +819,18 @@ func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey stri
 	}
 	for i, a := range m.alts {
 		lang := langs.forAccount(a.name)
-		if tag, ok := done[a.name]; ok && tag == plexAudioLangTag(lang) {
+		if tag, ok := done[a.name]; ok && tagCovers(tag, plexAudioLangTag(lang)) {
 			continue
 		}
-		if m.altErrs[i] = a.client.SetAudioLanguage(ctx, ratingKey, AudioLangs{Default: lang}); m.altErrs[i] != nil {
+		err := a.client.SetAudioLanguage(ctx, ratingKey, AudioLangs{Default: lang})
+		if errors.Is(err, ErrPlexNotFound) {
+			// The primary just set it, so the show exists: this account can't
+			// see it, e.g. through a content rating restriction.
+			m.altErrs[i] = errHiddenFromAccount
+			done[a.name] = hiddenTagPrefix + plexAudioLangTag(lang)
+			continue
+		}
+		if m.altErrs[i] = err; err != nil {
 			delete(done, a.name)
 			continue
 		}
@@ -829,6 +838,38 @@ func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey stri
 		pushed = true
 	}
 	return m.formatSignature(done), pushed, nil
+}
+
+// hiddenTagPrefix marks an alt account's entry in a cached signature
+// ("alt=hidden:ja-JP") when the show is hidden from that account. The entry
+// counts as applied for that tag, so the account isn't retried until its
+// language changes or --overwrite-language is given.
+const hiddenTagPrefix = "hidden:"
+
+// errHiddenFromAccount is the alt error reported when the account can't see
+// the show.
+var errHiddenFromAccount = errors.New("hidden from account")
+
+// tagCovers reports whether got, an account's tag in a cached signature,
+// satisfies want: it is want, or want recorded as hidden from that account.
+func tagCovers(got, want string) bool {
+	return got == want || got == hiddenTagPrefix+want
+}
+
+// signatureCovers reports whether the cached signature applied covers want:
+// both name the same accounts, the primary's tag is want's, and each alt's tag
+// covers want's.
+func signatureCovers(applied, want string) bool {
+	a, w := parseLangSignature(applied), parseLangSignature(want)
+	if len(a) != len(w) || a[""] != w[""] {
+		return false
+	}
+	for name, tag := range w {
+		if got, ok := a[name]; !ok || !tagCovers(got, tag) {
+			return false
+		}
+	}
+	return true
 }
 
 // formatSignature writes an account → tag map in appliedSignature's form,

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1760,26 +1762,84 @@ func TestRunLanguageOnly_AltFailure_RetriesOnlyThatAlt(t *testing.T) {
 	}
 }
 
-// An alt that can't see the show (not found) is an alt failure: the show's
-// cached Plex key, which belongs to the primary, is kept.
-func TestRunLanguageOnly_AltNotFound_KeepsPlexKey(t *testing.T) {
-	rc := emptyRatingCache(t)
-	rc.SetShowRating("111", RatingM)
-	rc.SetPlexKey("111", "plex-99")
-	rc.SetLanguageApplied("111", "ja-JP")
-	alt := &fakePlexClient{setLangErr: ErrPlexNotFound}
-	plexClient := newMultiPlexClient(&fakePlexClient{showRatingKey: "plex-99"}, namedPlexClient{name: altAccount, client: alt})
-	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "111"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	out := captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
+// A show hidden from an alt account (Plex answers its prefs PUT with 404, as
+// for a show above a managed user's rating restriction) keeps the primary's
+// cached Plex key, is reported once and recorded as hidden, so later runs
+// leave that account alone until its language changes or
+// --overwrite-language is given.
+func TestRunLanguageOnly_AltHidden_RecordedNotRetried(t *testing.T) {
+	var altPuts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/library/metadata/plex-99/prefs" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if r.Header.Get("X-Plex-Token") == "alt-token" {
+			altPuts = append(altPuts, r.URL.Query().Get("audioLanguage"))
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
 
+	rc := emptyRatingCache(t)
+	rc.SetShowRating("111", RatingR16)
+	rc.SetPlexKey("111", "plex-99")
+	cache := cacheWith(t, map[string]string{"Show A": "111"})
+	run := func(cfg Config, manual map[string]ManualEntry) string {
+		plexClient := newMultiPlexClient(newHTTPPlexClient(srv.URL, "token"), namedPlexClient{name: altAccount, client: newHTTPPlexClient(srv.URL, "alt-token")})
+		p := NewProcessor(cfg, cache, manual, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
+		return captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
+	}
+
+	out := run(Config{}, nil)
+	if !strings.Contains(out, "alt: hidden from account") {
+		t.Errorf("hidden alt not reported:\n%s", out)
+	}
 	if key, ok := rc.GetPlexKey("111"); !ok || key != "plex-99" {
 		t.Errorf("Plex key = %q, %v; want plex-99 kept", key, ok)
 	}
-	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP" {
-		t.Errorf("recorded %q; want ja-JP, without the alt", got)
+	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP|alt=hidden:ja-JP" {
+		t.Errorf("recorded %q; want ja-JP|alt=hidden:ja-JP", got)
 	}
-	if !strings.Contains(out, "alt: ") {
-		t.Errorf("alt failure not shown:\n%s", out)
+
+	out = run(Config{}, nil)
+	if len(altPuts) != 1 || !strings.Contains(out, "language set earlier") || strings.Contains(out, "alt:") {
+		t.Errorf("second run: %d alt PUTs, output:\n%s\nwant 1 PUT in all and the show skipped quietly", len(altPuts), out)
+	}
+
+	// A new language for the account is tried again.
+	run(Config{}, map[string]ManualEntry{"Show A": {AltLanguage: "en"}})
+	if len(altPuts) != 2 || altPuts[1] != "en-US" {
+		t.Errorf("alt PUTs %v; want a retry with en-US", altPuts)
+	}
+	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP|alt=hidden:en-US" {
+		t.Errorf("recorded %q; want ja-JP|alt=hidden:en-US", got)
+	}
+
+	run(Config{OverwriteLanguage: true}, map[string]ManualEntry{"Show A": {AltLanguage: "en"}})
+	if len(altPuts) != 3 {
+		t.Errorf("--overwrite-language: %d alt PUTs; want 3", len(altPuts))
+	}
+}
+
+func TestSignatureCovers(t *testing.T) {
+	tests := []struct {
+		applied, want string
+		covers        bool
+	}{
+		{"ja-JP|alt=ja-JP", "ja-JP|alt=ja-JP", true},
+		{"ja-JP|alt=hidden:ja-JP", "ja-JP|alt=ja-JP", true},
+		{"ja-JP|alt=hidden:ja-JP", "ja-JP|alt=en-US", false},
+		{"hidden:ja-JP", "ja-JP", false}, // only alts are recorded hidden
+		{"ja-JP", "ja-JP|alt=ja-JP", false},
+		{"ja-JP|alt=ja-JP", "ja-JP", false},
+		{"ja-JP|alt=ja-JP", "ja-JP|alt2=ja-JP", false},
+	}
+	for _, tt := range tests {
+		if got := signatureCovers(tt.applied, tt.want); got != tt.covers {
+			t.Errorf("signatureCovers(%q, %q) = %v; want %v", tt.applied, tt.want, got, tt.covers)
+		}
 	}
 }
 

@@ -1327,14 +1327,14 @@ func (p *Processor) languageDue(tmdbID string, langs AudioLangs) (applied string
 		return "", true
 	}
 	applied, ok := p.ratingCache.GetLanguageApplied(tmdbID)
-	return applied, !ok || applied != appliedLangSignature(p.plex, langs)
+	return applied, !ok || !signatureCovers(applied, appliedLangSignature(p.plex, langs))
 }
 
 // setAudioLanguage sets langs on the Plex show showKey and records them. With
 // alt accounts, only those applied doesn't cover yet are set, so a retry
 // leaves the others (and any choice made in Plex) alone; a failed alt is
 // reported in altSuffix and left out of the record, so the next run retries it
-// alone. set is the signature langs give every account, failed alts included,
+// alone; one the show is hidden from is recorded as such and not retried. set is the signature langs give every account, failed alts included,
 // or "" when no account was pushed to: only removed alt accounts differed, or
 // every alt that needed it failed. A show key Plex no longer has is cleared,
 // and err is ErrPlexNotFound.
