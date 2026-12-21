@@ -2143,6 +2143,26 @@ func TestApplyPlexRatings_AudioLanguage_AltHidden(t *testing.T) {
 	}
 }
 
+// On a normal run the key was just looked up, so a 404 setting the language
+// clears the key but keeps the record: the next run doesn't set every account
+// again over choices made in Plex.
+func TestApplyPlexRatings_AudioLanguage_NotFoundKeepsRecord(t *testing.T) {
+	rc := emptyRatingCache(t)
+	rc.SetPlexKey("111", "plex-99")
+	rc.SetLanguageApplied("111", "en-US|alt=en-US")
+	primary := &fakePlexClient{showRatingKey: "plex-99", setLangErr: ErrPlexNotFound}
+	plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: &fakePlexClient{}})
+	p := NewProcessor(Config{}, emptyCache(t), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
+	captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
+
+	if _, ok := rc.GetPlexKey("111"); ok {
+		t.Error("Plex key kept; want it cleared")
+	}
+	if got, _ := rc.GetLanguageApplied("111"); got != "en-US|alt=en-US" {
+		t.Errorf("recorded %q; want en-US|alt=en-US kept", got)
+	}
+}
+
 func TestRunLanguageOnly_ManualDataLanguageOverride(t *testing.T) {
 	rc := emptyRatingCache(t)
 	rc.SetShowRating("111", RatingM)

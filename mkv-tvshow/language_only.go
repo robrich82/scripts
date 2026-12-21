@@ -116,6 +116,10 @@ func (p *Processor) languageOnlyShow(ctx context.Context, tmdbID string, folders
 	set, altSuffix, err := p.setAudioLanguage(ctx, showKey, tmdbID, langs, applied)
 	switch {
 	case errors.Is(err, ErrPlexNotFound):
+		// The cached key is stale, so the record describes a show Plex no
+		// longer has: the one found next gets every account's language. (On a
+		// normal run the key was just looked up, so a 404 there leaves it.)
+		p.ratingCache.ClearLanguageApplied(tmdbID)
 		fmt.Printf("[SKIP]    %s (Plex no longer has show %s; key cleared, rerun with --language-only to look it up again)\n", name, showKey)
 		return languageSkipped
 	case err != nil:

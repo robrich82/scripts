@@ -1338,7 +1338,7 @@ func (p *Processor) languageDue(tmdbID string, langs AudioLangs) (applied string
 // the signature langs give every account, failed and hidden alts included, or
 // "" when no account was pushed to: only removed alt accounts differed, or
 // every alt that needed it failed or was hidden. A show key Plex no longer has
-// is cleared with the show's record, and err is ErrPlexNotFound.
+// is cleared, and err is ErrPlexNotFound.
 func (p *Processor) setAudioLanguage(ctx context.Context, showKey, tmdbID string, langs AudioLangs, applied string) (set, altSuffix string, err error) {
 	sig := appliedLangSignature(p.plex, langs)
 	record := sig
@@ -1356,10 +1356,7 @@ func (p *Processor) setAudioLanguage(ctx context.Context, showKey, tmdbID string
 	}
 	if err != nil {
 		if errors.Is(err, ErrPlexNotFound) {
-			// The show the record describes is gone; the one found next gets
-			// every account's language.
 			p.ratingCache.ClearPlexKey(tmdbID)
-			p.ratingCache.ClearLanguageApplied(tmdbID)
 		}
 		return "", "", err
 	}
