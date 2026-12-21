@@ -45,6 +45,7 @@ type fakePlexClient struct {
 	setRatingErr      error
 	contentRating     NZRating
 	contentRatingErr  error
+	contentRatingGets int
 	setLangCalls      []setLangCall
 	setLangErr        error
 	setEpMetaCalls    []setEpMetaCall
@@ -80,6 +81,7 @@ func (f *fakePlexClient) GetEpisodes(ctx context.Context, seasonRatingKey string
 }
 
 func (f *fakePlexClient) GetContentRating(ctx context.Context, _ string) (NZRating, error) {
+	f.contentRatingGets++
 	return f.contentRating, f.contentRatingErr
 }
 
@@ -880,6 +882,33 @@ func TestMultiPlexClient_SetLanguagePending_HiddenAndFailedAlts(t *testing.T) {
 				if got := mc.altErrSuffix(); got != tc.wantSuffix {
 					t.Errorf("altErrSuffix() = %q; want %q", got, tc.wantSuffix)
 				}
+			}
+		})
+	}
+}
+
+// With the primary already applied, the key is checked through the primary at
+// most once per call, and not at all once an alt has reached it.
+func TestMultiPlexClient_SetLanguagePending_ShowCheckedOnce(t *testing.T) {
+	notFound := fmt.Errorf("plex: prefs: %w", ErrPlexNotFound)
+	for _, tc := range []struct {
+		name       string
+		altErr     error
+		wantGets   int
+		wantRecord string
+	}{
+		{"both alts hidden", notFound, 1, "ja-JP|alt=hidden:ja-JP|alt2=hidden:ja-JP"},
+		{"alt reached the show", nil, 0, "ja-JP|alt=ja-JP|alt2=hidden:ja-JP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary := &fakePlexClient{}
+			mc := newTwoAltClient(primary, &fakePlexClient{setLangErr: tc.altErr}, &fakePlexClient{setLangErr: notFound})
+			record, _, err := mc.setLanguagePending(t.Context(), "rk1", AudioLangs{Default: "ja"}, "ja-JP")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if primary.contentRatingGets != tc.wantGets || record != tc.wantRecord {
+				t.Errorf("primary checks %d, record %q; want %d, %q", primary.contentRatingGets, record, tc.wantGets, tc.wantRecord)
 			}
 		})
 	}

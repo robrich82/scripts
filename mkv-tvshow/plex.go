@@ -805,14 +805,14 @@ func (m *multiPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string
 // returned, and then nothing is recorded. Alt failures are kept for
 // altErrSuffix. record is the signature to cache: applied plus each account
 // that succeeded, without a failed alt, so the next run retries that alt alone.
-// An alt that gets a 404 for a show the primary can see is recorded with
-// hiddenTagPrefix instead; when the primary can't see it either, the key is
-// stale and err is ErrPlexNotFound. pushed reports whether any account
+// An alt that gets a 404 for a show another account reached in this call, or
+// the primary can see, is recorded with hiddenTagPrefix instead; when the
+// primary can't see it either, the key is stale and err is ErrPlexNotFound. pushed reports whether any account
 // succeeded.
 func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error) {
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
-	showSeen := false // whether the primary reached ratingKey in this call
+	showSeen := false // whether any account reached ratingKey in this call
 	if tag, ok := done[""]; !ok || tag != plexAudioLangTag(langs.Default) {
 		if err := m.primary.SetAudioLanguage(ctx, ratingKey, langs); err != nil {
 			return "", false, err
@@ -849,7 +849,7 @@ func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey stri
 			continue
 		}
 		done[a.name] = plexAudioLangTag(lang)
-		pushed = true
+		pushed, showSeen = true, true
 	}
 	return m.formatSignature(done), pushed, nil
 }
@@ -876,6 +876,9 @@ func tagCovers(got, want string) bool {
 // Like an exact compare, anything malformed makes the show due again, and the
 // record written then is clean.
 func signatureCovers(applied, want string) bool {
+	if applied == want {
+		return true // also when a manual language holds "|"
+	}
 	a, w := strings.Split(applied, "|"), strings.Split(want, "|")
 	if len(a) != len(w) || a[0] != w[0] {
 		return false

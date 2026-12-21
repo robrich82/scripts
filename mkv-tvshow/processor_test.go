@@ -1841,7 +1841,7 @@ func TestRunLanguageOnly_AltNotFound_PrimarySkipped(t *testing.T) {
 		wantKey     bool
 	}{
 		{"show live", http.StatusOK, "alt: hidden from account", "ja-JP|alt=hidden:ja-JP", true},
-		{"key stale", http.StatusNotFound, "Plex no longer has show plex-99", "ja-JP", false},
+		{"key stale", http.StatusNotFound, "Plex no longer has show plex-99", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var primaryPuts int
@@ -1901,6 +1901,7 @@ func TestSignatureCovers(t *testing.T) {
 		{"ja-JP|alt=ja-JP", "ja-JP", false},
 		{"ja-JP|alt=ja-JP", "ja-JP|alt2=ja-JP", false},
 		{"ja-JP|alt=ja-JP|alt2=hidden:en-US", "ja-JP|alt=ja-JP|alt2=en-US", true},
+		{"ja-JP|alt=a|b", "ja-JP|alt=a|b", true}, // a manual language holding "|"
 		// Malformed records are due again, as under an exact compare.
 		{"ja-JP|alt=en-US|alt=ja-JP", "ja-JP|alt=ja-JP|alt2=ja-JP", false},
 		{"ja-JP|garbage", "ja-JP|alt=ja-JP", false},
@@ -2113,6 +2114,32 @@ func TestApplyPlexRatings_AudioLanguage_AltAccounts(t *testing.T) {
 	}
 	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP|alt=ja-JP" {
 		t.Errorf("recorded %q; want ja-JP|alt=ja-JP", got)
+	}
+}
+
+// On a normal run, an alt the show is hidden from is reported once with the
+// result and then left alone.
+func TestApplyPlexRatings_AudioLanguage_AltHidden(t *testing.T) {
+	rc := emptyRatingCache(t)
+	rc.SetLanguageApplied("111", "ja-JP") // PLEX_ALT_TOKEN added since
+	run := func() (string, *fakePlexClient, *fakePlexClient) {
+		primary, alt := &fakePlexClient{showRatingKey: "plex-99"}, &fakePlexClient{setLangErr: ErrPlexNotFound}
+		plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
+		p := NewProcessor(Config{}, emptyCache(t), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
+		out := captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
+		return out, primary, alt
+	}
+
+	out, primary, _ := run()
+	if !strings.Contains(out, `set to "ja-JP|alt=ja-JP"; alt: hidden from account`) || len(primary.setLangCalls) != 0 {
+		t.Errorf("first run: %d primary calls; want 0 and the hidden alt reported:\n%s", len(primary.setLangCalls), out)
+	}
+	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP|alt=hidden:ja-JP" {
+		t.Errorf("recorded %q; want ja-JP|alt=hidden:ja-JP", got)
+	}
+	out, _, alt := run()
+	if strings.Contains(out, "audio language") || len(alt.setLangCalls) != 0 {
+		t.Errorf("second run: %d alt calls; want 0 and nothing logged:\n%s", len(alt.setLangCalls), out)
 	}
 }
 
