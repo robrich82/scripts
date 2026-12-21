@@ -1295,7 +1295,8 @@ func (p *Processor) applyPlexAudioLanguage(ctx context.Context, showKey, tmdbID,
 	set, altSuffix, err := p.setAudioLanguage(ctx, showKey, tmdbID, langs, applied)
 	switch {
 	case errors.Is(err, ErrPlexNotFound):
-		// The show key is stale and was cleared; the next run looks it up again.
+		// Plex lost the key just looked up: it is cleared and the record
+		// kept, so the next run looks it up again and retries.
 	case err != nil:
 		fmt.Printf("  [!] Plex: set audio language for %q: %v\n", showName, err)
 		return false

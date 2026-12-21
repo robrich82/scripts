@@ -188,6 +188,34 @@ func TestRunLanguageOnly_GUIDNotFound_FallsBackToTitle(t *testing.T) {
 
 // A cached show key Plex no longer has is cleared and reported, so the next
 // run looks the show up again.
+// Only a cached key that turns out stale clears the show's language record; a
+// 404 on a key looked up just now leaves the record, as on a normal run.
+func TestRunLanguageOnly_NotFound_ClearsRecordOnlyForCachedKey(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cachedKey  string
+		wantRecord string
+	}{
+		{"cached key", "old", ""},
+		{"key looked up", "", "en-US"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := ratingCacheWithShows(t, filepath.Join(t.TempDir(), "rating_cache.json"), "1")
+			if tc.cachedKey != "" {
+				rc.SetPlexKey("1", tc.cachedKey)
+			}
+			rc.SetLanguageApplied("1", "en-US")
+			plex := &fakePlexClient{showRatingKey: "k1", setLangErr: fmt.Errorf("plex: prefs: %w", ErrPlexNotFound)}
+			p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "1"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plex, nil)
+			captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
+
+			if got, _ := rc.GetLanguageApplied("1"); got != tc.wantRecord {
+				t.Errorf("recorded %q; want %q", got, tc.wantRecord)
+			}
+		})
+	}
+}
+
 func TestRunLanguageOnly_StaleShowKey_ClearedAndReported(t *testing.T) {
 	rc := ratingCacheWithShows(t, filepath.Join(t.TempDir(), "rating_cache.json"), "1")
 	rc.SetPlexKey("1", "old")

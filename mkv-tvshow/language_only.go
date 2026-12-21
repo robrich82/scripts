@@ -100,7 +100,8 @@ func (p *Processor) languageOnlyShow(ctx context.Context, tmdbID string, folders
 	}
 
 	showKey, _ := p.ratingCache.GetPlexKey(tmdbID)
-	if showKey == "" {
+	cachedKey := showKey != ""
+	if !cachedKey {
 		showKey, err = p.findPlexShow(ctx, tmdbID, name)
 		if err != nil {
 			fmt.Printf("[ERR]     %s (failed: Plex lookup: %v)\n", name, err)
@@ -116,10 +117,12 @@ func (p *Processor) languageOnlyShow(ctx context.Context, tmdbID string, folders
 	set, altSuffix, err := p.setAudioLanguage(ctx, showKey, tmdbID, langs, applied)
 	switch {
 	case errors.Is(err, ErrPlexNotFound):
-		// The cached key is stale, so the record describes a show Plex no
-		// longer has: the one found next gets every account's language. (On a
-		// normal run the key was just looked up, so a 404 there leaves it.)
-		p.ratingCache.ClearLanguageApplied(tmdbID)
+		if cachedKey {
+			// The cached key is stale, so the record describes a show Plex no
+			// longer has: the one found next gets every account's language. A
+			// key looked up just now leaves the record, as on a normal run.
+			p.ratingCache.ClearLanguageApplied(tmdbID)
+		}
 		fmt.Printf("[SKIP]    %s (Plex no longer has show %s; key cleared, rerun with --language-only to look it up again)\n", name, showKey)
 		return languageSkipped
 	case err != nil:
