@@ -730,7 +730,7 @@ type multiPlexClient struct {
 }
 
 // altErrSuffix formats the errors from the most recent SetAudioLanguage call
-// for display, e.g. "; alt: not in library". Returns "" when every alt account
+// for display, e.g. "; alt: hidden from account". Returns "" when every alt account
 // succeeded.
 func (m *multiPlexClient) altErrSuffix() string {
 	var parts []string
@@ -799,23 +799,26 @@ func (m *multiPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string
 }
 
 // setLanguagePending implements multiAccountReporter. It sets the language only
-// for the accounts whose tag in applied (a cached signature, or "") isn't the
-// one langs gives them, so an account that already has it — possibly changed
-// by hand in Plex since — is left alone. The primary goes first; only its
-// failure is returned, and then nothing is recorded. Alt failures are kept for
+// for the accounts applied (a cached signature, or "") doesn't cover yet (see
+// tagCovers), so an account that already has it — possibly changed by hand in
+// Plex since — is left alone. The primary goes first; only its failure is
+// returned, and then nothing is recorded. Alt failures are kept for
 // altErrSuffix. record is the signature to cache: applied plus each account
 // that succeeded, without a failed alt, so the next run retries that alt alone.
-// An alt the show is hidden from is recorded with hiddenTagPrefix instead.
-// pushed reports whether any account succeeded.
-func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error) { //nolint:unparam // pushed is read through multiAccountReporter
+// An alt that gets a 404 for a show the primary can see is recorded with
+// hiddenTagPrefix instead; when the primary can't see it either, the key is
+// stale and err is ErrPlexNotFound. pushed reports whether any account
+// succeeded.
+func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error) {
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
+	showSeen := false // whether the primary reached ratingKey in this call
 	if tag, ok := done[""]; !ok || tag != plexAudioLangTag(langs.Default) {
 		if err := m.primary.SetAudioLanguage(ctx, ratingKey, langs); err != nil {
 			return "", false, err
 		}
 		done[""] = plexAudioLangTag(langs.Default)
-		pushed = true
+		pushed, showSeen = true, true
 	}
 	for i, a := range m.alts {
 		lang := langs.forAccount(a.name)
@@ -823,9 +826,20 @@ func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey stri
 			continue
 		}
 		err := a.client.SetAudioLanguage(ctx, ratingKey, AudioLangs{Default: lang})
-		if errors.Is(err, ErrPlexNotFound) {
-			// The primary just set it, so the show exists: this account can't
-			// see it, e.g. through a content rating restriction.
+		if errors.Is(err, ErrPlexNotFound) && !showSeen {
+			// The primary was skipped, so nothing has shown the key is live.
+			switch _, cerr := m.primary.GetContentRating(ctx, ratingKey); {
+			case cerr == nil:
+				showSeen = true
+			case strings.Contains(cerr.Error(), "status 404"):
+				return "", false, ErrPlexNotFound
+			default:
+				err = fmt.Errorf("%w (checking the show with the primary account: %w)", err, cerr)
+			}
+		}
+		if errors.Is(err, ErrPlexNotFound) && showSeen {
+			// The primary can see the show, so this account can't, e.g.
+			// through a content rating restriction.
 			m.altErrs[i] = errHiddenFromAccount
 			done[a.name] = hiddenTagPrefix + plexAudioLangTag(lang)
 			continue
@@ -856,16 +870,20 @@ func tagCovers(got, want string) bool {
 	return got == want || got == hiddenTagPrefix+want
 }
 
-// signatureCovers reports whether the cached signature applied covers want:
-// both name the same accounts, the primary's tag is want's, and each alt's tag
-// covers want's.
+// signatureCovers reports whether the cached signature applied covers want,
+// entry by entry: the primary's tag is want's, and each alt entry names the
+// same account as want's, in the same order, with a tag that covers want's.
+// Like an exact compare, anything malformed makes the show due again, and the
+// record written then is clean.
 func signatureCovers(applied, want string) bool {
-	a, w := parseLangSignature(applied), parseLangSignature(want)
-	if len(a) != len(w) || a[""] != w[""] {
+	a, w := strings.Split(applied, "|"), strings.Split(want, "|")
+	if len(a) != len(w) || a[0] != w[0] {
 		return false
 	}
-	for name, tag := range w {
-		if got, ok := a[name]; !ok || !tagCovers(got, tag) {
+	for i := 1; i < len(w); i++ {
+		gotName, got, ok := strings.Cut(a[i], "=")
+		wantName, tag, _ := strings.Cut(w[i], "=")
+		if !ok || gotName != wantName || !tagCovers(got, tag) {
 			return false
 		}
 	}

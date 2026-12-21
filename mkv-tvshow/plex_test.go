@@ -847,6 +847,44 @@ func newTwoAltClient(primary, alt, alt2 *fakePlexClient) *multiPlexClient {
 		namedPlexClient{name: alt2Account, client: alt2}).(*multiPlexClient)
 }
 
+// An alt's 404 is recorded as hidden and another alt's other failure is left
+// out for a retry. With the primary already applied, a failed check of the key
+// through the primary leaves the 404 an ordinary, retried failure.
+func TestMultiPlexClient_SetLanguagePending_HiddenAndFailedAlts(t *testing.T) {
+	langs := AudioLangs{Default: "ja"}
+	for _, tc := range []struct {
+		name, applied string
+		primaryCheck  error
+		wantRecord    string
+		wantSuffix    string
+		wantPushed    bool
+		wantErr       error
+	}{
+		{"primary pushed", "", nil, "ja-JP|alt=hidden:ja-JP", "; alt: hidden from account; alt2: plex: HTTP 500", true, nil},
+		{"primary skipped, show live", "ja-JP", nil, "ja-JP|alt=hidden:ja-JP", "; alt: hidden from account; alt2: plex: HTTP 500", false, nil},
+		{"primary skipped, check fails", "ja-JP", errors.New("plex: GET: unexpected status 503"), "ja-JP", "; alt: plex: prefs: plex: show not found (checking the show with the primary account: plex: GET: unexpected status 503); alt2: plex: HTTP 500", false, nil},
+		{"primary skipped, key stale", "ja-JP", errors.New("plex: GET: unexpected status 404 Not Found"), "", "", false, ErrPlexNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alt := &fakePlexClient{setLangErr: fmt.Errorf("plex: prefs: %w", ErrPlexNotFound)}
+			alt2 := &fakePlexClient{setLangErr: errors.New("plex: HTTP 500")}
+			mc := newTwoAltClient(&fakePlexClient{contentRatingErr: tc.primaryCheck}, alt, alt2)
+			record, pushed, err := mc.setLanguagePending(t.Context(), "rk1", langs, tc.applied)
+			if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && err != nil) {
+				t.Fatalf("err = %v; want %v", err, tc.wantErr)
+			}
+			if record != tc.wantRecord || pushed != tc.wantPushed {
+				t.Errorf("record %q, pushed %v; want %q, %v", record, pushed, tc.wantRecord, tc.wantPushed)
+			}
+			if tc.wantErr == nil {
+				if got := mc.altErrSuffix(); got != tc.wantSuffix {
+					t.Errorf("altErrSuffix() = %q; want %q", got, tc.wantSuffix)
+				}
+			}
+		})
+	}
+}
+
 // With everything succeeding, the record equals appliedSignature (region tags
 // included), so processApplyLanguage's applied == sig check stops the next run.
 func TestMultiPlexClient_SetLanguagePending_RecordMatchesSignature(t *testing.T) {

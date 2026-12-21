@@ -1770,6 +1770,11 @@ func TestRunLanguageOnly_AltFailure_RetriesOnlyThatAlt(t *testing.T) {
 func TestRunLanguageOnly_AltHidden_RecordedNotRetried(t *testing.T) {
 	var altPuts []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/library/metadata/plex-99" && r.Header.Get("X-Plex-Token") == "token" {
+			// The primary confirms the show once only the alt's language changed.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+			return
+		}
 		if r.Method != http.MethodPut || r.URL.Path != "/library/metadata/plex-99/prefs" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusInternalServerError)
@@ -1823,6 +1828,66 @@ func TestRunLanguageOnly_AltHidden_RecordedNotRetried(t *testing.T) {
 	}
 }
 
+// When the primary already has its language, nothing in the call has reached
+// the cached show key, so an alt's 404 is checked against the primary first: a
+// show the primary can see is hidden from the alt, and one it can't means the
+// key is stale, which is cleared rather than recorded as hidden.
+func TestRunLanguageOnly_AltNotFound_PrimarySkipped(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		primaryGET  int
+		wantOut     string
+		wantApplied string
+		wantKey     bool
+	}{
+		{"show live", http.StatusOK, "alt: hidden from account", "ja-JP|alt=hidden:ja-JP", true},
+		{"key stale", http.StatusNotFound, "Plex no longer has show plex-99", "ja-JP", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var primaryPuts int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				alt := r.Header.Get("X-Plex-Token") == "alt-token"
+				switch {
+				case r.Method == http.MethodPut && r.URL.Path == "/library/metadata/plex-99/prefs":
+					if alt {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					primaryPuts++
+				case r.Method == http.MethodGet && r.URL.Path == "/library/metadata/plex-99" && !alt:
+					w.WriteHeader(tc.primaryGET)
+					_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"contentRating":"nz/R16"}]}}`))
+				default:
+					t.Errorf("unexpected request %s %s (alt %v)", r.Method, r.URL, alt)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			defer srv.Close()
+
+			rc := emptyRatingCache(t)
+			rc.SetShowRating("111", RatingR16)
+			rc.SetPlexKey("111", "plex-99")
+			rc.SetLanguageApplied("111", "ja-JP") // e.g. PLEX_ALT_TOKEN added since
+			plexClient := newMultiPlexClient(newHTTPPlexClient(srv.URL, "token"), namedPlexClient{name: altAccount, client: newHTTPPlexClient(srv.URL, "alt-token")})
+			p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "111"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
+			out := captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
+
+			if !strings.Contains(out, tc.wantOut) {
+				t.Errorf("output missing %q:\n%s", tc.wantOut, out)
+			}
+			if primaryPuts != 0 {
+				t.Errorf("primary PUTs = %d; want 0 (its language was already applied)", primaryPuts)
+			}
+			if got, _ := rc.GetLanguageApplied("111"); got != tc.wantApplied {
+				t.Errorf("recorded %q; want %q", got, tc.wantApplied)
+			}
+			if _, ok := rc.GetPlexKey("111"); ok != tc.wantKey {
+				t.Errorf("Plex key kept = %v; want %v", ok, tc.wantKey)
+			}
+		})
+	}
+}
+
 func TestSignatureCovers(t *testing.T) {
 	tests := []struct {
 		applied, want string
@@ -1835,6 +1900,13 @@ func TestSignatureCovers(t *testing.T) {
 		{"ja-JP", "ja-JP|alt=ja-JP", false},
 		{"ja-JP|alt=ja-JP", "ja-JP", false},
 		{"ja-JP|alt=ja-JP", "ja-JP|alt2=ja-JP", false},
+		{"ja-JP|alt=ja-JP|alt2=hidden:en-US", "ja-JP|alt=ja-JP|alt2=en-US", true},
+		// Malformed records are due again, as under an exact compare.
+		{"ja-JP|alt=en-US|alt=ja-JP", "ja-JP|alt=ja-JP|alt2=ja-JP", false},
+		{"ja-JP|garbage", "ja-JP|alt=ja-JP", false},
+		{"en-US|=ja-JP", "ja-JP|alt=ja-JP", false},
+		{"ja-JP|alt=hidden:hidden:ja-JP", "ja-JP|alt=ja-JP", false},
+		{"ja-JP|alt2=ja-JP|alt=ja-JP", "ja-JP|alt=ja-JP|alt2=ja-JP", false},
 	}
 	for _, tt := range tests {
 		if got := signatureCovers(tt.applied, tt.want); got != tt.covers {
