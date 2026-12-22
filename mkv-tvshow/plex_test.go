@@ -45,6 +45,7 @@ type fakePlexClient struct {
 	setRatingErr      error
 	contentRating     NZRating
 	contentRatingErr  error
+	contentRatingGets int
 	setLangCalls      []setLangCall
 	setLangErr        error
 	setEpMetaCalls    []setEpMetaCall
@@ -80,6 +81,7 @@ func (f *fakePlexClient) GetEpisodes(ctx context.Context, seasonRatingKey string
 }
 
 func (f *fakePlexClient) GetContentRating(ctx context.Context, _ string) (NZRating, error) {
+	f.contentRatingGets++
 	return f.contentRating, f.contentRatingErr
 }
 
@@ -845,6 +847,71 @@ func newTwoAltClient(primary, alt, alt2 *fakePlexClient) *multiPlexClient {
 	return newMultiPlexClient(primary,
 		namedPlexClient{name: altAccount, client: alt},
 		namedPlexClient{name: alt2Account, client: alt2}).(*multiPlexClient)
+}
+
+// An alt's 404 is recorded as hidden and another alt's other failure is left
+// out for a retry. With the primary already applied, a failed check of the key
+// through the primary leaves the 404 an ordinary, retried failure.
+func TestMultiPlexClient_SetLanguagePending_HiddenAndFailedAlts(t *testing.T) {
+	langs := AudioLangs{Default: "ja"}
+	for _, tc := range []struct {
+		name, applied string
+		primaryCheck  error
+		wantRecord    string
+		wantSuffix    string
+		wantPushed    bool
+		wantErr       error
+	}{
+		{"primary pushed", "", nil, "ja-JP|alt=hidden:ja-JP", "; alt: hidden from account; alt2: plex: HTTP 500", true, nil},
+		{"primary skipped, show live", "ja-JP", nil, "ja-JP|alt=hidden:ja-JP", "; alt: hidden from account; alt2: plex: HTTP 500", false, nil},
+		{"primary skipped, check fails", "ja-JP", errors.New("plex: GET: unexpected status 503"), "ja-JP", "; alt: plex: prefs: plex: show not found (checking the show with the primary account: plex: GET: unexpected status 503); alt2: plex: HTTP 500", false, nil},
+		{"primary skipped, key stale", "ja-JP", errors.New("plex: GET: unexpected status 404 Not Found"), "", "", false, ErrPlexNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alt := &fakePlexClient{setLangErr: fmt.Errorf("plex: prefs: %w", ErrPlexNotFound)}
+			alt2 := &fakePlexClient{setLangErr: errors.New("plex: HTTP 500")}
+			mc := newTwoAltClient(&fakePlexClient{contentRatingErr: tc.primaryCheck}, alt, alt2)
+			record, pushed, err := mc.setLanguagePending(t.Context(), "rk1", langs, tc.applied)
+			if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && err != nil) {
+				t.Fatalf("err = %v; want %v", err, tc.wantErr)
+			}
+			if record != tc.wantRecord || pushed != tc.wantPushed {
+				t.Errorf("record %q, pushed %v; want %q, %v", record, pushed, tc.wantRecord, tc.wantPushed)
+			}
+			if tc.wantErr == nil {
+				if got := mc.altErrSuffix(); got != tc.wantSuffix {
+					t.Errorf("altErrSuffix() = %q; want %q", got, tc.wantSuffix)
+				}
+			}
+		})
+	}
+}
+
+// With the primary already applied, the key is checked through the primary at
+// most once per call, and not at all once an alt has reached it.
+func TestMultiPlexClient_SetLanguagePending_ShowCheckedOnce(t *testing.T) {
+	notFound := fmt.Errorf("plex: prefs: %w", ErrPlexNotFound)
+	for _, tc := range []struct {
+		name       string
+		altErr     error
+		wantGets   int
+		wantRecord string
+	}{
+		{"both alts hidden", notFound, 1, "ja-JP|alt=hidden:ja-JP|alt2=hidden:ja-JP"},
+		{"alt reached the show", nil, 0, "ja-JP|alt=ja-JP|alt2=hidden:ja-JP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary := &fakePlexClient{}
+			mc := newTwoAltClient(primary, &fakePlexClient{setLangErr: tc.altErr}, &fakePlexClient{setLangErr: notFound})
+			record, _, err := mc.setLanguagePending(t.Context(), "rk1", AudioLangs{Default: "ja"}, "ja-JP")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if primary.contentRatingGets != tc.wantGets || record != tc.wantRecord {
+				t.Errorf("primary checks %d, record %q; want %d, %q", primary.contentRatingGets, record, tc.wantGets, tc.wantRecord)
+			}
+		})
+	}
 }
 
 // With everything succeeding, the record equals appliedSignature (region tags

@@ -224,6 +224,12 @@ func (c *RatingCache) SetLanguageApplied(tmdbID, lang string) {
 	}
 }
 
+// ClearLanguageApplied forgets the languages recorded for the show, so every
+// account is set again, e.g. once its Plex key turns out to be stale.
+func (c *RatingCache) ClearLanguageApplied(tmdbID string) {
+	delete(c.data.LanguageApplied, tmdbID)
+}
+
 // GetPlexKey returns the cached Plex ratingKey for the given TMDB show ID.
 func (c *RatingCache) GetPlexKey(tmdbID string) (string, bool) {
 	key, ok := c.data.PlexKeys[tmdbID]

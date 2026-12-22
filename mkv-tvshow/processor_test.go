@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1760,26 +1762,157 @@ func TestRunLanguageOnly_AltFailure_RetriesOnlyThatAlt(t *testing.T) {
 	}
 }
 
-// An alt that can't see the show (not found) is an alt failure: the show's
-// cached Plex key, which belongs to the primary, is kept.
-func TestRunLanguageOnly_AltNotFound_KeepsPlexKey(t *testing.T) {
-	rc := emptyRatingCache(t)
-	rc.SetShowRating("111", RatingM)
-	rc.SetPlexKey("111", "plex-99")
-	rc.SetLanguageApplied("111", "ja-JP")
-	alt := &fakePlexClient{setLangErr: ErrPlexNotFound}
-	plexClient := newMultiPlexClient(&fakePlexClient{showRatingKey: "plex-99"}, namedPlexClient{name: altAccount, client: alt})
-	p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "111"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	out := captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
+// A show hidden from an alt account (Plex answers its prefs PUT with 404, as
+// for a show above a managed user's rating restriction) keeps the primary's
+// cached Plex key, is reported once and recorded as hidden, so later runs
+// leave that account alone until its language changes or
+// --overwrite-language is given.
+func TestRunLanguageOnly_AltHidden_RecordedNotRetried(t *testing.T) {
+	var altPuts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/library/metadata/plex-99" && r.Header.Get("X-Plex-Token") == "token" {
+			// The primary confirms the show once only the alt's language changed.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+			return
+		}
+		if r.Method != http.MethodPut || r.URL.Path != "/library/metadata/plex-99/prefs" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if r.Header.Get("X-Plex-Token") == "alt-token" {
+			altPuts = append(altPuts, r.URL.Query().Get("audioLanguage"))
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
 
+	rc := emptyRatingCache(t)
+	rc.SetShowRating("111", RatingR16)
+	rc.SetPlexKey("111", "plex-99")
+	cache := cacheWith(t, map[string]string{"Show A": "111"})
+	run := func(cfg Config, manual map[string]ManualEntry) string {
+		plexClient := newMultiPlexClient(newHTTPPlexClient(srv.URL, "token"), namedPlexClient{name: altAccount, client: newHTTPPlexClient(srv.URL, "alt-token")})
+		p := NewProcessor(cfg, cache, manual, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
+		return captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
+	}
+
+	out := run(Config{}, nil)
+	if !strings.Contains(out, "alt: hidden from account") {
+		t.Errorf("hidden alt not reported:\n%s", out)
+	}
 	if key, ok := rc.GetPlexKey("111"); !ok || key != "plex-99" {
 		t.Errorf("Plex key = %q, %v; want plex-99 kept", key, ok)
 	}
-	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP" {
-		t.Errorf("recorded %q; want ja-JP, without the alt", got)
+	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP|alt=hidden:ja-JP" {
+		t.Errorf("recorded %q; want ja-JP|alt=hidden:ja-JP", got)
 	}
-	if !strings.Contains(out, "alt: ") {
-		t.Errorf("alt failure not shown:\n%s", out)
+
+	out = run(Config{}, nil)
+	if len(altPuts) != 1 || !strings.Contains(out, "language set earlier") || strings.Contains(out, "alt:") {
+		t.Errorf("second run: %d alt PUTs, output:\n%s\nwant 1 PUT in all and the show skipped quietly", len(altPuts), out)
+	}
+
+	// A new language for the account is tried again.
+	run(Config{}, map[string]ManualEntry{"Show A": {AltLanguage: "en"}})
+	if len(altPuts) != 2 || altPuts[1] != "en-US" {
+		t.Errorf("alt PUTs %v; want a retry with en-US", altPuts)
+	}
+	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP|alt=hidden:en-US" {
+		t.Errorf("recorded %q; want ja-JP|alt=hidden:en-US", got)
+	}
+
+	run(Config{OverwriteLanguage: true}, map[string]ManualEntry{"Show A": {AltLanguage: "en"}})
+	if len(altPuts) != 3 {
+		t.Errorf("--overwrite-language: %d alt PUTs; want 3", len(altPuts))
+	}
+}
+
+// When the primary already has its language, nothing in the call has reached
+// the cached show key, so an alt's 404 is checked against the primary first: a
+// show the primary can see is hidden from the alt, and one it can't means the
+// key is stale, which is cleared rather than recorded as hidden.
+func TestRunLanguageOnly_AltNotFound_PrimarySkipped(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		primaryGET  int
+		wantOut     string
+		wantApplied string
+		wantKey     bool
+	}{
+		{"show live", http.StatusOK, "alt: hidden from account", "ja-JP|alt=hidden:ja-JP", true},
+		{"key stale", http.StatusNotFound, "Plex no longer has show plex-99", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var primaryPuts int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				alt := r.Header.Get("X-Plex-Token") == "alt-token"
+				switch {
+				case r.Method == http.MethodPut && r.URL.Path == "/library/metadata/plex-99/prefs":
+					if alt {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					primaryPuts++
+				case r.Method == http.MethodGet && r.URL.Path == "/library/metadata/plex-99" && !alt:
+					w.WriteHeader(tc.primaryGET)
+					_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"contentRating":"nz/R16"}]}}`))
+				default:
+					t.Errorf("unexpected request %s %s (alt %v)", r.Method, r.URL, alt)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			defer srv.Close()
+
+			rc := emptyRatingCache(t)
+			rc.SetShowRating("111", RatingR16)
+			rc.SetPlexKey("111", "plex-99")
+			rc.SetLanguageApplied("111", "ja-JP") // e.g. PLEX_ALT_TOKEN added since
+			plexClient := newMultiPlexClient(newHTTPPlexClient(srv.URL, "token"), namedPlexClient{name: altAccount, client: newHTTPPlexClient(srv.URL, "alt-token")})
+			p := NewProcessor(Config{}, cacheWith(t, map[string]string{"Show A": "111"}), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
+			out := captureStdout(t, func() { p.RunLanguageOnly(t.Context()) })
+
+			if !strings.Contains(out, tc.wantOut) {
+				t.Errorf("output missing %q:\n%s", tc.wantOut, out)
+			}
+			if primaryPuts != 0 {
+				t.Errorf("primary PUTs = %d; want 0 (its language was already applied)", primaryPuts)
+			}
+			if got, _ := rc.GetLanguageApplied("111"); got != tc.wantApplied {
+				t.Errorf("recorded %q; want %q", got, tc.wantApplied)
+			}
+			if _, ok := rc.GetPlexKey("111"); ok != tc.wantKey {
+				t.Errorf("Plex key kept = %v; want %v", ok, tc.wantKey)
+			}
+		})
+	}
+}
+
+func TestSignatureCovers(t *testing.T) {
+	tests := []struct {
+		applied, want string
+		covers        bool
+	}{
+		{"ja-JP|alt=ja-JP", "ja-JP|alt=ja-JP", true},
+		{"ja-JP|alt=hidden:ja-JP", "ja-JP|alt=ja-JP", true},
+		{"ja-JP|alt=hidden:ja-JP", "ja-JP|alt=en-US", false},
+		{"hidden:ja-JP", "ja-JP", false}, // only alts are recorded hidden
+		{"ja-JP", "ja-JP|alt=ja-JP", false},
+		{"ja-JP|alt=ja-JP", "ja-JP", false},
+		{"ja-JP|alt=ja-JP", "ja-JP|alt2=ja-JP", false},
+		{"ja-JP|alt=ja-JP|alt2=hidden:en-US", "ja-JP|alt=ja-JP|alt2=en-US", true},
+		{"ja-JP|alt=a|b", "ja-JP|alt=a|b", true}, // a manual language holding "|"
+		// Malformed records are due again, as under an exact compare.
+		{"ja-JP|alt=en-US|alt=ja-JP", "ja-JP|alt=ja-JP|alt2=ja-JP", false},
+		{"ja-JP|garbage", "ja-JP|alt=ja-JP", false},
+		{"en-US|=ja-JP", "ja-JP|alt=ja-JP", false},
+		{"ja-JP|alt=hidden:hidden:ja-JP", "ja-JP|alt=ja-JP", false},
+		{"ja-JP|alt2=ja-JP|alt=ja-JP", "ja-JP|alt=ja-JP|alt2=ja-JP", false},
+	}
+	for _, tt := range tests {
+		if got := signatureCovers(tt.applied, tt.want); got != tt.covers {
+			t.Errorf("signatureCovers(%q, %q) = %v; want %v", tt.applied, tt.want, got, tt.covers)
+		}
 	}
 }
 
@@ -1981,6 +2114,52 @@ func TestApplyPlexRatings_AudioLanguage_AltAccounts(t *testing.T) {
 	}
 	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP|alt=ja-JP" {
 		t.Errorf("recorded %q; want ja-JP|alt=ja-JP", got)
+	}
+}
+
+// On a normal run, an alt the show is hidden from is reported once with the
+// result and then left alone.
+func TestApplyPlexRatings_AudioLanguage_AltHidden(t *testing.T) {
+	rc := emptyRatingCache(t)
+	rc.SetLanguageApplied("111", "ja-JP") // PLEX_ALT_TOKEN added since
+	run := func() (string, *fakePlexClient, *fakePlexClient) {
+		primary, alt := &fakePlexClient{showRatingKey: "plex-99"}, &fakePlexClient{setLangErr: ErrPlexNotFound}
+		plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
+		p := NewProcessor(Config{}, emptyCache(t), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
+		out := captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
+		return out, primary, alt
+	}
+
+	out, primary, _ := run()
+	if !strings.Contains(out, `set to "ja-JP|alt=ja-JP"; alt: hidden from account`) || len(primary.setLangCalls) != 0 {
+		t.Errorf("first run: %d primary calls; want 0 and the hidden alt reported:\n%s", len(primary.setLangCalls), out)
+	}
+	if got, _ := rc.GetLanguageApplied("111"); got != "ja-JP|alt=hidden:ja-JP" {
+		t.Errorf("recorded %q; want ja-JP|alt=hidden:ja-JP", got)
+	}
+	out, _, alt := run()
+	if strings.Contains(out, "audio language") || len(alt.setLangCalls) != 0 {
+		t.Errorf("second run: %d alt calls; want 0 and nothing logged:\n%s", len(alt.setLangCalls), out)
+	}
+}
+
+// On a normal run the key was just looked up, so a 404 setting the language
+// clears the key but keeps the record: the next run doesn't set every account
+// again over choices made in Plex.
+func TestApplyPlexRatings_AudioLanguage_NotFoundKeepsRecord(t *testing.T) {
+	rc := emptyRatingCache(t)
+	rc.SetPlexKey("111", "plex-99")
+	rc.SetLanguageApplied("111", "en-US|alt=en-US")
+	primary := &fakePlexClient{showRatingKey: "plex-99", setLangErr: ErrPlexNotFound}
+	plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: &fakePlexClient{}})
+	p := NewProcessor(Config{}, emptyCache(t), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
+	captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
+
+	if _, ok := rc.GetPlexKey("111"); ok {
+		t.Error("Plex key kept; want it cleared")
+	}
+	if got, _ := rc.GetLanguageApplied("111"); got != "en-US|alt=en-US" {
+		t.Errorf("recorded %q; want en-US|alt=en-US kept", got)
 	}
 }
 

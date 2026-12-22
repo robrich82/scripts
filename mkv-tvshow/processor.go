@@ -1295,7 +1295,8 @@ func (p *Processor) applyPlexAudioLanguage(ctx context.Context, showKey, tmdbID,
 	set, altSuffix, err := p.setAudioLanguage(ctx, showKey, tmdbID, langs, applied)
 	switch {
 	case errors.Is(err, ErrPlexNotFound):
-		// The show key is stale and was cleared; the next run looks it up again.
+		// Plex lost the key just looked up: it is cleared and the record
+		// kept, so the next run looks it up again and retries.
 	case err != nil:
 		fmt.Printf("  [!] Plex: set audio language for %q: %v\n", showName, err)
 		return false
@@ -1327,17 +1328,18 @@ func (p *Processor) languageDue(tmdbID string, langs AudioLangs) (applied string
 		return "", true
 	}
 	applied, ok := p.ratingCache.GetLanguageApplied(tmdbID)
-	return applied, !ok || applied != appliedLangSignature(p.plex, langs)
+	return applied, !ok || !signatureCovers(applied, appliedLangSignature(p.plex, langs))
 }
 
 // setAudioLanguage sets langs on the Plex show showKey and records them. With
 // alt accounts, only those applied doesn't cover yet are set, so a retry
 // leaves the others (and any choice made in Plex) alone; a failed alt is
 // reported in altSuffix and left out of the record, so the next run retries it
-// alone. set is the signature langs give every account, failed alts included,
-// or "" when no account was pushed to: only removed alt accounts differed, or
-// every alt that needed it failed. A show key Plex no longer has is cleared,
-// and err is ErrPlexNotFound.
+// alone; one the show is hidden from is reported and recorded as hidden. set is
+// the signature langs give every account, failed and hidden alts included, or
+// "" when no account was pushed to: only removed alt accounts differed, or
+// every alt that needed it failed or was hidden. A show key Plex no longer has
+// is cleared, and err is ErrPlexNotFound.
 func (p *Processor) setAudioLanguage(ctx context.Context, showKey, tmdbID string, langs AudioLangs, applied string) (set, altSuffix string, err error) {
 	sig := appliedLangSignature(p.plex, langs)
 	record := sig
