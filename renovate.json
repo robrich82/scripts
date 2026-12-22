@@ -30,10 +30,16 @@
       "minimumReleaseAge": "1 day"
     },
     {
-      "description": "Renovate and pnpm release often; bump the validator and its pnpm weekly.",
-      "matchManagers": ["npm"],
-      "matchDepNames": ["renovate", "pnpm"],
+      "description": "One weekly PR for the validator's renovate, Node and pnpm: renovate releases most days, and a release that raises its Node floor (engineStrict) needs the Node bump in the same PR. Lock file maintenance stays in its own PR.",
+      "matchFileNames": [".github/renovate-validator/**"],
+      "matchUpdateTypes": ["major", "minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "renovate-config-validator",
       "schedule": ["before 6am on monday"]
+    },
+    {
+      "description": "Keep a major in that same PR, since its Node bump may be a minor.",
+      "matchFileNames": [".github/renovate-validator/**"],
+      "separateMajorMinor": false
     },
     {
       "description": "mise names Go tools by package path; the Go proxy only knows the module, and without it there's no release time for minimumReleaseAge.",

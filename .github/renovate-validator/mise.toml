@@ -1,0 +1,5 @@
+# Node and pnpm for CI's renovate-config job. mise merges in the root mise.toml too, so the job
+# installs only these two (install_args).
+[tools]
+node = "26.15.1"
+pnpm = "12.30.1"

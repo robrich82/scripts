@@ -163,13 +163,14 @@ jobs:
       - name: Parse renovate.json as strict JSON
         run: jq empty renovate.json
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Node and pnpm from .github/renovate-validator/mise.toml, checked against mise.lock. Only
+      # those two: that directory's config merges in the root's Go tools.
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          package_json_file: .github/renovate-validator/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
+          version: 2026.12.12
+          cache: false # a restored tool cache isn't checked against mise.lock
+          working_directory: .github/renovate-validator
+          install_args: node pnpm
 
       - name: Install the validator from its lockfile
         working-directory: .github/renovate-validator
