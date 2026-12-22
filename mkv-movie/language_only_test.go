@@ -685,3 +685,70 @@ func TestHTTPPlexMovieClient_RefreshLibraries_SectionsError(t *testing.T) {
 		t.Errorf("err %v; want the section list error", err)
 	}
 }
+
+// Integration: an alt account the movie is hidden from gets 404 from the real
+// client. It is reported once and recorded as hidden, a later run skips the
+// movie, and a language change for that account, or --overwrite-streams,
+// tries it again.
+func TestLanguageOnly_AltHidden_RecordedNotRetried(t *testing.T) {
+	var mu sync.Mutex
+	altGets := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		alt := r.Header.Get("X-Plex-Token") == "alttok"
+		switch {
+		case alt && r.URL.Path == "/library/metadata/77":
+			mu.Lock()
+			altGets++
+			mu.Unlock()
+			http.NotFound(w, r)
+		case alt:
+			t.Errorf("alt token reached %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		case r.Method == http.MethodPut:
+		case r.URL.Path == "/library/sections":
+			fmt.Fprint(w, plexMovieSectionsJSON("2", "movie"))
+		case strings.HasPrefix(r.URL.Path, "/library/sections/2/"):
+			fmt.Fprint(w, plexAllMoviesJSON("77", "tmdb://129"))
+		case r.URL.Path == "/library/metadata/77":
+			fmt.Fprint(w, streamsMetaJSON("ja-JP", false, false))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	newPlex := func() PlexMovieClient {
+		return newMultiPlexMovieClient(newHTTPPlexMovieClient(srv.URL, "tok"),
+			namedPlexMovieClient{name: altAccount, client: newHTTPPlexMovieClient(srv.URL, "alttok")})
+	}
+	cache := languageCache(t, map[string]string{"Spirited Away (2001).mkv": "129"})
+	tmdb := &moviesTMDB{details: map[string]MovieDetails{"129": spiritedDetails}}
+
+	stats, out := languageOnlyRun(t, tmdb, newPlex(), cache, nil, false)
+	if stats.Updated != 1 || !strings.Contains(out, "[UPDATED] Spirited Away (2001) (lang: ja|alt=ja; alt: hidden from account)") {
+		t.Errorf("first run: stats %+v:\n%s", stats, out)
+	}
+	cache = reloaded(t, cache)
+	if got, _ := cache.GetStreamsApplied("129"); got != "ja|alt=hidden:ja" {
+		t.Fatalf("recorded %q; want ja|alt=hidden:ja", got)
+	}
+
+	stats, out = languageOnlyRun(t, tmdb, newPlex(), cache, nil, false)
+	if stats.Skipped != 1 || altGets != 1 || !strings.Contains(out, "(streams set earlier)") {
+		t.Errorf("second run: alt GETs %d, stats %+v:\n%s", altGets, stats, out)
+	}
+
+	manual := map[string]MovieManualEntry{"Spirited Away (2001)": {AltLanguage: "en"}}
+	stats, out = languageOnlyRun(t, tmdb, newPlex(), cache, manual, false)
+	if stats.Skipped != 1 || altGets != 2 || !strings.Contains(out, "(lang: unchanged; alt: hidden from account)") {
+		t.Errorf("alt language change: alt GETs %d, stats %+v:\n%s", altGets, stats, out)
+	}
+	if got, _ := reloaded(t, cache).GetStreamsApplied("129"); got != "ja|alt=hidden:en" {
+		t.Errorf("recorded %q; want ja|alt=hidden:en", got)
+	}
+
+	_, out = languageOnlyRun(t, tmdb, newPlex(), cache, nil, true)
+	if altGets != 3 || !strings.Contains(out, "alt: hidden from account") {
+		t.Errorf("--overwrite-streams: alt GETs %d:\n%s", altGets, out)
+	}
+}

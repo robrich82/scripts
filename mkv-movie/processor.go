@@ -564,13 +564,13 @@ func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, time
 
 // streamsDue reports whether the movie's streams need setting: Plex is
 // configured, langs names a primary language, and overwrite is set or the
-// cached record isn't appliedLangSignature's.
+// cached record doesn't cover appliedLangSignature's (signatureCovers).
 func streamsDue(plex PlexMovieClient, cache *MovieRatingCache, tmdbID string, langs AudioLangs, overwrite bool) bool {
 	if plex == nil || langs.Default == "" {
 		return false
 	}
 	applied, ok := cache.GetStreamsApplied(tmdbID)
-	return !ok || applied != appliedLangSignature(plex, langs) || overwrite
+	return !ok || !signatureCovers(applied, appliedLangSignature(plex, langs)) || overwrite
 }
 
 // pushPlexStreams sets the movie's streams (rating key rk) on each account the

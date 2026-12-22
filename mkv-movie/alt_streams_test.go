@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -275,6 +276,87 @@ func TestLangNote(t *testing.T) {
 	} {
 		if got := langNote(tc.langSet, tc.suffix); got != tc.want {
 			t.Errorf("langNote(%q, %q) = %q; want %q", tc.langSet, tc.suffix, got, tc.want)
+		}
+	}
+}
+
+// hiddenAlt is an alt account the movie is hidden from: Plex answers 404, as
+// for a movie above a managed user's rating restriction.
+func hiddenAlt() *fakeMultiPlexMovieClient {
+	return &fakeMultiPlexMovieClient{setStreamsErr: fmt.Errorf("plex: get streams 10: %w",
+		&plexStatusError{method: "GET", path: "/library/metadata/10", status: "404 Not Found", code: 404})}
+}
+
+// An alt the movie is hidden from is reported once and recorded as hidden, so
+// later runs leave it alone; a language change for it tries it again.
+func TestProcessFile_AltHidden_RecordedNotRetried(t *testing.T) {
+	f := newAltFixture(t)
+	alt := hiddenAlt()
+	_, out := f.run(&fakeApplier{}, false, alt)
+	if !strings.Contains(out, "(lang: unchanged; alt: hidden from account)") {
+		t.Errorf("hidden alt not reported:\n%s", out)
+	}
+	if got := f.recorded(); got != "en|alt=hidden:en" {
+		t.Fatalf("recorded %q; want en|alt=hidden:en", got)
+	}
+
+	_, out = f.run(&fakeApplier{}, false, alt)
+	if alt.setStreamsCalls != 1 || strings.Contains(out, "hidden from account") {
+		t.Errorf("second run: alt calls %d, want 1 (not retried):\n%s", alt.setStreamsCalls, out)
+	}
+
+	_, out = f.run(&fakeApplier{}, true, alt)
+	if alt.setStreamsCalls != 2 || !strings.Contains(out, "alt: hidden from account") {
+		t.Errorf("--overwrite-streams: alt calls %d, want 2:\n%s", alt.setStreamsCalls, out)
+	}
+}
+
+// Only a 404 from the metadata read means hidden: any other alt failure is
+// left out of the record and retried, as before.
+func TestMultiPlexMovieClient_SetStreamsPending_HiddenOnlyOn404(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantRecord string
+		wantSuffix string
+	}{
+		{"404", hiddenAlt().setStreamsErr, "ja|alt=hidden:ja", "; alt: hidden from account"},
+		{"503", &plexStatusError{method: "GET", path: "/library/metadata/10", status: "503 Service Unavailable", code: 503}, "ja", "; alt: plex: GET /library/metadata/10: unexpected status 503 Service Unavailable"},
+		{"stream PUT 404", errors.New("plex: set audio stream: status 404: nope"), "ja", "; alt: not in library"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mc := newMultiPlexMovieClient(&fakeMultiPlexMovieClient{},
+				namedPlexMovieClient{name: altAccount, client: &fakeMultiPlexMovieClient{setStreamsErr: tc.err}}).(*multiPlexMovieClient)
+			_, _, record, err := mc.setStreamsPending("10", AudioLangs{Default: "ja"}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if record != tc.wantRecord || mc.altErrSuffix() != tc.wantSuffix {
+				t.Errorf("record %q suffix %q; want %q, %q", record, mc.altErrSuffix(), tc.wantRecord, tc.wantSuffix)
+			}
+		})
+	}
+}
+
+func TestSignatureCovers(t *testing.T) {
+	for _, tc := range []struct {
+		applied, want string
+		covers        bool
+	}{
+		{"ja|alt=ja", "ja|alt=ja", true},
+		{"ja|alt=hidden:ja", "ja|alt=ja", true},
+		{"ja|alt=hidden:ja", "ja|alt=en", false},
+		{"ja|alt=hidden:ja|alt2=en", "ja|alt=ja|alt2=en", true},
+		{"hidden:ja", "ja", false}, // the primary is never hidden
+		{"ja", "ja|alt=ja", false},
+		{"ja|alt=ja", "ja", false},
+		{"ja|alt2=hidden:ja", "ja|alt=ja", false},
+		{"ja|altja", "ja|alt=ja", false},
+		{"en|x", "en|x", true}, // a manual language holding "|"
+		{"", "ja", false},
+	} {
+		if got := signatureCovers(tc.applied, tc.want); got != tc.covers {
+			t.Errorf("signatureCovers(%q, %q) = %v; want %v", tc.applied, tc.want, got, tc.covers)
 		}
 	}
 }
