@@ -576,9 +576,10 @@ func streamsDue(plex PlexMovieClient, cache *MovieRatingCache, tmdbID string, la
 // pushPlexStreams sets the movie's streams (rating key rk) on each account the
 // cached record doesn't cover (all, with overwrite) and records those that
 // succeeded. langSet is the signature when any account changed. altSuffix names
-// failed alts: a warning, retried alone next run. ok is false, with nothing
-// recorded, when the primary failed; stem is the manual_data.json entry the
-// hint names when the file has no audio track in the language.
+// failed alts: a warning, retried alone next run, except an alt the movie is
+// hidden from, which is recorded. ok is false, with nothing recorded, when the
+// primary failed or Plex no longer has rk; stem is the manual_data.json entry
+// the hint names when the file has no audio track in the language.
 func pushPlexStreams(plex PlexMovieClient, cache *MovieRatingCache, rk, tmdbID, stem string, langs AudioLangs, overwrite bool) (langSet, altSuffix string, ok bool) {
 	langSig := appliedLangSignature(plex, langs)
 	applied, _ := cache.GetStreamsApplied(tmdbID)

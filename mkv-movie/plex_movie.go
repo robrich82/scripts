@@ -689,21 +689,25 @@ func (m *multiPlexMovieClient) SetMovieStreams(ratingKey string, langs AudioLang
 // for the accounts whose language in applied (a cached signature, or "") isn't
 // the one langs gives them, so an account that already has its selection —
 // possibly changed by hand in Plex since — is left alone. The primary goes
-// first; only its failure is returned, and then nothing is recorded. Alt
+// first; only its failure is returned, and then nothing is recorded (likewise
+// when Plex no longer has ratingKey). Alt
 // failures are kept for altErrSuffix. record is the signature to cache: applied
 // plus each account that succeeded, without a failed alt, so the next run
 // retries that alt alone. An alt the movie is hidden from (Plex answers 404,
 // as above a managed user's rating restriction) is recorded as
-// "hidden:<lang>", so it isn't retried until its language changes. The flags
-// report a change on any account.
+// "hidden:<lang>", so it isn't retried until its language changes; when no
+// account has reached the movie in this call, the primary is asked first
+// whether Plex still has it. The flags report a change on any account.
 func (m *multiPlexMovieClient) setStreamsPending(ratingKey string, langs AudioLangs, applied string) (audioSet, subtitleSet bool, record string, err error) {
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
+	movieSeen := false // whether an account reached ratingKey in this call
 	if lang, ok := done[""]; !ok || lang != langs.Default {
 		if audioSet, subtitleSet, err = m.primary.SetMovieStreams(ratingKey, langs); err != nil {
 			return false, false, "", err
 		}
 		done[""] = langs.Default
+		movieSeen = true
 	}
 	for i, a := range m.alts {
 		lang := langs.forAccount(a.name)
@@ -712,9 +716,24 @@ func (m *multiPlexMovieClient) setStreamsPending(ratingKey string, langs AudioLa
 		}
 		altAudio, altSubtitle, altErr := a.client.SetMovieStreams(ratingKey, AudioLangs{Default: lang})
 		m.altErrs[i] = altErr
-		if isPlexNotFound(altErr) {
-			// ratingKey came from the primary's library listing this run, so
-			// the movie exists: this account can't see it.
+		if isPlexNotFound(altErr) && !movieSeen {
+			// The listing ratingKey came from is as old as the run, and a scan
+			// since may have replaced the movie: ask the primary.
+			_, cerr := m.primary.GetContentRating(ratingKey)
+			switch {
+			case cerr == nil:
+				movieSeen = true
+			case isPlexNotFound(cerr):
+				return false, false, "", fmt.Errorf("plex: movie %s is gone (a rescan may have replaced it): %w", ratingKey, cerr)
+			default:
+				// Not "status 404", so the summary shows why it is unknown.
+				altErr = fmt.Errorf("404, and checking the movie with the primary account failed: %w", cerr)
+				m.altErrs[i] = altErr
+			}
+		}
+		if isPlexNotFound(altErr) && movieSeen {
+			// Another account reached the movie, or the primary can see it,
+			// so this account can't.
 			m.altErrs[i] = errHiddenFromAccount
 			done[a.name] = hiddenTagPrefix + lang
 			continue
@@ -724,6 +743,7 @@ func (m *multiPlexMovieClient) setStreamsPending(ratingKey string, langs AudioLa
 			continue
 		}
 		done[a.name] = lang
+		movieSeen = true
 		audioSet = audioSet || altAudio
 		subtitleSet = subtitleSet || altSubtitle
 	}

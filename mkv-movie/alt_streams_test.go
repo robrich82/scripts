@@ -360,3 +360,68 @@ func TestSignatureCovers(t *testing.T) {
 		}
 	}
 }
+
+// A 404 for an alt is only "hidden" once some account has reached the movie in
+// this call. With the primary skipped (already applied), the primary is asked
+// once: a live movie records the alt hidden, a primary 404 fails the call with
+// nothing recorded, and a failed check leaves an ordinary, retried failure.
+func TestMultiPlexMovieClient_SetStreamsPending_PrimaryCheckedWhenSkipped(t *testing.T) {
+	notFound := &plexStatusError{method: "GET", path: "/library/metadata/10", status: "404 Not Found", code: 404}
+	for _, tc := range []struct {
+		name       string
+		applied    string
+		checkErr   error
+		wantChecks int
+		wantErr    bool
+		wantRecord string
+		wantSuffix string
+	}{
+		{"primary pushed", "", nil, 0, false, "ja|alt=hidden:ja", "; alt: hidden from account"},
+		{"skipped, movie live", "ja", nil, 1, false, "ja|alt=hidden:ja", "; alt: hidden from account"},
+		{"skipped, movie gone", "ja", fmt.Errorf("plex: get metadata 10: %w", notFound), 1, true, "", ""},
+		{
+			"skipped, check fails", "ja", &plexStatusError{method: "GET", path: "/library/metadata/10", status: "503 Service Unavailable", code: 503}, 1, false, "ja",
+			"; alt: 404, and checking the movie with the primary account failed: plex: GET /library/metadata/10: unexpected status 503 Service Unavailable",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary := &fakeMultiPlexMovieClient{contentRatingErr: tc.checkErr}
+			mc := newMultiPlexMovieClient(primary, namedPlexMovieClient{name: altAccount, client: hiddenAlt()}).(*multiPlexMovieClient)
+			_, _, record, err := mc.setStreamsPending("10", AudioLangs{Default: "ja"}, tc.applied)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v; want error %v", err, tc.wantErr)
+			}
+			if primary.contentRatingGets != tc.wantChecks {
+				t.Errorf("primary checks %d; want %d", primary.contentRatingGets, tc.wantChecks)
+			}
+			if record != tc.wantRecord || (!tc.wantErr && mc.altErrSuffix() != tc.wantSuffix) {
+				t.Errorf("record %q suffix %q; want %q, %q", record, mc.altErrSuffix(), tc.wantRecord, tc.wantSuffix)
+			}
+		})
+	}
+}
+
+// Two hidden alts with the primary skipped: the primary is asked once. An alt
+// already recorded hidden is left alone when another account makes the movie
+// due (here a new alt2 token).
+func TestMultiPlexMovieClient_SetStreamsPending_HiddenAltsSkippedAndCheckedOnce(t *testing.T) {
+	primary := &fakeMultiPlexMovieClient{}
+	alt, alt2 := hiddenAlt(), hiddenAlt()
+	mc := newMultiPlexMovieClient(primary,
+		namedPlexMovieClient{name: altAccount, client: alt},
+		namedPlexMovieClient{name: alt2Account, client: alt2}).(*multiPlexMovieClient)
+	_, _, record, err := mc.setStreamsPending("10", AudioLangs{Default: "ja"}, "ja")
+	if err != nil || record != "ja|alt=hidden:ja|alt2=hidden:ja" || primary.contentRatingGets != 1 {
+		t.Errorf("record %q err %v checks %d; want both hidden, one check", record, err, primary.contentRatingGets)
+	}
+
+	okAlt2 := &fakeMultiPlexMovieClient{}
+	alt.setStreamsCalls = 0
+	mc = newMultiPlexMovieClient(primary,
+		namedPlexMovieClient{name: altAccount, client: alt},
+		namedPlexMovieClient{name: alt2Account, client: okAlt2}).(*multiPlexMovieClient)
+	_, _, record, err = mc.setStreamsPending("10", AudioLangs{Default: "ja"}, "ja|alt=hidden:ja")
+	if err != nil || alt.setStreamsCalls != 0 || okAlt2.setStreamsCalls != 1 || record != "ja|alt=hidden:ja|alt2=ja" {
+		t.Errorf("new alt2: err %v, hidden alt calls %d, alt2 calls %d, record %q", err, alt.setStreamsCalls, okAlt2.setStreamsCalls, record)
+	}
+}

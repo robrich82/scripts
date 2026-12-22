@@ -398,6 +398,8 @@ type fakeMultiPlexMovieClient struct {
 	setStreamsCalls     int
 	setStreamsErr       error
 	unchanged           bool // SetMovieStreams reports no change
+	contentRatingErr    error
+	contentRatingGets   int
 }
 
 func (f *fakeMultiPlexMovieClient) FindMovieByTMDBID(_ string) (string, error) {
@@ -409,7 +411,8 @@ func (f *fakeMultiPlexMovieClient) FindMovieByTitle(_, _ string) (string, error)
 }
 
 func (f *fakeMultiPlexMovieClient) GetContentRating(_ string) (NZRating, error) {
-	return RatingNone, nil
+	f.contentRatingGets++
+	return RatingNone, f.contentRatingErr
 }
 func (f *fakeMultiPlexMovieClient) SetContentRating(_ string, _ NZRating) error { return nil }
 func (f *fakeMultiPlexMovieClient) RefreshLibraries() error                     { return nil }
