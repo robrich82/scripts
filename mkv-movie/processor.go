@@ -564,21 +564,22 @@ func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, time
 
 // streamsDue reports whether the movie's streams need setting: Plex is
 // configured, langs names a primary language, and overwrite is set or the
-// cached record isn't appliedLangSignature's.
+// cached record doesn't cover appliedLangSignature's (signatureCovers).
 func streamsDue(plex PlexMovieClient, cache *MovieRatingCache, tmdbID string, langs AudioLangs, overwrite bool) bool {
 	if plex == nil || langs.Default == "" {
 		return false
 	}
 	applied, ok := cache.GetStreamsApplied(tmdbID)
-	return !ok || applied != appliedLangSignature(plex, langs) || overwrite
+	return !ok || !signatureCovers(applied, appliedLangSignature(plex, langs)) || overwrite
 }
 
 // pushPlexStreams sets the movie's streams (rating key rk) on each account the
 // cached record doesn't cover (all, with overwrite) and records those that
 // succeeded. langSet is the signature when any account changed. altSuffix names
-// failed alts: a warning, retried alone next run. ok is false, with nothing
-// recorded, when the primary failed; stem is the manual_data.json entry the
-// hint names when the file has no audio track in the language.
+// failed alts: a warning, retried alone next run, except an alt the movie is
+// hidden from, which is recorded. ok is false, with nothing recorded, when the
+// primary failed or Plex no longer has rk; stem is the manual_data.json entry
+// the hint names when the file has no audio track in the language.
 func pushPlexStreams(plex PlexMovieClient, cache *MovieRatingCache, rk, tmdbID, stem string, langs AudioLangs, overwrite bool) (langSet, altSuffix string, ok bool) {
 	langSig := appliedLangSignature(plex, langs)
 	applied, _ := cache.GetStreamsApplied(tmdbID)

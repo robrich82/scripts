@@ -150,9 +150,26 @@ func (c *httpPlexMovieClient) plexRequest(method, path string) (*http.Response, 
 	// decoded into a zero-value struct that looks like an empty success.
 	if resp.StatusCode/100 != 2 {
 		resp.Body.Close()
-		return nil, fmt.Errorf("plex: %s %s: unexpected status %s", method, path, resp.Status)
+		return nil, &plexStatusError{method: method, path: path, status: resp.Status, code: resp.StatusCode}
 	}
 	return resp, nil
+}
+
+// plexStatusError is plexRequest's error for a non-2xx response.
+type plexStatusError struct {
+	method, path, status string
+	code                 int
+}
+
+func (e *plexStatusError) Error() string {
+	return fmt.Sprintf("plex: %s %s: unexpected status %s", e.method, e.path, e.status)
+}
+
+// isPlexNotFound reports whether err is plexRequest's 404: a key the token's
+// account can't see.
+func isPlexNotFound(err error) bool {
+	var se *plexStatusError
+	return errors.As(err, &se) && se.code == http.StatusNotFound
 }
 
 // FindMovieByTMDBID implements PlexMovieClient.
@@ -611,7 +628,7 @@ type multiPlexMovieClient struct {
 }
 
 // altErrSuffix formats the errors from the most recent SetMovieStreams call for
-// display, e.g. "; alt: not in library". Returns "" when every alt account
+// display, e.g. "; alt: hidden from account". Returns "" when every alt account
 // succeeded.
 func (m *multiPlexMovieClient) altErrSuffix() string {
 	var parts []string
@@ -672,35 +689,96 @@ func (m *multiPlexMovieClient) SetMovieStreams(ratingKey string, langs AudioLang
 // for the accounts whose language in applied (a cached signature, or "") isn't
 // the one langs gives them, so an account that already has its selection —
 // possibly changed by hand in Plex since — is left alone. The primary goes
-// first; only its failure is returned, and then nothing is recorded. Alt
+// first; only its failure is returned, and then nothing is recorded (likewise
+// when Plex no longer has ratingKey). Alt
 // failures are kept for altErrSuffix. record is the signature to cache: applied
 // plus each account that succeeded, without a failed alt, so the next run
-// retries that alt alone. The flags report a change on any account.
+// retries that alt alone. An alt the movie is hidden from (Plex answers 404,
+// as above a managed user's rating restriction) is recorded as
+// "hidden:<lang>", so it isn't retried until its language changes; when no
+// account has reached the movie in this call, the primary is asked first
+// whether Plex still has it. The flags report a change on any account.
 func (m *multiPlexMovieClient) setStreamsPending(ratingKey string, langs AudioLangs, applied string) (audioSet, subtitleSet bool, record string, err error) {
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
+	movieSeen := false // whether an account reached ratingKey in this call
 	if lang, ok := done[""]; !ok || lang != langs.Default {
 		if audioSet, subtitleSet, err = m.primary.SetMovieStreams(ratingKey, langs); err != nil {
 			return false, false, "", err
 		}
 		done[""] = langs.Default
+		movieSeen = true
 	}
 	for i, a := range m.alts {
 		lang := langs.forAccount(a.name)
-		if got, ok := done[a.name]; ok && got == lang {
+		if got, ok := done[a.name]; ok && tagCovers(got, lang) {
 			continue
 		}
 		altAudio, altSubtitle, altErr := a.client.SetMovieStreams(ratingKey, AudioLangs{Default: lang})
 		m.altErrs[i] = altErr
+		if isPlexNotFound(altErr) && !movieSeen {
+			// The listing ratingKey came from is as old as the run, and a scan
+			// since may have replaced the movie: ask the primary.
+			_, cerr := m.primary.GetContentRating(ratingKey)
+			switch {
+			case cerr == nil:
+				movieSeen = true
+			case isPlexNotFound(cerr):
+				return false, false, "", fmt.Errorf("plex: movie %s is gone (a rescan may have replaced it): %w", ratingKey, cerr)
+			default:
+				// Not "status 404", so the summary shows why it is unknown.
+				altErr = fmt.Errorf("404, and checking the movie with the primary account failed: %w", cerr)
+				m.altErrs[i] = altErr
+			}
+		}
+		if isPlexNotFound(altErr) && movieSeen {
+			// Another account reached the movie, or the primary can see it,
+			// so this account can't.
+			m.altErrs[i] = errHiddenFromAccount
+			done[a.name] = hiddenTagPrefix + lang
+			continue
+		}
 		if altErr != nil {
 			delete(done, a.name)
 			continue
 		}
 		done[a.name] = lang
+		movieSeen = true
 		audioSet = audioSet || altAudio
 		subtitleSet = subtitleSet || altSubtitle
 	}
 	return audioSet, subtitleSet, m.formatSignature(done), nil
+}
+
+// hiddenTagPrefix marks a signature entry for an alt account the movie is
+// hidden from: "alt=hidden:ja" counts as applied for "alt=ja".
+const hiddenTagPrefix = "hidden:"
+
+// errHiddenFromAccount replaces an alt's 404 in altErrs.
+var errHiddenFromAccount = errors.New("hidden from account")
+
+// tagCovers reports whether a recorded alt language got satisfies want.
+func tagCovers(got, want string) bool { return got == want || got == hiddenTagPrefix+want }
+
+// signatureCovers reports whether the cached signature applied satisfies want
+// (appliedSignature's form): the same accounts in order, the same primary
+// language, and each alt's language either applied or recorded as hidden.
+func signatureCovers(applied, want string) bool {
+	if applied == want {
+		return true // also when a manual language holds "|"
+	}
+	a, w := strings.Split(applied, "|"), strings.Split(want, "|")
+	if len(a) != len(w) || a[0] != w[0] {
+		return false
+	}
+	for i := 1; i < len(w); i++ {
+		gotName, got, ok := strings.Cut(a[i], "=")
+		wantName, tag, _ := strings.Cut(w[i], "=")
+		if !ok || gotName != wantName || !tagCovers(got, tag) {
+			return false
+		}
+	}
+	return true
 }
 
 // formatSignature writes an account → language map in appliedSignature's form,
