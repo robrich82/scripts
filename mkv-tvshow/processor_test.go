@@ -166,7 +166,7 @@ func TestResolveShowID_AlreadyInCache_PromptNo(t *testing.T) {
 }
 
 func TestResolveShowID_AlreadyInCache_TypoDefaultsToSkip(t *testing.T) {
-	// Anything other than "y" should skip, not process.
+	// Anything other than "y" or "yes" should skip, not process.
 	cache := cacheWith(t, map[string]string{"Show D": "444"})
 	p := newTestProcessor(t, "", Config{}, cache,
 		&fakeTMDB{}, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{"nn"}})
@@ -2499,3 +2499,17 @@ func wroteMKV(wrote bool, _ []string) bool { return wrote }
 
 // tagOnlyOK is a tag-only update's ok result, for tests that only check it.
 func tagOnlyOK(_ []string, ok bool) bool { return ok }
+
+// An entry cached under the bare folder name asks the same question.
+func TestResolveShowID_LegacyCacheKey_Answers(t *testing.T) {
+	for ans, want := range map[string]string{"y": "222", "yes": "222", "YES": "222", "no": "SKIP"} {
+		t.Run(ans, func(t *testing.T) {
+			cache := cacheWith(t, map[string]string{"Show B": "222"})
+			p := newTestProcessor(t, t.TempDir(), Config{}, cache,
+				&fakeTMDB{}, &fakeMKVRunner{}, &scriptedPrompter{answers: []string{ans}})
+			if id := p.resolveShowID(t.Context(), "Show B"); id != want {
+				t.Errorf("got %q, want %q", id, want)
+			}
+		})
+	}
+}

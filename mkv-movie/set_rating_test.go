@@ -117,6 +117,7 @@ func TestRunSetRating_Confirm(t *testing.T) {
 			base := t.TempDir()
 			t.Setenv("APPDATA", base)
 			t.Setenv("XDG_CONFIG_HOME", base)
+			t.Setenv("HOME", base) // os.UserConfigDir on macOS
 			cfgDir, err := configDir()
 			if err != nil {
 				t.Fatal(err)
