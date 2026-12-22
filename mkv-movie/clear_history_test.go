@@ -461,7 +461,7 @@ func TestParseHistoryTargets_RejectsBlank(t *testing.T) {
 }
 
 func TestClearHistory_NotYes_DeletesNothing(t *testing.T) {
-	for _, ans := range []string{"n", "", "yes", "N", " "} {
+	for _, ans := range []string{"n", "", "no", "N", " ", "ye", "yess"} {
 		t.Run(ans, func(t *testing.T) {
 			r := newClearHistoryRun(t, ans)
 			if err := r.run(t, "", "Heat (1995)"); err != nil {
@@ -470,6 +470,21 @@ func TestClearHistory_NotYes_DeletesNothing(t *testing.T) {
 			r.assertUntouched(t)
 			if !strings.Contains(r.out.String(), "Aborted; no changes made.") {
 				t.Errorf("output:\n%s", r.out.String())
+			}
+		})
+	}
+}
+
+// "yes" confirms as "y" does, in any case.
+func TestClearHistory_YesConfirms(t *testing.T) {
+	for _, ans := range []string{"yes", "YES", " Yes "} {
+		t.Run(ans, func(t *testing.T) {
+			r := newClearHistoryRun(t, ans)
+			if err := r.run(t, "", "Heat (1995)"); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.pms.deleted) == 0 {
+				t.Errorf("deleted nothing after %q:\n%s", ans, r.out.String())
 			}
 		})
 	}

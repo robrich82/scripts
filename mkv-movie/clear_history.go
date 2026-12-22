@@ -237,7 +237,7 @@ func clearHistory(args []string, account string, d clearHistoryDeps) error {
 	if err != nil {
 		return fmt.Errorf("reading the answer: %w; nothing was deleted", err)
 	}
-	if strings.ToLower(strings.TrimSpace(ans)) != "y" {
+	if !confirmed(ans) {
 		fmt.Fprintln(d.out, "Aborted; no changes made.")
 		return nil
 	}

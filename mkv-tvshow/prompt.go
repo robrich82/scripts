@@ -49,3 +49,10 @@ func hasModifierArtifacts(s string) bool {
 	}
 	return false
 }
+
+// confirmed reports whether ans is a yes to a y/N prompt: "y" or "yes", in
+// any case. It lower-cases rather than using EqualFold, which takes "ſ" for "s".
+func confirmed(ans string) bool {
+	ans = strings.ToLower(strings.TrimSpace(ans))
+	return ans == "y" || ans == "yes"
+}

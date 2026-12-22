@@ -772,7 +772,9 @@ func TestFetchOrigins_ManualIDMustBeDigits(t *testing.T) {
 		answers []string
 		wantID  string
 	}{
-		{"accept prompt", "", map[string]string{"Amelie": "42"}, []string{"tt0133093", "yes", "603"}, "603"},
+		{"accept prompt", "", map[string]string{"Amelie": "42"}, []string{"tt0133093", "abc", "603"}, "603"},
+		{"accept prompt yes", "", map[string]string{"Amelie": "42"}, []string{"YES"}, "42"},
+		{"accept prompt no", "", map[string]string{"Amelie": "42"}, []string{"No"}, ""},
 		{"no results prompt", "", nil, []string{"skip", "603"}, "603"},
 		{"no results then blank", "", nil, []string{"skip", ""}, ""},
 		// The tools key their caches by the ID's text, as TMDB writes it.

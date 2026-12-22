@@ -58,7 +58,7 @@ func cmdAdd(_ []string) error {
 		app.Checker = CheckerConfig{
 			Type:          "github",
 			Repo:          repo,
-			Prerelease:    strings.EqualFold(strings.TrimSpace(preStr), "y"),
+			Prerelease:    confirmed(preStr),
 			AssetPatterns: patterns,
 		}
 	case "html":

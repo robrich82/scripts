@@ -103,3 +103,55 @@ func TestApplySetRating_OverwritesShowAndClearsEpisodeOverrides(t *testing.T) {
 		t.Errorf("unrelated show rating = %q, want M", got)
 	}
 }
+
+// runSetRating writes the new rating only after a "y" or "yes", in any case.
+func TestRunSetRating_Confirm(t *testing.T) {
+	for ans, want := range map[string]NZRating{
+		"y": RatingR16, "yes": RatingR16, " YES ": RatingR16,
+		"n": RatingPG, "no": RatingPG, "": RatingPG, "ye": RatingPG,
+	} {
+		t.Run(ans, func(t *testing.T) {
+			base := t.TempDir()
+			t.Setenv("APPDATA", base)
+			t.Setenv("XDG_CONFIG_HOME", base)
+			t.Setenv("HOME", base) // os.UserConfigDir on macOS
+			cfgDir, err := configDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mediaDir := t.TempDir()
+			makeShowDir(t, mediaDir, "Show A", "Show A - S01E01.mkv")
+
+			showCache, err := LoadCache(filepath.Join(cfgDir, "show_cache.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			showCache.Set(filepath.Join(mediaDir, "Show A"), "111")
+			if err := showCache.Save(); err != nil {
+				t.Fatal(err)
+			}
+			ratingPath := filepath.Join(cfgDir, "rating_cache.json")
+			rc, err := LoadRatingCache(ratingPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rc.SetShowRating("111", RatingPG)
+			if err := rc.Save(); err != nil {
+				t.Fatal(err)
+			}
+
+			runSetRating("R16", mediaDir, &scriptedPrompter{answers: []string{ans}})
+
+			saved, err := LoadRatingCache(ratingPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := saved.GetShowRating("111"); got != want {
+				t.Errorf("answer %q: rating = %q, want %q", ans, got, want)
+			}
+		})
+	}
+}

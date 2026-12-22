@@ -213,8 +213,8 @@ removed or reordered. For each such file it prints what will change and prompts:
   Proceed? (y/n/a=all):
 ```
 
-- **`y`** — remux this file
-- **`n`** — skip this file
+- **`y`** or **`yes`** — remux this file
+- **`n`** or **`no`** — skip this file
 - **`a`** — remux this and all remaining files without further prompting
 
 Keep rules:

@@ -99,6 +99,16 @@ func TestRunAll_RetagOnlyAudio_Yes(t *testing.T) {
 	}
 }
 
+// "yes" retags as "y" does.
+func TestRunAll_RetagOnlyAudio_YesWord(t *testing.T) {
+	ed := &editRecorder{}
+	pr := &prefixPrompter{answers: map[string]string{"[RETAG]": "Yes"}}
+	_, out := runRetag(t, "jpn", []string{"ep.mkv"}, []string{"eng"}, ed, pr)
+	if got := ed.retagEdits("jpn"); len(got) != 1 {
+		t.Fatalf("retag edits = %v, want one\n%s", got, out)
+	}
+}
+
 func TestRunAll_RetagOnlyAudio_No(t *testing.T) {
 	ed := &editRecorder{}
 	pr := &prefixPrompter{answers: map[string]string{"[RETAG]": "n"}}

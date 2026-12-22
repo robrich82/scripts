@@ -238,7 +238,7 @@ func clearHistory(ctx context.Context, args []string, account string, d clearHis
 	if err != nil {
 		return fmt.Errorf("reading the answer: %w; nothing was deleted", err)
 	}
-	if strings.ToLower(strings.TrimSpace(ans)) != "y" {
+	if !confirmed(ans) {
 		fmt.Fprintln(d.out, "Aborted; no changes made.")
 		return nil
 	}

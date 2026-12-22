@@ -106,3 +106,47 @@ func TestApplySetRating_OverwritesRatingAndResetsAppliedState(t *testing.T) {
 		t.Errorf("unrelated rating = %q, want M", got)
 	}
 }
+
+// runSetRating writes the new rating only after a "y" or "yes", in any case.
+func TestRunSetRating_Confirm(t *testing.T) {
+	for ans, want := range map[string]NZRating{
+		"y": RatingR16, "yes": RatingR16, " YES ": RatingR16,
+		"n": RatingPG, "no": RatingPG, "": RatingPG, "ye": RatingPG,
+	} {
+		t.Run(ans, func(t *testing.T) {
+			base := t.TempDir()
+			t.Setenv("APPDATA", base)
+			t.Setenv("XDG_CONFIG_HOME", base)
+			t.Setenv("HOME", base) // os.UserConfigDir on macOS
+			cfgDir, err := configDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cachePath := filepath.Join(cfgDir, "movie_rating_cache.json")
+			cache, err := LoadMovieRatingCache(cachePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache.SetTMDBID("Coco:2017", "354912")
+			cache.Set("354912", RatingPG)
+			if err := cache.Save(); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			writeMovieFile(t, dir, "Coco (2017).mkv")
+
+			runSetRating("R16", dir, func(string) (string, error) { return ans, nil })
+
+			saved, err := LoadMovieRatingCache(cachePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := saved.Get("354912"); got != want {
+				t.Errorf("answer %q: rating = %q, want %q", ans, got, want)
+			}
+		})
+	}
+}

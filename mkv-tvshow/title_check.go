@@ -287,7 +287,7 @@ func (tc *TitleChecker) checkMismatch(path, file, stem, dir, ext string, fileTit
 		return path
 	}
 	ans, _ := tc.prompter.Ask("  Rename? [y/n]: ")
-	if strings.ToLower(strings.TrimSpace(ans)) != "y" {
+	if !confirmed(ans) {
 		return path
 	}
 

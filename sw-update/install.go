@@ -205,7 +205,7 @@ func confirm(ctx context.Context, p Prompter, question string, def bool) (bool, 
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
 	switch {
-	case answer == "y" || answer == "yes":
+	case confirmed(answer):
 		return true, nil
 	case answer == "" && err == nil:
 		return def, nil

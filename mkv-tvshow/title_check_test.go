@@ -341,3 +341,20 @@ func TestMain_TitleCheckLoadsRetryList(t *testing.T) {
 		t.Errorf("--title-check = %v; want the retry list's load error:\n%s", err, out)
 	}
 }
+
+// "yes" renames as "y" does; "no" leaves the file alone.
+func TestTitleCheck_RenameAnswers(t *testing.T) {
+	for ans, want := range map[string]bool{"y": true, "yes": true, "YES": true, "no": false} {
+		t.Run(ans, func(t *testing.T) {
+			dir, oldPath, newPath := renameShow(t)
+			_, out := runRenameCheckWith(t, dir, emptyRetryList(t), newNullTitleCache(t), &scriptedPrompter{answers: []string{ans}})
+			path := oldPath
+			if want {
+				path = newPath
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Errorf("after %q: %v\n%s", ans, err, out)
+			}
+		})
+	}
+}
