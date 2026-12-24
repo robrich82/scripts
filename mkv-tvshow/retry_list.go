@@ -151,11 +151,11 @@ func (r *RetryList) Add(path string) {
 }
 
 // AddNewShow adds path, a file of the show directory dir that has no TMDB match
-// yet, for DropNewShow. An ordinary entry for path stays as it is.
+// yet, for DropNewShow. An entry path already has stays as it is, so a run
+// started in the wrong directory doesn't take over one queued for the real show.
 func (r *RetryList) AddNewShow(path, dir string) {
-	k := pathKey(path)
-	if e, ok := r.data[k]; !ok || e.newShow != "" {
-		r.data[k] = retryEntry{path: path, newShow: dir}
+	if !r.Has(path) {
+		r.data[pathKey(path)] = retryEntry{path: path, newShow: dir}
 	}
 }
 
@@ -214,13 +214,15 @@ func (r *RetryList) Remove(path string) {
 	delete(r.data, pathKey(path))
 }
 
-// DropNewShow removes the entries AddNewShow added for dir. Any others inside
-// dir stay: when a run starts in the wrong directory, dir can be a season of a
-// show, or hold several shows.
-func (r *RetryList) DropNewShow(dir string) {
+// DropNewShow removes the entries AddNewShow added for dir and returns how many
+// there were. Any others inside dir stay: when a run starts in the wrong
+// directory, dir can be a season of a show, or hold several shows.
+func (r *RetryList) DropNewShow(dir string) int {
+	before := len(r.data)
 	maps.DeleteFunc(r.data, func(_ string, e retryEntry) bool {
 		return e.newShow != "" && pathKey(e.newShow) == pathKey(dir)
 	})
+	return before - len(r.data)
 }
 
 // Len returns the number of entries in the retry list.

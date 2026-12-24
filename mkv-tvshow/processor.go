@@ -75,7 +75,9 @@ func (p *Processor) matched(showFolder string) bool {
 func (p *Processor) declineShow(showFolder string) {
 	p.sessionSkipped[showFolder] = true
 	if !p.cfg.RatingsOnly && p.retryList != nil {
-		p.retryList.DropNewShow(filepath.Join(p.cfg.MediaDir, showFolder))
+		if n := p.retryList.DropNewShow(filepath.Join(p.cfg.MediaDir, showFolder)); n > 0 {
+			fmt.Printf("[i] %d file(s) of %s taken off the retry list.\n", n, showFolder)
+		}
 	}
 }
 

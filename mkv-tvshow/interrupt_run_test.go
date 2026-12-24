@@ -636,6 +636,7 @@ func TestRun_DecliningShowClearsInterruptedFiles(t *testing.T) {
 		{name: "match declined", answers: []string{"n"}, found: true},
 		{name: "no results skipped", answers: []string{"s"}},
 		{name: "no results, n", answers: []string{"n"}},
+		{name: "no results, no", answers: []string{"no"}},
 		{name: "no results, blank", answers: []string{""}},
 		{name: "no results, input ended", keeps: true},
 		{name: "search failed", answers: []string{"s"}, searchErr: errors.New("TMDB is down"), keeps: true},
@@ -674,6 +675,9 @@ func TestRun_DecliningShowClearsInterruptedFiles(t *testing.T) {
 			if got := strings.Contains(r.out, "TMDB is down"); got != (tc.searchErr != nil) {
 				t.Errorf("output reports a failed search = %v:\n%s", got, r.out)
 			}
+			if got := strings.Contains(r.out, "[i] 1 file(s) of A taken off the retry list."); got == tc.keeps {
+				t.Errorf("output reports the dropped file = %v:\n%s", got, r.out)
+			}
 		})
 	}
 }
@@ -708,12 +712,22 @@ func TestRun_DecliningWrongDirectoryKeepsFiles(t *testing.T) {
 					}
 				}
 
-				r.retry = onDiskRetry(t, r.retry)
-				r.in = newInterrupter(t, "", false)
 				r.cfg.MediaDir = show
 				if above {
 					r.cfg.MediaDir = filepath.Dir(r.dir)
 				}
+				// An interrupt there doesn't take the entries over.
+				r.retry = onDiskRetry(t, r.retry)
+				r.in = newInterrupter(t, "ask", false)
+				r.prompt = intPrompter{r.in, ""}
+				r.run(t)
+				if r.in.ctx.Err() == nil {
+					t.Fatal("the run in the wrong directory wasn't interrupted")
+				}
+				r.wantRetry(t, want...)
+
+				r.retry = onDiskRetry(t, r.retry)
+				r.in = newInterrupter(t, "", false)
 				prompter := &scriptedPrompter{answers: []string{"s"}}
 				r.prompt = prompter
 				r.run(t)
@@ -721,6 +735,20 @@ func TestRun_DecliningWrongDirectoryKeepsFiles(t *testing.T) {
 					t.Errorf("asked %q; want one show declined", prompter.asked)
 				}
 				r.wantRetry(t, want...)
+				if cached != "not yet" {
+					return
+				}
+
+				// Declining the real show still clears them.
+				r.retry = onDiskRetry(t, r.retry)
+				r.cfg.MediaDir = r.dir
+				r.prompt = &scriptedPrompter{answers: []string{"n"}}
+				r.run(t)
+				for _, e := range r.retry.data {
+					if filepath.Base(e.path)[0] == 'B' {
+						t.Errorf("%s is still queued after B was declined", filepath.Base(e.path))
+					}
+				}
 			})
 		}
 	}
@@ -760,6 +788,25 @@ func TestRetryList_NewShow(t *testing.T) {
 			r.DropNewShow(dir)
 			if !r.Has(path) {
 				t.Error("the entry was dropped as a new show's")
+			}
+		})
+	}
+}
+
+// The directory a file was queued for matches in any case where paths do.
+func TestRetryList_DropNewShowFoldsCase(t *testing.T) {
+	for _, fold := range []bool{true, false} {
+		t.Run(fmt.Sprintf("fold=%v", fold), func(t *testing.T) {
+			setFoldPathCase(t, fold)
+			dir := filepath.Join(t.TempDir(), "A")
+			r := emptyRetryList(t)
+			r.AddNewShow(filepath.Join(dir, "A - S01E01.mkv"), dir)
+			want := 0
+			if fold {
+				want = 1
+			}
+			if n := r.DropNewShow(strings.ToUpper(dir)); n != want || r.Len() != 1-want {
+				t.Errorf("dropped %d, %d left; want %d dropped", n, r.Len(), want)
 			}
 		})
 	}
