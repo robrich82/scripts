@@ -143,7 +143,13 @@ func TestMain_CtrlCAtPrompt(t *testing.T) {
 			if code != wantCode {
 				t.Errorf("exit code = %d; want %d", code, wantCode)
 			}
-			if want := "INTERRUPTED. Success: 0  Failed: 0  Skipped (old): 0  Plex errors: 0  Not reached: 1 (queued for the next run)"; !strings.Contains(out, want) {
+			want := "INTERRUPTED. Success: 0  Failed: 0  Skipped (old): 0  Plex errors: 0  Not reached: 1"
+			if lostSave {
+				want += "\n"
+			} else {
+				want += " (queued for the next run)\n"
+			}
+			if !strings.Contains(out, want) {
 				t.Errorf("output lacks %q:\n%s", want, out)
 			}
 			if got := strings.Contains(out, "Cache saves failed: 1"); got != lostSave {

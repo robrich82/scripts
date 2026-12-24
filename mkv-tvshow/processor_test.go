@@ -45,7 +45,8 @@ type fakeTMDB struct {
 	seasonResult     SeasonResult
 	seasonErr        error
 	contentRating    NZRating
-	contentRatingErr error
+	contentRatingErr error // FetchShowRating's
+	episodeRatingErr error
 }
 
 func (f *fakeTMDB) SearchTV(ctx context.Context, _ string) ([]ShowResult, error) {
@@ -72,7 +73,7 @@ func (f *fakeTMDB) FetchShowRating(ctx context.Context, _ string, _ string) (NZR
 }
 
 func (f *fakeTMDB) FetchEpisodeRating(ctx context.Context, _, _ string, _, _ int) (NZRating, error) {
-	return RatingNone, nil
+	return RatingNone, f.episodeRatingErr
 }
 
 // fakeRatingSource is a minimal RatingSource that returns fixed ratings.

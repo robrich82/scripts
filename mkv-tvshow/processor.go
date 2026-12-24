@@ -56,7 +56,7 @@ func (p *Processor) leaveUnreached(stats *Stats, showFolder string, paths ...str
 			if p.matched(showFolder) {
 				p.retryList.Add(path)
 			} else {
-				p.retryList.AddUnmatched(path)
+				p.retryList.AddNewShow(path, filepath.Join(p.cfg.MediaDir, showFolder))
 			}
 		}
 	}
@@ -70,12 +70,12 @@ func (p *Processor) matched(showFolder string) bool {
 }
 
 // declineShow skips a new show the user declined to match. The files an
-// interrupt queued before the show was asked about leave the retry list, or it
-// would be asked about on every run. --ratings-only doesn't use the list.
+// interrupt queued while it had no match leave the retry list, or it would be
+// asked about on every run. --ratings-only doesn't use the list.
 func (p *Processor) declineShow(showFolder string) {
 	p.sessionSkipped[showFolder] = true
 	if !p.cfg.RatingsOnly && p.retryList != nil {
-		p.retryList.DropUnmatched(filepath.Join(p.cfg.MediaDir, showFolder))
+		p.retryList.DropNewShow(filepath.Join(p.cfg.MediaDir, showFolder))
 	}
 }
 
@@ -513,13 +513,15 @@ func (p *Processor) Run(ctx context.Context) Stats {
 		}
 
 		// Update Plex, then save the rating cache with the Plex state that recorded.
-		// After an interrupt only a show whose files this run tagged is updated.
+		// After an interrupt only a show this run finished a file of is updated.
 		if ctx.Err() == nil || showTouched {
 			stats.PlexErrors += p.applyPlexRatings(ctx, showID, showName, showFolder, showTouched, p.manualData[showFolder])
 		}
 		p.ratingSaver.save(showFolder)
 	}
-	for _, lost := range []bool{p.showSaver.finish(), p.ratingSaver.finish(), newRetrySaver(p.retryList).saveOnce(), p.saveChangedTitles()} {
+	retryLost := newRetrySaver(p.retryList).saveOnce()
+	stats.Queued = stats.Queued && !retryLost
+	for _, lost := range []bool{p.showSaver.finish(), p.ratingSaver.finish(), retryLost, p.saveChangedTitles()} {
 		if lost {
 			stats.LostSaves++
 		}
@@ -545,7 +547,7 @@ func (p *Processor) Run(ctx context.Context) Stats {
 // noteCutScan says so when ctx was cancelled during the scan of MediaDir.
 func noteCutScan(ctx context.Context) {
 	if ctx.Err() != nil {
-		fmt.Println("[STOP] Scan interrupted; any files it hadn't listed yet aren't counted or put on the retry list.")
+		fmt.Println("[STOP] Scan interrupted; any files it hadn't listed yet aren't counted.")
 	}
 }
 
@@ -599,6 +601,9 @@ func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string
 	fmt.Printf("\n--- New Show Found: %s ---\n", showFolder)
 
 	results, searchErr := p.tmdb.SearchTV(ctx, searchQuery)
+	if searchErr != nil && !killed(ctx, searchErr) {
+		fmt.Printf("[!] TMDB search failed for %q: %v\n", searchQuery, searchErr)
+	}
 	if ctx.Err() != nil {
 		return "SKIP"
 	}
@@ -606,7 +611,6 @@ func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string
 	if searchErr != nil || len(results) == 0 {
 		found := "No results."
 		if searchErr != nil {
-			fmt.Printf("[!] TMDB search failed for %q: %v\n", searchQuery, searchErr)
 			found = "No match."
 		}
 		ans, err := p.prompter.Ask(found + " Enter TMDB ID or 's' to skip: ")
@@ -614,7 +618,8 @@ func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string
 			return "SKIP"
 		}
 		ans = strings.TrimSpace(ans)
-		if strings.ToLower(ans) == "s" || ans == "" {
+		switch strings.ToLower(ans) {
+		case "n", "no", "s", "":
 			p.sessionSkipped[showFolder] = true
 			// Neither the end of input nor skipping a failed search declines the show.
 			if err == nil && searchErr == nil {
@@ -879,11 +884,13 @@ func (p *Processor) resolveEpisodeRating(ctx context.Context, tmdbID, showName, 
 	var suggested NZRating
 	for _, src := range p.ratingSources {
 		r, err := src.FetchEpisodeRating(ctx, tmdbID, showName, season, episode)
+		if err != nil && !killed(ctx, err) {
+			fmt.Printf("  [!] %s episode rating error: %v\n", src.Name(), err)
+		}
 		if ctx.Err() != nil {
 			return RatingNone
 		}
 		if err != nil {
-			fmt.Printf("  [!] %s episode rating error: %v\n", src.Name(), err)
 			continue
 		}
 		if r != RatingNone {
@@ -894,11 +901,13 @@ func (p *Processor) resolveEpisodeRating(ctx context.Context, tmdbID, showName, 
 	if suggested == RatingNone {
 		for _, src := range p.ratingSources {
 			r, err := src.FetchShowRating(ctx, tmdbID, showName)
+			if err != nil && !killed(ctx, err) {
+				fmt.Printf("  [!] %s show rating error: %v\n", src.Name(), err)
+			}
 			if ctx.Err() != nil {
 				return RatingNone
 			}
 			if err != nil {
-				fmt.Printf("  [!] %s show rating error: %v\n", src.Name(), err)
 				continue
 			}
 			if r != RatingNone {
@@ -949,7 +958,7 @@ func (p *Processor) resolveEpisodeRating(ctx context.Context, tmdbID, showName, 
 // file path (most reliable for anime whose Plex title differs from the
 // folder name). It moves to the next lookup only when the previous one found
 // nothing; a failed lookup is reported and gives no default. Once ctx is
-// cancelled no further lookup starts, and there is no default.
+// cancelled no further lookup starts.
 func (p *Processor) plexRatingDefault(ctx context.Context, tmdbID, showName, filePath string) NZRating {
 	if p.plex == nil {
 		return RatingNone
@@ -968,16 +977,16 @@ func (p *Processor) plexRatingDefault(ctx context.Context, tmdbID, showName, fil
 	var showKey string
 	for _, l := range lookups {
 		key, err := l.find()
-		if ctx.Err() != nil {
+		failed := err != nil && !errors.Is(err, ErrPlexNotFound)
+		if failed && !killed(ctx, err) {
+			fmt.Printf("  [!] Plex: %s lookup failed for %q: %v\n", l.name, showName, err)
+		}
+		if failed || ctx.Err() != nil {
 			return RatingNone
 		}
 		if err == nil && key != "" {
 			showKey = key
 			break
-		}
-		if err != nil && !errors.Is(err, ErrPlexNotFound) {
-			fmt.Printf("  [!] Plex: %s lookup failed for %q: %v\n", l.name, showName, err)
-			return RatingNone
 		}
 	}
 	if showKey == "" {
@@ -988,11 +997,10 @@ func (p *Processor) plexRatingDefault(ctx context.Context, tmdbID, showName, fil
 		p.sessionPlexKey[tmdbID] = showKey
 	}
 	r, err := p.plex.GetContentRating(ctx, showKey)
-	if ctx.Err() != nil {
-		return RatingNone
+	if err != nil && !killed(ctx, err) {
+		fmt.Printf("  [!] Plex: rating fetch failed for %q: %v\n", showName, err)
 	}
 	if err != nil {
-		fmt.Printf("  [!] Plex: rating fetch failed for %q: %v\n", showName, err)
 		return RatingNone
 	}
 	if r == RatingNone {
@@ -1489,6 +1497,9 @@ func (p *Processor) applyPlexAudioLanguage(ctx context.Context, showKey, tmdbID,
 		// Plex lost the key just looked up: it is cleared and the record
 		// kept, so the next run looks it up again and retries.
 	case killed(ctx, err):
+		if altSuffix != "" { // an account before the one the kill hit
+			fmt.Printf("  [!] Plex: audio language for %q%s\n", showName, altSuffix)
+		}
 		return err
 	case err != nil:
 		fmt.Printf("  [!] Plex: set audio language for %q: %v\n", showName, err)
@@ -1533,7 +1544,8 @@ func (p *Processor) languageDue(tmdbID string, langs AudioLangs) (applied string
 // "" when no account was pushed to: only removed alt accounts differed, or
 // every alt that needed it failed or was hidden. A show key Plex no longer has
 // is cleared, and err is ErrPlexNotFound. When the kill ends an alt account's
-// push, the accounts set before it are recorded and err is the kill's.
+// push, the accounts before it are recorded, altSuffix reports those that
+// failed, and err is the kill's.
 func (p *Processor) setAudioLanguage(ctx context.Context, showKey, tmdbID string, langs AudioLangs, applied string) (set, altSuffix string, err error) {
 	sig := appliedLangSignature(p.plex, langs)
 	record := sig
@@ -1552,6 +1564,7 @@ func (p *Processor) setAudioLanguage(ctx context.Context, showKey, tmdbID string
 	if err != nil {
 		if killed(ctx, err) && isMulti { // record is "" when it was the primary's push
 			p.ratingCache.SetLanguageApplied(tmdbID, record)
+			return "", multi.altErrSuffix(), err
 		}
 		if errors.Is(err, ErrPlexNotFound) {
 			p.ratingCache.ClearPlexKey(tmdbID)

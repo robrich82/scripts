@@ -152,6 +152,13 @@ func (f intPlex) FindShowByTitle(ctx context.Context, title string) (string, err
 	return f.fakePlexClient.FindShowByTitle(ctx, title)
 }
 
+func (f intPlex) FindShowByFilePath(ctx context.Context, path string) (string, error) {
+	if err := f.in.step("find path"); err != nil {
+		return "", err
+	}
+	return f.fakePlexClient.FindShowByFilePath(ctx, path)
+}
+
 func (f intPlex) GetContentRating(ctx context.Context, key string) (NZRating, error) {
 	if err := f.in.step("plex rating"); err != nil {
 		return RatingNone, err
@@ -594,7 +601,7 @@ func TestRun_InterruptAtRating(t *testing.T) {
 				r.plex.findErr = ErrPlexNotFound
 			}
 			r.run(t)
-			if last := r.in.steps[len(r.in.steps)-1]; last != tc.at && last != "ask" {
+			if after := r.in.steps[slices.Index(r.in.steps, tc.at)+1:]; len(after) > 1 || (len(after) == 1 && after[0] != "ask") {
 				t.Errorf("steps = %q; want no lookup after %q", r.in.steps, tc.at)
 			}
 			if got, ok := r.rating.GetShowRating("1"); ok {
@@ -628,6 +635,7 @@ func TestRun_DecliningShowClearsInterruptedFiles(t *testing.T) {
 	}{
 		{name: "match declined", answers: []string{"n"}, found: true},
 		{name: "no results skipped", answers: []string{"s"}},
+		{name: "no results, n", answers: []string{"n"}},
 		{name: "no results, blank", answers: []string{""}},
 		{name: "no results, input ended", keeps: true},
 		{name: "search failed", answers: []string{"s"}, searchErr: errors.New("TMDB is down"), keeps: true},
@@ -644,7 +652,7 @@ func TestRun_DecliningShowClearsInterruptedFiles(t *testing.T) {
 			failed := filepath.Join(r.dir, "A", "A - S01E02.mkv")
 			other := filepath.Join(r.dir, "A2", "A2 - S01E01.mkv")
 			r.retry.Fail(failed)
-			r.retry.AddUnmatched(other)
+			r.retry.AddNewShow(other, filepath.Dir(other))
 			r.prompt = intPrompter{r.in, ""}
 			r.run(t)
 			r.wantRetry(t, "A - S01E01.mkv", "A - S01E02.mkv", "A2 - S01E01.mkv")
@@ -670,34 +678,51 @@ func TestRun_DecliningShowClearsInterruptedFiles(t *testing.T) {
 	}
 }
 
-// Declining a show clears only what an interrupt queued before the show was
-// matched: from inside a matched show, a season is taken for a new show.
-func TestRun_DecliningSeasonKeepsMatchedShowsFiles(t *testing.T) {
-	for _, legacy := range []bool{false, true} { // cached by directory name only
-		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
-			r := newInterruptRun(t, "show", false) // B isn't reached
-			show := filepath.Join(r.dir, "B")
-			if legacy {
-				delete(r.cache.data, show)
-				r.cache.Set("B", "2")
-			}
-			if err := os.Mkdir(filepath.Join(show, "Season 1"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(show, "Season 1", "B - S01E02.mkv"), []byte("fake"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			r.run(t)
-			want := []string{"A - S01E01.mkv", "A - S01E02.mkv", "B - S01E01.mkv", "B - S01E02.mkv"}
-			r.wantRetry(t, want...)
+// Declining a show clears only what an interrupt queued for that very
+// directory. A run started inside a show takes a season for a new show, and one
+// started above the library takes the library for one.
+func TestRun_DecliningWrongDirectoryKeepsFiles(t *testing.T) {
+	for _, cached := range []string{"by path", "by name", "not yet"} {
+		for _, above := range []bool{false, true} {
+			t.Run(fmt.Sprintf("cached %s, above=%v", cached, above), func(t *testing.T) {
+				r := newInterruptRun(t, "show", false) // B isn't reached
+				show := filepath.Join(r.dir, "B")
+				if cached != "by path" {
+					delete(r.cache.data, show)
+				}
+				if cached == "by name" {
+					r.cache.Set("B", "2")
+				}
+				if err := os.Mkdir(filepath.Join(show, "Season 1"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(show, "Season 1", "B - S01E02.mkv"), []byte("fake"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				r.run(t)
+				want := []string{"A - S01E01.mkv", "A - S01E02.mkv", "B - S01E01.mkv", "B - S01E02.mkv"}
+				r.wantRetry(t, want...)
+				for _, e := range r.retry.data {
+					if isNew := e.newShow != ""; isNew != (cached == "not yet" && filepath.Base(e.path)[0] == 'B') {
+						t.Errorf("%s queued for a new show = %v", filepath.Base(e.path), isNew)
+					}
+				}
 
-			r.retry = onDiskRetry(t, r.retry)
-			r.in = newInterrupter(t, "", false)
-			r.cfg.MediaDir = show
-			r.prompt = &scriptedPrompter{answers: []string{"s"}}
-			r.run(t)
-			r.wantRetry(t, want...)
-		})
+				r.retry = onDiskRetry(t, r.retry)
+				r.in = newInterrupter(t, "", false)
+				r.cfg.MediaDir = show
+				if above {
+					r.cfg.MediaDir = filepath.Dir(r.dir)
+				}
+				prompter := &scriptedPrompter{answers: []string{"s"}}
+				r.prompt = prompter
+				r.run(t)
+				if len(prompter.asked) != 1 {
+					t.Errorf("asked %q; want one show declined", prompter.asked)
+				}
+				r.wantRetry(t, want...)
+			})
+		}
 	}
 }
 
@@ -718,8 +743,8 @@ func TestRun_InterruptDuringSearch(t *testing.T) {
 	}
 }
 
-// Tagging a file of a show since matched makes its entry an ordinary one.
-func TestRetryList_Unmatched(t *testing.T) {
+// Tagging a file queued for a new show makes its entry an ordinary one.
+func TestRetryList_NewShow(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "A")
 	path := filepath.Join(dir, "A - S01E01.mkv")
 	for name, touch := range map[string]func(*RetryList){
@@ -729,12 +754,12 @@ func TestRetryList_Unmatched(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := emptyRetryList(t)
-			r.AddUnmatched(path)
+			r.AddNewShow(path, dir)
 			touch(r)
-			r.AddUnmatched(path) // already on the list
-			r.DropUnmatched(dir)
+			r.AddNewShow(path, dir) // already on the list
+			r.DropNewShow(dir)
 			if !r.Has(path) {
-				t.Error("the entry was dropped as unmatched")
+				t.Error("the entry was dropped as a new show's")
 			}
 		})
 	}
@@ -745,6 +770,7 @@ func TestRetryList_Unmatched(t *testing.T) {
 func TestApplyPlexRatings_KillDuringAltLanguage(t *testing.T) {
 	r := newInterruptRun(t, "language", true)
 	r.manual["A"] = ManualEntry{Language: "ja"}
+	r.rating.SetLanguageApplied("1", "en-US|alt=en-US") // the alt's old entry goes, as its push may have landed
 	alt2 := &fakePlexClient{}
 	p := r.processor()
 	p.plex = newMultiPlexClient(r.plex,
@@ -762,6 +788,66 @@ func TestApplyPlexRatings_KillDuringAltLanguage(t *testing.T) {
 	}
 	if got, _ := r.rating.GetLanguageApplied("1"); got != "ja-JP" {
 		t.Errorf("recorded language = %q; want only the primary's, ja-JP", got)
+	}
+}
+
+// An alt account that failed before the kill is still reported: one the show is
+// hidden from is recorded, so no later run would mention it.
+func TestApplyPlexRatings_KillReportsEarlierAltFailure(t *testing.T) {
+	r := newInterruptRun(t, "language", true)
+	r.manual["A"] = ManualEntry{Language: "ja"}
+	p := r.processor()
+	p.plex = newMultiPlexClient(r.plex,
+		namedPlexClient{name: altAccount, client: &fakePlexClient{setLangErr: ErrPlexNotFound}},
+		namedPlexClient{name: alt2Account, client: intPlex{&fakePlexClient{}, r.in}})
+	out := captureStdout(t, func() { p.applyPlexRatings(r.in.ctx, "1", "A", "A", false, r.manual["A"]) })
+	for _, want := range []string{`audio language for "A"; alt: hidden from account`, "[STOP] Plex: A interrupted"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "canceled") {
+		t.Errorf("the kill is reported as a failure:\n%s", out)
+	}
+}
+
+// A lookup that fails by itself as the first Ctrl+C lands is still reported.
+func TestRun_FailureDuringFirstInterrupt(t *testing.T) {
+	down := errors.New("the server is down")
+	for at, set := range map[string]func(*interruptRun){
+		"search": func(r *interruptRun) {
+			delete(r.cache.data, filepath.Join(r.dir, "A"))
+			r.tmdb.searchErr = down
+		},
+		"episode rating": func(r *interruptRun) { r.tmdb.episodeRatingErr = down },
+		"show rating":    func(r *interruptRun) { r.tmdb.contentRatingErr = down },
+		"find":           func(r *interruptRun) { r.plex.findErr = down },
+		"plex rating":    func(r *interruptRun) { r.plex.contentRatingErr = down },
+	} {
+		t.Run(at, func(t *testing.T) {
+			r := newInterruptRun(t, at, false)
+			r.rating = emptyRatingCache(t)
+			set(r)
+			r.run(t)
+			if n := strings.Count(r.out, down.Error()); n != 1 || r.stats.NotReached != 3 {
+				t.Errorf("failure printed %d times, stats = %+v; want once, and 3 not reached:\n%s", n, r.stats, r.out)
+			}
+		})
+	}
+}
+
+// Files aren't called queued when the retry list couldn't be saved.
+func TestRun_InterruptRetrySaveLost(t *testing.T) {
+	r := newInterruptRun(t, "show", false)
+	if err := os.Mkdir(r.retry.path, 0o755); err != nil { // a rename can't replace it
+		t.Fatal(err)
+	}
+	old := beforeFinalSave
+	beforeFinalSave = func() {}
+	t.Cleanup(func() { beforeFinalSave = old })
+	r.run(t)
+	if r.stats.LostSaves != 1 || r.stats.NotReached != 3 || r.stats.Queued {
+		t.Errorf("stats = %+v; want 1 lost save, and 3 not reached but not queued", r.stats)
 	}
 }
 
