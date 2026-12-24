@@ -143,7 +143,7 @@ func TestRunSetRating_Confirm(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			runSetRating("R16", mediaDir, &scriptedPrompter{answers: []string{ans}})
+			runSetRating(t.Context(), "R16", mediaDir, &scriptedPrompter{answers: []string{ans}})
 
 			saved, err := LoadRatingCache(ratingPath)
 			if err != nil {

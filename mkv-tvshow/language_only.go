@@ -13,6 +13,7 @@ import (
 // LanguageOnlyStats counts the shows of a --language-only run.
 type LanguageOnlyStats struct {
 	Updated, Skipped, Errors int
+	NotReached               int // shows an interrupt left
 	LostSaves                int // 1 when the rating cache changes couldn't be saved
 }
 
@@ -22,12 +23,14 @@ const (
 	languageUpdated languageOnlyResult = iota
 	languageSkipped
 	languageError
+	languageStopped // the kill ended it
 )
 
 // RunLanguageOnly sets the Plex audio language of every show in the show
 // cache without scanning any files, printing a result line per show. Shows go
 // in case-insensitive order of their first folder name, and the rating cache
-// is saved after each one. plex must not be nil.
+// is saved after each one. Once ctx is cancelled no further show is started.
+// plex must not be nil.
 func (p *Processor) RunLanguageOnly(ctx context.Context) LanguageOnlyStats {
 	shows := make(map[string][]string) // TMDB ID → its folders' base names
 	for folder, id := range p.cache.AllEntries() {
@@ -49,12 +52,18 @@ func (p *Processor) RunLanguageOnly(ctx context.Context) LanguageOnlyStats {
 
 	var stats LanguageOnlyStats
 	saver := newRatingSaver(p.ratingCache, "Plex keys and audio languages")
-	for _, id := range ids {
+	for i, id := range ids {
+		if ctx.Err() != nil {
+			stats.NotReached += len(ids) - i
+			break
+		}
 		switch p.languageOnlyShow(ctx, id, shows[id]) {
 		case languageUpdated:
 			stats.Updated++
 		case languageSkipped:
 			stats.Skipped++
+		case languageStopped:
+			stats.NotReached++
 		default:
 			stats.Errors++
 		}
@@ -84,7 +93,14 @@ func mergedLanguageEntry(folders []string, manualData map[string]ManualEntry) Ma
 // first folder. Plex is searched only when the language is due.
 func (p *Processor) languageOnlyShow(ctx context.Context, tmdbID string, folders []string) languageOnlyResult {
 	name := folders[0]
+	stopped := func(altSuffix string) languageOnlyResult {
+		fmt.Printf("[STOP]    %s (interrupted; language not fully set%s)\n", name, altSuffix)
+		return languageStopped
+	}
 	langs, err := p.showAudioLangs(ctx, tmdbID, mergedLanguageEntry(folders, p.manualData))
+	if killed(ctx, err) {
+		return stopped("")
+	}
 	if err != nil {
 		fmt.Printf("[ERR]     %s: TMDB show: %v\n", name, err)
 		return languageError
@@ -103,6 +119,9 @@ func (p *Processor) languageOnlyShow(ctx context.Context, tmdbID string, folders
 	cachedKey := showKey != ""
 	if !cachedKey {
 		showKey, err = p.findPlexShow(ctx, tmdbID, name)
+		if killed(ctx, err) {
+			return stopped("")
+		}
 		if err != nil {
 			fmt.Printf("[ERR]     %s (failed: Plex lookup: %v)\n", name, err)
 			return languageError
@@ -116,6 +135,8 @@ func (p *Processor) languageOnlyShow(ctx context.Context, tmdbID string, folders
 
 	set, altSuffix, err := p.setAudioLanguage(ctx, showKey, tmdbID, langs, applied)
 	switch {
+	case killed(ctx, err):
+		return stopped(altSuffix)
 	case errors.Is(err, ErrPlexNotFound):
 		if cachedKey {
 			// The cached key is stale, so the record describes a show Plex no

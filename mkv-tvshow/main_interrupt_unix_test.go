@@ -5,6 +5,9 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -164,6 +167,75 @@ func TestMain_CtrlCAtPrompt(t *testing.T) {
 			}
 			if retry.Len() != 1 {
 				t.Errorf("%d files on the retry list; want 1", retry.Len())
+			}
+		})
+	}
+}
+
+// A real Ctrl+C in each one-shot mode that prompts or uses the network ends it
+// with what it left and exit code 130, and changes nothing it asked about.
+func TestMain_ModesCtrlC(t *testing.T) {
+	// asked signals the first request, whose answer waits for the Ctrl+C.
+	asked := func(status int, body string) (url string, ready func(string) bool) {
+		first := make(chan struct{})
+		var once sync.Once
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			once.Do(func() { close(first) })
+			time.Sleep(500 * time.Millisecond)
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL, func(string) bool {
+			select {
+			case <-first:
+				return true
+			default:
+				return false
+			}
+		}
+	}
+	prompted := func(prompt string) func(string) bool {
+		return func(out string) bool { return strings.Contains(out, prompt) }
+	}
+	plexURL, plexAsked := asked(http.StatusOK, `{"MediaContainer": {"Account": [{"id": 1, "name": "Owner"}]}}`)
+	langURL, langAsked := asked(http.StatusOK, "{}")
+	// TMDB's address is fixed, so its requests go to a proxy that refuses them.
+	proxyURL, tmdbAsked := asked(http.StatusBadGateway, "")
+
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		env   []string
+		ready func(string) bool
+		want  string
+	}{
+		{"set-rating", []string{"--set-rating", "R16"}, nil, prompted("[y/N]: "), "INTERRUPTED. No rating was set."},
+		{"title-check", []string{"--title-check"}, nil, prompted("Rename? [y/n]: "), "INTERRUPTED.  Not reached: 1\n"},
+		{"missing", []string{"--missing"}, []string{"HTTPS_PROXY=" + proxyURL}, tmdbAsked, "INTERRUPTED.  Not reached: 1\n"},
+		{"language-only", []string{"--language-only"}, []string{"PLEX_URL=" + langURL}, langAsked, "INTERRUPTED. Updated: 1  Skipped: 0  Errors: 0  Not reached: 1\n"},
+		{"clear-history", []string{"--clear-history", "A"}, []string{"PLEX_URL=" + plexURL}, plexAsked, "INTERRUPTED. Nothing was deleted."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := showLibrary(t, "A", "A - S01E01 - Old.mkv")
+			if tc.name == "missing" {
+				if err := os.Mkdir(filepath.Join(dir, "B"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfgHome := t.TempDir()
+			cfg := filepath.Join(cfgHome, "mkv-tvshow")
+			writeTestFile(t, filepath.Join(cfg, "show_cache.json"), `{"A": "1", "B": "2"}`, 0o644)
+			writeTestFile(t, filepath.Join(cfg, "manual_data.json"),
+				`{"A": {"language": "ja", "title_overrides": {"S01E01": "New"}}, "B": {"language": "ja"}}`, 0o644)
+			writeTestFile(t, filepath.Join(cfg, "rating_cache.json"), `{"plex_keys": {"1": "10", "2": "20"}}`, 0o644)
+			env := append([]string{"TMDB_API_KEY=x", "PLEX_URL=", "PLEX_TOKEN=x", "PLEX_ALT_TOKEN=", "PLEX_ALT2_TOKEN="}, tc.env...)
+			code, out := interruptMain(t, dir, cfgHome, env, tc.args, tc.ready)
+			if code != 130 || !strings.Contains(out, tc.want) {
+				t.Errorf("exit code %d; want 130 and %q:\n%s", code, tc.want, out)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "A", "A - S01E01 - Old.mkv")); err != nil {
+				t.Error(err)
 			}
 		})
 	}

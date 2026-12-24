@@ -40,6 +40,7 @@ type TitleChecker struct {
 	retryList        *RetryList // nil → a rename leaves the retry list alone
 	moved            bool       // a rename moved a retry entry since the last save
 	warnedNoMKVMerge bool
+	NotReached       int // set by Run: files an interrupt left
 	LostSaves        int // set by Run: how many caches' changes couldn't be saved
 }
 
@@ -73,12 +74,18 @@ func NewTitleChecker(
 //  2. Sets the MKV title metadata to the full (untruncated) TMDB title when the
 //     file's differs, and caches it so normal mode will not overwrite it with
 //     the filename title.
+//
+// Once ctx is cancelled no further file is started, and a rename prompt's
+// answer isn't acted on. A file already renamed still gets its title set.
 func (tc *TitleChecker) Run(ctx context.Context) {
 	showFiles := map[string][]string{}
 	var showOrder []string
 
 	// The callback never returns an error, so neither does WalkDir.
 	_ = filepath.WalkDir(tc.cfg.MediaDir, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return filepath.SkipAll
+		}
 		if err != nil {
 			fmt.Printf("[!] Skipping unreadable %s: %v\n", path, err)
 			return nil
@@ -111,9 +118,15 @@ func (tc *TitleChecker) Run(ctx context.Context) {
 		return nil
 	})
 
+	noteCutScan(ctx)
+
 	saver := newTitleSaver(tc.titleCache)
 	retrySaver := newRetrySaver(tc.retryList)
 	for _, showFolder := range showOrder {
+		if ctx.Err() != nil {
+			tc.leave(showFolder, showFiles[showFolder]...)
+			continue
+		}
 		cacheKey := filepath.Join(tc.cfg.MediaDir, showFolder)
 		showID, ok := tc.cache.Get(cacheKey)
 		if !ok {
@@ -122,39 +135,35 @@ func (tc *TitleChecker) Run(ctx context.Context) {
 		fmt.Printf("\nChecking: %s\n", showFolder)
 		seasonCache := map[string]SeasonResult{}
 
-		for _, path := range showFiles[showFolder] {
+		for i, path := range showFiles[showFolder] {
+			if ctx.Err() != nil {
+				tc.leave(showFolder, showFiles[showFolder][i:]...)
+				break
+			}
 			dir := filepath.Dir(path)
 			file := filepath.Base(path)
 			ext := filepath.Ext(file)
 			stem := strings.TrimSuffix(file, ext)
 
-			// Skip files explicitly listed in the extras map.
-			if entry, ok := tc.manualData[showFolder]; ok {
-				if _, isExtra := entry.Extras[stem]; isExtra {
-					continue
-				}
-			}
-
-			epMatch := epRe.FindStringSubmatch(file)
-			if epMatch == nil {
+			if !tc.checked(showFolder, stem) {
 				continue
 			}
+			epMatch := epRe.FindStringSubmatch(stem)
 			sNum, _ := strconv.Atoi(epMatch[1])
 			eNum, _ := strconv.Atoi(epMatch[2])
 			epKey := fmt.Sprintf("S%02dE%02d", sNum, eNum)
 
 			fileTitles := extractFileTitles(stem)
-			if len(fileTitles) == 0 {
-				continue
-			}
 
 			// Check for a manual title override before hitting TMDB.
 			// The override is stored in FS-safe form (e.g. "╱" instead of "/").
 			if entry, ok := tc.manualData[showFolder]; ok {
 				if override, hasOverride := entry.TitleOverrides[epKey]; hasOverride {
 					decoded := decodeOverrideTitles(override)
-					effectivePath := tc.checkMismatch(path, file, stem, dir, ext, fileTitles, decoded, "Override", override)
-					tc.applyFullTitle(ctx, effectivePath, buildFullMKVTitle(stem, decoded))
+					effectivePath, ok := tc.checkMismatch(ctx, path, file, stem, dir, ext, fileTitles, decoded, "Override", override)
+					if !ok || !tc.applyFullTitle(ctx, effectivePath, buildFullMKVTitle(stem, decoded)) {
+						tc.leave(showFolder, path)
+					}
 					continue
 				}
 			}
@@ -167,9 +176,14 @@ func (tc *TitleChecker) Run(ctx context.Context) {
 				switch {
 				case err == nil:
 					seasonCache[cKey] = sr
+				case killed(ctx, err):
 				case !errors.Is(err, errTMDBNotFound):
 					fmt.Printf("  [!] TMDB season lookup failed, not checking %s: %v\n", file, err)
 				}
+			}
+			if ctx.Err() != nil {
+				tc.leave(showFolder, path)
+				continue
 			}
 			sr, ok := seasonCache[cKey]
 			if !ok {
@@ -214,7 +228,9 @@ func (tc *TitleChecker) Run(ctx context.Context) {
 			// until TMDB is updated. Skip the rename prompt and use the file's
 			// own title for MKV metadata.
 			if allPlaceholders(tmdbTitles) && !allPlaceholders(fileTitles) {
-				tc.applyFullTitle(ctx, path, buildFullMKVTitle(stem, fileTitles))
+				if !tc.applyFullTitle(ctx, path, buildFullMKVTitle(stem, fileTitles)) {
+					tc.leave(showFolder, path)
+				}
 				continue
 			}
 
@@ -225,8 +241,10 @@ func (tc *TitleChecker) Run(ctx context.Context) {
 			}
 			fsTitlePart := strings.Join(fsTitles, " "+multiEpTitleSep+" ")
 
-			effectivePath := tc.checkMismatch(path, file, stem, dir, ext, fileTitles, tmdbTitles, "TMDB", fsTitlePart)
-			tc.applyFullTitle(ctx, effectivePath, buildFullMKVTitle(stem, tmdbTitles))
+			effectivePath, ok := tc.checkMismatch(ctx, path, file, stem, dir, ext, fileTitles, tmdbTitles, "TMDB", fsTitlePart)
+			if !ok || !tc.applyFullTitle(ctx, effectivePath, buildFullMKVTitle(stem, tmdbTitles)) {
+				tc.leave(showFolder, path)
+			}
 		}
 
 		saver.save(showFolder)
@@ -242,14 +260,32 @@ func (tc *TitleChecker) Run(ctx context.Context) {
 	}
 }
 
+// checked reports whether Run checks the file of showFolder with this stem: an
+// episode with a title, and not one of manual_data's extras.
+func (tc *TitleChecker) checked(showFolder, stem string) bool {
+	_, isExtra := tc.manualData[showFolder].Extras[stem]
+	return !isExtra && epRe.MatchString(stem) && len(extractFileTitles(stem)) > 0
+}
+
+// leave counts those of showFolder's files that Run checks as not reached.
+func (tc *TitleChecker) leave(showFolder string, paths ...string) {
+	for _, path := range paths {
+		file := filepath.Base(path)
+		if tc.checked(showFolder, strings.TrimSuffix(file, filepath.Ext(file))) {
+			tc.NotReached++
+		}
+	}
+}
+
 // checkMismatch compares fileTitles against expectedTitles and, when they
 // differ, shows both versions and the exact new filename, then prompts to rename.
 // fsTitlePart is the already FS-safe combined title to write into the new stem.
 // label is the source label used in display ("TMDB" or "Override").
-// Returns the effective file path after any rename (unchanged if no rename).
-func (tc *TitleChecker) checkMismatch(path, file, stem, dir, ext string, fileTitles, expectedTitles []string, label, fsTitlePart string) string {
+// Returns the effective file path after any rename (unchanged if no rename), and
+// false when ctx was cancelled at the prompt, which leaves the file as it is.
+func (tc *TitleChecker) checkMismatch(ctx context.Context, path, file, stem, dir, ext string, fileTitles, expectedTitles []string, label, fsTitlePart string) (effectivePath string, ok bool) {
 	if titlesMatch(fileTitles, expectedTitles) {
-		return path
+		return path, true
 	}
 
 	newStem, truncated := buildNewStemFromFS(stem, fsTitlePart, dir)
@@ -257,7 +293,7 @@ func (tc *TitleChecker) checkMismatch(path, file, stem, dir, ext string, fileTit
 	// If the computed new stem is identical to the current stem the file was
 	// already truncated to fit MAX_PATH and no rename is needed.
 	if newStem == stem {
-		return path
+		return path, true
 	}
 
 	fmt.Printf("\n  [!] Title mismatch: %s\n", file)
@@ -281,19 +317,22 @@ func (tc *TitleChecker) checkMismatch(path, file, stem, dir, ext string, fileTit
 	switch taken, err := otherFileAt(path, newPath); {
 	case err != nil:
 		fmt.Printf("  [!] Not renaming: %v\n", err)
-		return path
+		return path, true
 	case taken:
 		fmt.Printf("  [!] Not renaming: %s already exists\n", newStem+ext)
-		return path
+		return path, true
 	}
 	ans, _ := tc.prompter.Ask("  Rename? [y/n]: ")
+	if ctx.Err() != nil {
+		return path, false
+	}
 	if !confirmed(ans) {
-		return path
+		return path, true
 	}
 
 	if err := renameNoReplace(path, newPath); err != nil {
 		fmt.Printf("  [X] Rename failed: %v\n", err)
-		return path
+		return path, true
 	}
 	fmt.Printf("  [✓] Renamed to: %s\n", newStem+ext)
 	if tc.retryList != nil && tc.retryList.Move(path, newPath) {
@@ -301,46 +340,51 @@ func (tc *TitleChecker) checkMismatch(path, file, stem, dir, ext string, fileTit
 	}
 	// Drop the old title: applyFullTitle caches the new one once it writes it.
 	tc.titleCache.Delete(path) // saved with the show
-	return newPath
+	return newPath, true
 }
 
 // applyFullTitle sets the MKV title metadata to fullTitle and caches the result.
 // The file's original timestamps are preserved so the normal processing mode's
 // cutoff filter is not affected. Skips the write when the file already has the
 // title (caching it), or when mkvpropedit is absent. When the file's title
-// can't be read, the title cache decides whether it already has it.
-func (tc *TitleChecker) applyFullTitle(ctx context.Context, path, fullTitle string) {
+// can't be read, the title cache decides whether it already has it. Returns
+// false when the kill ended the read, so the title wasn't set.
+func (tc *TitleChecker) applyFullTitle(ctx context.Context, path, fullTitle string) (ok bool) {
 	if fullTitle == "" {
-		return
+		return true
 	}
 	if tc.mkv == nil || !tc.mkv.Available() {
-		return
+		return true
 	}
 	current, err := tc.mkv.ReadTitle(ctx, path)
+	if killed(ctx, err) {
+		fmt.Printf("  [STOP] %s: interrupted; MKV title not set\n", filepath.Base(path))
+		return false
+	}
 	if err != nil {
 		tc.warnUnreadTitle(path, err)
 		if cached, ok := tc.titleCache.Get(path); ok && cached == fullTitle {
-			return
+			return true
 		}
 	} else if current == fullTitle {
 		tc.titleCache.Set(path, fullTitle) // so a normal run keeps it
-		return
+		return true
 	}
 
 	origStat, err := os.Stat(path)
 	if err != nil {
 		fmt.Printf("  [!] Cannot read timestamps to restore, not setting title: %v\n", err)
-		return
+		return true
 	}
 
 	combined, rc, err := tc.mkv.Apply(path, []string{"--edit", "info", "--set", "title=" + fullTitle})
 	if err != nil {
 		fmt.Printf("  [!] mkvpropedit error: %v\n", err)
-		return
+		return true
 	}
 	if !mkvpropeditWrote(rc) {
 		fmt.Printf("  [!] mkvpropedit failed (rc=%d)\n%s\n", rc, strings.TrimSpace(combined))
-		return
+		return true
 	}
 
 	// Restore timestamps so normal mode's cutoff filter sees the original mtime.
@@ -349,9 +393,10 @@ func (tc *TitleChecker) applyFullTitle(ctx context.Context, path, fullTitle stri
 	tc.titleCache.Set(path, fullTitle)
 	if len(failed) > 0 {
 		fmt.Printf("  [X] MKV title set: %s (failed: %s)\n", fullTitle, strings.Join(failed, ", "))
-		return
+		return true
 	}
 	fmt.Printf("  [✓] MKV title set: %s\n", fullTitle)
+	return true
 }
 
 // warnUnreadTitle says the title cache stands in for a title ReadTitle couldn't

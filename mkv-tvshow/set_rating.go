@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -92,8 +93,9 @@ func applySetRating(ratingCache *RatingCache, mediaDir string, plans []setRating
 
 // runSetRating applies one NZ rating to every show under mediaDir, replacing
 // any cached value, then exits. It makes no TMDB, Plex, or network calls — the
-// ratings are pushed on the next normal (or --ratings-only) run.
-func runSetRating(ratingStr, mediaDir string, prompter Prompter) {
+// ratings are pushed on the next normal (or --ratings-only) run. A Ctrl+C up to
+// the answer changes nothing.
+func runSetRating(ctx context.Context, ratingStr, mediaDir string, prompter Prompter) {
 	rating, ok := ParseNZRating(ratingStr)
 	if !ok {
 		fmt.Fprintf(os.Stderr, "Error: %q is not a valid NZ rating. Expected one of: %s\n", ratingStr, validRatings)
@@ -137,6 +139,10 @@ func runSetRating(ratingStr, mediaDir string, prompter Prompter) {
 	}
 
 	ans, _ := prompter.Ask(fmt.Sprintf("\nApply %s to these %d show(s)? [y/N]: ", rating, len(plans)))
+	if ctx.Err() != nil {
+		fmt.Printf("\n%s No rating was set.\n", outcome(ctx))
+		return
+	}
 	if !confirmed(ans) {
 		fmt.Println("Aborted; no changes made.")
 		return

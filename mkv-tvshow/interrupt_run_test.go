@@ -86,6 +86,13 @@ func (m intMKV) ProbeAttachments(ctx context.Context, path string) (AttachmentIn
 	return m.fakeMKVRunner.ProbeAttachments(ctx, path)
 }
 
+func (m intMKV) ReadTitle(ctx context.Context, path string) (string, error) {
+	if err := m.in.step("read title"); err != nil {
+		return "", err
+	}
+	return m.fakeMKVRunner.ReadTitle(ctx, path)
+}
+
 func (m intMKV) Apply(path string, args []string) (string, int, error) {
 	_ = m.in.step("apply")
 	return m.fakeMKVRunner.Apply(path, args)

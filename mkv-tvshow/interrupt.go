@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"slices"
+	"time"
 )
 
 // interruptContext returns a context the first Ctrl+C cancels, so the run
@@ -44,6 +46,22 @@ func notify(c chan<- os.Signal, sigs ...os.Signal) {
 	}
 }
 
+// errInterrupted is a step that ended early, or wasn't started, because of an
+// interrupt.
+var errInterrupted = errors.New("interrupted")
+
+// sleepContext waits for d, or returns errInterrupted once ctx is cancelled.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return errInterrupted
+	case <-timer.C:
+		return nil
+	}
+}
+
 // newInterruptContext returns ctx, stop, which cancels it, and kill, which
 // cancels the kill context ctx carries for command.
 func newInterruptContext() (ctx context.Context, stop, kill context.CancelFunc) {
@@ -59,7 +77,7 @@ func watchSignals(w io.Writer, interrupts, quits <-chan os.Signal, stop, kill, r
 	select {
 	case <-interrupts:
 		stop()
-		fmt.Fprintln(w, "\ninterrupted: stopping before the next file (Ctrl+C again to stop sooner)")
+		fmt.Fprintln(w, "\ninterrupted: stopping after the current step (Ctrl+C again to stop sooner)")
 	case <-quits:
 		stop()
 		kill()

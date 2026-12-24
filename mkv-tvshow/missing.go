@@ -52,6 +52,7 @@ type MissingChecker struct {
 	tmdb       TMDBClient
 	prompter   Prompter
 	ignoreList *MissingIgnoreList
+	NotReached int // set by Run: tracked shows an interrupt left
 	LostSaves  int // set by Run: 1 when its ignore list changes couldn't be saved
 }
 
@@ -78,7 +79,8 @@ func NewMissingChecker(
 // queries TMDB for aired episodes, compares against local files, and reports
 // missing content. Whole missing seasons are identified before individual
 // missing episodes. The user is offered the option to add items to an ignore
-// list after each show.
+// list after each show. Once ctx is cancelled it starts no further lookup and
+// acts on no answer; the show in progress then counts as not reached too.
 func (mc *MissingChecker) Run(ctx context.Context) error {
 	today := time.Now().Format("2006-01-02")
 
@@ -89,21 +91,14 @@ func (mc *MissingChecker) Run(ctx context.Context) error {
 
 	anyFound := false
 	saver := newIgnoreSaver(mc.ignoreList)
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	for i, entry := range entries {
+		if ctx.Err() != nil {
+			mc.leave(entries[i:]...)
+			break
 		}
 		folder := entry.Name()
-		// Cache entries use the absolute folder path (legacy entries use the base
-		// name); try both so --missing works regardless of which format was stored.
-		showID, ok := mc.cache.Get(filepath.Join(mc.cfg.MediaDir, folder))
+		showID, ok := mc.checkedShow(entry)
 		if !ok {
-			showID, ok = mc.cache.Get(folder)
-		}
-		if !ok {
-			continue // not a tracked show
-		}
-		if mc.ignoreList.IsShowIgnored(showID) {
 			continue
 		}
 
@@ -111,6 +106,10 @@ func (mc *MissingChecker) Run(ctx context.Context) error {
 
 		// Fetch show details (includes season list and show name).
 		details, err := mc.tmdb.GetShow(ctx, showID)
+		if killed(ctx, err) {
+			mc.leave(entry)
+			continue
+		}
 		if err != nil {
 			fmt.Printf("Warning: could not fetch TMDB data for %q (ID %s): %v\n", folder, showID, err)
 			continue
@@ -154,6 +153,9 @@ func (mc *MissingChecker) Run(ctx context.Context) error {
 		sort.Ints(localSeasons)
 
 		for _, localSeason := range localSeasons {
+			if ctx.Err() != nil {
+				break
+			}
 			if mc.ignoreList.IsSeasonIgnored(showID, localSeason) {
 				continue
 			}
@@ -174,6 +176,9 @@ func (mc *MissingChecker) Run(ctx context.Context) error {
 
 			// Fetch the full episode list for the effective TMDB show/season.
 			sr, err := mc.tmdb.GetSeason(ctx, effectiveID, effectiveSeason)
+			if killed(ctx, err) {
+				break
+			}
 			if err != nil {
 				fmt.Printf("Warning: could not fetch season %d for %q: %v\n", localSeason, folder, err)
 				continue
@@ -238,6 +243,10 @@ func (mc *MissingChecker) Run(ctx context.Context) error {
 			}
 		}
 
+		if ctx.Err() != nil {
+			mc.leave(entry) // its seasons may not all have been checked
+			continue
+		}
 		if len(missing) == 0 {
 			continue
 		}
@@ -278,6 +287,10 @@ func (mc *MissingChecker) Run(ctx context.Context) error {
 		ans, err := mc.prompter.Ask(
 			"\nIgnore items? Enter numbers (e.g. \"1,3\"), \"all\" to ignore all listed, \"show\" to ignore the whole show, or press Enter to skip: ",
 		)
+		if ctx.Err() != nil {
+			mc.leave(entry)
+			continue
+		}
 		if err != nil || strings.TrimSpace(ans) == "" {
 			continue
 		}
@@ -327,11 +340,38 @@ func (mc *MissingChecker) Run(ctx context.Context) error {
 		mc.LostSaves = 1
 	}
 
+	if ctx.Err() != nil {
+		return nil
+	}
 	if !anyFound {
 		fmt.Println("No missing episodes found.")
 	}
 	fmt.Println("\nMissing episode check complete.")
 	return nil
+}
+
+// checkedShow returns the TMDB ID of the show directory entry, and whether Run
+// checks it: it is in the show cache and not on the ignore list.
+func (mc *MissingChecker) checkedShow(entry fs.DirEntry) (showID string, ok bool) {
+	if !entry.IsDir() {
+		return "", false
+	}
+	// Cache entries use the absolute folder path (legacy entries use the base
+	// name); try both so --missing works regardless of which format was stored.
+	showID, ok = mc.cache.Get(filepath.Join(mc.cfg.MediaDir, entry.Name()))
+	if !ok {
+		showID, ok = mc.cache.Get(entry.Name())
+	}
+	return showID, ok && !mc.ignoreList.IsShowIgnored(showID)
+}
+
+// leave counts the shows among entries as not reached.
+func (mc *MissingChecker) leave(entries ...fs.DirEntry) {
+	for _, entry := range entries {
+		if _, ok := mc.checkedShow(entry); ok {
+			mc.NotReached++
+		}
+	}
 }
 
 // buildTMDBPresentSet translates a set of local S##E## keys into TMDB-space
