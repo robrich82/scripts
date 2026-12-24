@@ -167,7 +167,7 @@ jobs:
       # those two: that directory's config merges in the root's Go tools.
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.15
+          version: 2026.12.16
           cache: false # a restored tool cache isn't checked against mise.lock
           working_directory: .github/renovate-validator
           install_args: node pnpm
