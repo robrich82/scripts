@@ -304,12 +304,18 @@ func outcome(ctx context.Context) string {
 	return "Done."
 }
 
-// notReached ends an interrupted run's summary with the files it left.
+// notReached ends an interrupted run's summary with the files it left, and
+// whether they are on the retry list: after a mistaken --cutoff-date, all of
+// those are tagged by the next run.
 func notReached(ctx context.Context, stats Stats) string {
 	if ctx.Err() == nil {
 		return ""
 	}
-	return fmt.Sprintf("  Not reached: %d", stats.NotReached)
+	line := fmt.Sprintf("  Not reached: %d", stats.NotReached)
+	if stats.Queued {
+		line += " (queued for the next run)"
+	}
+	return line
 }
 
 // exitIfInterrupted exits with 130, as a shell reports a Ctrl+C, once ctx is

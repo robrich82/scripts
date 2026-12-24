@@ -2056,7 +2056,7 @@ func TestRatingsOnly_DoesNotSetPlexAudioLanguage(t *testing.T) {
 
 	p := NewProcessor(Config{RatingsOnly: true}, cache, nil, tmdbClient, nil, nil, nil, nil, rc, nil, plexClient, nil)
 	// applyPlexRatings is called internally; simulate by calling it directly.
-	p.applyPlexRatings(t.Context(), "111", nil, "Show A", "", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", "Show A", "", false, ManualEntry{})
 
 	if len(plexClient.setLangCalls) != 0 {
 		t.Errorf("--ratings-only must not set Plex audio language, got %d calls", len(plexClient.setLangCalls))
@@ -2071,7 +2071,7 @@ func TestApplyPlexRatings_AudioLanguage(t *testing.T) {
 	tmdb := &langTMDB{fakeTMDB: &fakeTMDB{}, langs: map[string]string{"111": "ja"}}
 	run := func(cfg Config, plexClient *fakePlexClient) string {
 		p := NewProcessor(cfg, cacheWith(t, map[string]string{"Show A": "111"}), nil, tmdb, nil, nil, nil, nil, rc, nil, plexClient, nil)
-		return captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
+		return captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", "Show A", "Show A", false, ManualEntry{}) })
 	}
 
 	plexClient := &fakePlexClient{showRatingKey: "plex-99"}
@@ -2099,7 +2099,7 @@ func TestApplyPlexRatings_AudioLanguage(t *testing.T) {
 	tmdb.errs = map[string]error{"222": errors.New("tmdb down")}
 	plexClient = &fakePlexClient{showRatingKey: "plex-2"}
 	p := NewProcessor(Config{}, emptyCache(t), nil, tmdb, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	out = captureStdout(t, func() { p.applyPlexRatings(t.Context(), "222", nil, "Show B", "Show B", false, ManualEntry{}) })
+	out = captureStdout(t, func() { p.applyPlexRatings(t.Context(), "222", "Show B", "Show B", false, ManualEntry{}) })
 	if !strings.Contains(out, "[!] TMDB show lookup failed for ID 222 (original language unknown): tmdb down") || len(plexClient.setLangCalls) != 0 {
 		t.Errorf("TMDB error: %d calls; want none and a warning:\n%s", len(plexClient.setLangCalls), out)
 	}
@@ -2122,7 +2122,7 @@ func TestApplyPlexRatings_AudioLanguage_AltAccounts(t *testing.T) {
 		primary, alt = &fakePlexClient{showRatingKey: "plex-99"}, &fakePlexClient{setLangErr: altErr}
 		plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
 		p := NewProcessor(Config{}, emptyCache(t), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
-		out = captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
+		out = captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", "Show A", "Show A", false, ManualEntry{}) })
 		return out, primary, alt
 	}
 	const failed = `[i] Plex: audio language for "Show A" set to "ja-JP|alt=ja-JP"; alt: alt failed`
@@ -2153,7 +2153,7 @@ func TestApplyPlexRatings_AudioLanguage_AltHidden(t *testing.T) {
 		primary, alt := &fakePlexClient{showRatingKey: "plex-99"}, &fakePlexClient{setLangErr: ErrPlexNotFound}
 		plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: alt})
 		p := NewProcessor(Config{}, emptyCache(t), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
-		out := captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
+		out := captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", "Show A", "Show A", false, ManualEntry{}) })
 		return out, primary, alt
 	}
 
@@ -2180,7 +2180,7 @@ func TestApplyPlexRatings_AudioLanguage_NotFoundKeepsRecord(t *testing.T) {
 	primary := &fakePlexClient{showRatingKey: "plex-99", setLangErr: ErrPlexNotFound}
 	plexClient := newMultiPlexClient(primary, namedPlexClient{name: altAccount, client: &fakePlexClient{}})
 	p := NewProcessor(Config{}, emptyCache(t), nil, &fakeTMDB{showDetails: ShowDetails{OriginalLanguage: "ja"}}, nil, nil, nil, nil, rc, nil, plexClient, nil)
-	captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", false, ManualEntry{}) })
+	captureStdout(t, func() { p.applyPlexRatings(t.Context(), "111", "Show A", "Show A", false, ManualEntry{}) })
 
 	if _, ok := rc.GetPlexKey("111"); ok {
 		t.Error("Plex key kept; want it cleared")
@@ -2237,7 +2237,7 @@ func TestApplyPlexRatings_SetsDateFromDatesOverride(t *testing.T) {
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 1 {
 		t.Fatalf("expected 1 SetEpisodeMetadata call, got %d", len(plexClient.setEpMetaCalls))
@@ -2254,6 +2254,7 @@ func TestApplyPlexRatings_SetsDateFromDatesOverride(t *testing.T) {
 	}
 }
 
+// The run needn't have reached the remapped season, e.g. when it was interrupted.
 func TestApplyPlexRatings_UsesOverrideIDForRemappedSeason(t *testing.T) {
 	rc := emptyRatingCache(t)
 	rc.SetShowRating("111", RatingM)   // season 1 rating, cached under folder ID
@@ -2273,12 +2274,11 @@ func TestApplyPlexRatings_UsesOverrideIDForRemappedSeason(t *testing.T) {
 	p := &Processor{
 		ratingCache:    rc,
 		plex:           plexClient,
-		manualData:     map[string]ManualEntry{},
+		manualData:     map[string]ManualEntry{"My Show": {Overrides: map[string]SeasonOverride{"S02": {ID: "999"}}}},
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	// Season 2 is remapped to TMDB show 999.
-	p.applyPlexRatings(t.Context(), "111", map[int]string{1: "111", 2: "999"}, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", "My Show", "My Show", false, ManualEntry{})
 
 	got := map[string]NZRating{}
 	for _, c := range plexClient.setRatingCalls {
@@ -2320,7 +2320,7 @@ func TestApplyPlexRatings_SetsTitleFromTitleOverrides_WhenDateAlsoSet(t *testing
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 1 {
 		t.Fatalf("expected 1 SetEpisodeMetadata call, got %d", len(plexClient.setEpMetaCalls))
@@ -2356,7 +2356,7 @@ func TestApplyPlexRatings_TitleOverrideSkipped_WhenNoDate(t *testing.T) {
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 0 {
 		t.Errorf("expected no SetEpisodeMetadata calls when dates is absent, got %d", len(plexClient.setEpMetaCalls))
@@ -2390,7 +2390,7 @@ func TestApplyPlexRatings_InverseMappingApplied(t *testing.T) {
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 1 {
 		t.Fatalf("expected 1 SetEpisodeMetadata call, got %d: %+v", len(plexClient.setEpMetaCalls), plexClient.setEpMetaCalls)
@@ -2419,7 +2419,7 @@ func TestApplyPlexRatings_NoManualData_NoMetadataCalls(t *testing.T) {
 		sessionPlexKey: map[string]string{"111": "show-1"},
 		cfg:            Config{},
 	}
-	p.applyPlexRatings(t.Context(), "111", nil, "My Show", "My Show", false, ManualEntry{})
+	p.applyPlexRatings(t.Context(), "111", "My Show", "My Show", false, ManualEntry{})
 
 	if len(plexClient.setEpMetaCalls) != 0 {
 		t.Errorf("expected no SetEpisodeMetadata calls with no manual data, got %d", len(plexClient.setEpMetaCalls))

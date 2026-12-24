@@ -808,7 +808,8 @@ func (m *multiPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string
 // An alt that gets a 404 for a show another account reached in this call, or
 // the primary can see, is recorded with hiddenTagPrefix instead; when the
 // primary can't see it either, the key is stale and err is ErrPlexNotFound.
-// pushed reports whether any account succeeded.
+// pushed reports whether any account succeeded. A kill during an alt's push
+// ends it: err is then the kill's, with the record so far.
 func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error) {
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
@@ -843,6 +844,10 @@ func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey stri
 			m.altErrs[i] = errHiddenFromAccount
 			done[a.name] = hiddenTagPrefix + plexAudioLangTag(lang)
 			continue
+		}
+		if killed(ctx, err) {
+			delete(done, a.name)
+			return m.formatSignature(done), pushed, killContext(ctx).Err()
 		}
 		if m.altErrs[i] = err; err != nil {
 			delete(done, a.name)

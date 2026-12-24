@@ -234,7 +234,7 @@ func TestApplyPlexRatings_CountsFailures(t *testing.T) {
 			manual := ManualEntry{Dates: map[string]string{"S01E01": "2022-03-01"}}
 			p := NewProcessor(Config{}, nil, map[string]ManualEntry{"Show A": manual}, tc.tmdb, nil, nil, nil, nil, rc, nil, tc.plex, nil)
 			var errs int
-			captureStdout(t, func() { errs = p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", true, manual) })
+			captureStdout(t, func() { errs = p.applyPlexRatings(t.Context(), "111", "Show A", "Show A", true, manual) })
 			if errs != tc.want {
 				t.Errorf("errs = %d; want %d", errs, tc.want)
 			}
