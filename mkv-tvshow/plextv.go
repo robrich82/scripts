@@ -116,7 +116,7 @@ type OwnerLookup interface {
 
 // User implements OwnerLookup.
 func (c *plexTVClient) User(ctx context.Context) (plexTVUser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v2/user", nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodGet, c.baseURL+"/api/v2/user", nil)
 	if err != nil {
 		return plexTVUser{}, err
 	}

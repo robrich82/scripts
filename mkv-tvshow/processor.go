@@ -36,6 +36,33 @@ type Stats struct {
 	SkippedOld int
 	PlexErrors int // show-level Plex lookups and pushes, and the post-run library scan, that failed
 	LostSaves  int // caches whose changes this run couldn't save
+	NotReached int // files an interrupt left unprocessed
+}
+
+// leaveUnreached counts files an interrupt left unprocessed, leaving out those
+// the run wouldn't tag. When a cutoff applies it puts them on the retry list,
+// so a later run finishes them even once they fall before it; --ratings-only
+// and --all take every file anyway.
+func (p *Processor) leaveUnreached(stats *Stats, showFolder string, paths ...string) {
+	for _, path := range paths {
+		if !p.taggable(showFolder, filepath.Base(path)) {
+			continue
+		}
+		stats.NotReached++
+		if !p.cfg.CutoffDate.IsZero() && !p.cfg.RatingsOnly && p.retryList != nil {
+			p.retryList.Add(path)
+		}
+	}
+}
+
+// taggable reports whether Run tags file: it is an episode or, except under
+// --ratings-only, one of showFolder's manual_data extras.
+func (p *Processor) taggable(showFolder, file string) bool {
+	if epRe.MatchString(file) {
+		return true
+	}
+	_, isExtra := p.manualData[showFolder].Extras[strings.TrimSuffix(file, filepath.Ext(file))]
+	return isExtra && !p.cfg.RatingsOnly
 }
 
 // countTagged reports a file whose tags were written: "[✓] label: file", or,
@@ -139,8 +166,11 @@ func (p *Processor) Run(ctx context.Context) Stats {
 	showFiles := map[string][]string{}
 	var showOrder []string
 
-	// The callback never returns an error, so neither does WalkDir.
+	// The callback returns no error but SkipAll, so WalkDir returns none.
 	_ = filepath.WalkDir(p.cfg.MediaDir, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
 		if err != nil {
 			fmt.Printf("[!] Skipping unreadable %s: %v\n", path, err)
 			return nil
@@ -178,10 +208,22 @@ func (p *Processor) Run(ctx context.Context) Stats {
 		return nil
 	})
 
-	// Phase 2: process each show that has at least one qualifying file.
+	noteCutScan(ctx)
+
+	// Phase 2: process each show that has at least one qualifying file. Once
+	// ctx is cancelled no further show or file is started.
 	extrasProcessed := false
-	for _, showFolder := range showOrder {
-		showID := p.resolveShowID(ctx, showFolder)
+	for i, showFolder := range showOrder {
+		showID := "SKIP"
+		if ctx.Err() == nil {
+			showID = p.resolveShowID(ctx, showFolder)
+		}
+		if ctx.Err() != nil { // also when the Ctrl+C lands at the show's prompt
+			for _, show := range showOrder[i:] {
+				p.leaveUnreached(&stats, show, showFiles[show]...)
+			}
+			break
+		}
 		if showID == "SKIP" {
 			continue
 		}
@@ -194,9 +236,12 @@ func (p *Processor) Run(ctx context.Context) Stats {
 		mainPoster := ""
 		showFirstAirDate := ""
 		if !p.cfg.RatingsOnly {
-			if details, err := p.tmdb.GetShow(ctx, showID); err != nil {
+			switch details, err := p.tmdb.GetShow(ctx, showID); {
+			case killed(ctx, err):
+				// The file loop stops before the first file.
+			case err != nil:
 				fmt.Printf("[!] TMDB show lookup failed for %s (show poster and first air date unavailable): %v\n", showFolder, err)
-			} else {
+			default:
 				if details.PosterPath != "" {
 					mainPoster = tmdbImageBase + details.PosterPath
 				}
@@ -216,7 +261,12 @@ func (p *Processor) Run(ctx context.Context) Stats {
 		// remapped to a different TMDB show via manual_data overrides.
 		seasonEffectiveID := map[int]string{}
 
-		for _, path := range showFiles[showFolder] {
+		files := showFiles[showFolder]
+		for j, path := range files {
+			if ctx.Err() != nil {
+				p.leaveUnreached(&stats, showFolder, files[j:]...)
+				break
+			}
 			file := filepath.Base(path)
 			dir := filepath.Dir(path)
 
@@ -255,7 +305,7 @@ func (p *Processor) Run(ctx context.Context) Stats {
 						if posterSeason != 0 {
 							sr, err := p.seasonData(ctx, seasonCache, showID, posterSeason)
 							if err != nil {
-								p.failTMDBLookup(&stats, filePath, file, err)
+								p.failTMDBLookup(ctx, &stats, showFolder, filePath, err)
 								continue
 							}
 							if sr.PosterPath != "" {
@@ -267,7 +317,7 @@ func (p *Processor) Run(ctx context.Context) Stats {
 						if epNum > 0 {
 							sr, err := p.seasonData(ctx, seasonCache, showID, epSeason)
 							if err != nil {
-								p.failTMDBLookup(&stats, filePath, file, err)
+								p.failTMDBLookup(ctx, &stats, showFolder, filePath, err)
 								continue
 							}
 							for _, ep := range sr.Episodes {
@@ -299,15 +349,23 @@ func (p *Processor) Run(ctx context.Context) Stats {
 						}
 
 						rating := p.resolveEpisodeRating(ctx, showID, showName, filePath, posterSeason, 0)
+						if ctx.Err() != nil { // the rating may be a cut-short prompt's default
+							p.leaveUnreached(&stats, showFolder, filePath)
+							continue
+						}
 						deband := entry.resolveDeband(fmt.Sprintf("S%02d", posterSeason), "")
 						// Without a date or an episode reference, no date will ever come.
 						awaitingDate := stampDate == "" && epNum > 0
-						if wrote, failed := p.applyMKV(ctx, filePath, title, summary, showID, relDate, stampDate, posterURL, rating, deband); wrote {
+						wrote, failed, stopped := p.applyMKV(ctx, filePath, title, summary, showID, relDate, stampDate, posterURL, rating, deband)
+						switch {
+						case stopped:
+							p.leaveUnreached(&stats, showFolder, filePath)
+						case wrote:
 							p.trackRetry(filePath, file, awaitingDate, failed)
 							showTouched = true
 							extrasProcessed = true
 							stats.countTagged("Processed (extra)", file, failed)
-						} else {
+						default:
 							fmt.Printf("  [X] Failed (extra): %s\n", file)
 							stats.Failed++
 							p.trackTagFailure(filePath, file, awaitingDate)
@@ -330,13 +388,21 @@ func (p *Processor) Run(ctx context.Context) Stats {
 
 			// Resolve NZ content rating for this episode.
 			rating := p.resolveEpisodeRating(ctx, currID, showName, filePath, tmdbSeason, tmdbEpisode)
+			if ctx.Err() != nil { // the rating may be a cut-short prompt's default
+				p.leaveUnreached(&stats, showFolder, filePath)
+				continue
+			}
 
 			if p.cfg.RatingsOnly {
 				// Ratings-only mode: only write LAW_RATING to MKV, skip all other processing.
-				if failed, ok := p.applyRatingOnlyMKV(ctx, filePath, rating); ok {
+				failed, ok, stopped := p.applyRatingOnlyMKV(ctx, filePath, rating)
+				switch {
+				case stopped:
+					p.leaveUnreached(&stats, showFolder, filePath)
+				case ok:
 					showTouched = true
 					stats.countTagged("Rating updated", file, failed)
-				} else {
+				default:
 					fmt.Printf("  [X] Rating update failed: %s\n", file)
 					stats.Failed++
 				}
@@ -349,7 +415,7 @@ func (p *Processor) Run(ctx context.Context) Stats {
 			posterURL = mainPoster
 			sr, err := p.seasonData(ctx, seasonCache, currID, tmdbSeason)
 			if err != nil {
-				p.failTMDBLookup(&stats, filePath, file, err)
+				p.failTMDBLookup(ctx, &stats, showFolder, filePath, err)
 				continue
 			}
 			var prevDate string
@@ -406,7 +472,11 @@ func (p *Processor) Run(ctx context.Context) Stats {
 					fmt.Sprintf("S%02dE%02d", sNum, eNum),
 				)
 			}
-			if wrote, failed := p.applyMKV(ctx, filePath, title, summary, currID, relDate, stampDate, posterURL, rating, deband); wrote {
+			wrote, failed, stopped := p.applyMKV(ctx, filePath, title, summary, currID, relDate, stampDate, posterURL, rating, deband)
+			switch {
+			case stopped:
+				p.leaveUnreached(&stats, showFolder, filePath)
+			case wrote:
 				if isCached && title != cached {
 					p.titleCache.Set(filePath, title)
 					p.titleDirty = true
@@ -414,7 +484,7 @@ func (p *Processor) Run(ctx context.Context) Stats {
 				p.trackRetry(filePath, file, stampDate == "", failed)
 				showTouched = true
 				stats.countTagged("Processed", file, failed)
-			} else {
+			default:
 				fmt.Printf("  [X] Failed: %s\n", file)
 				stats.Failed++
 				p.trackTagFailure(filePath, file, stampDate == "")
@@ -424,7 +494,10 @@ func (p *Processor) Run(ctx context.Context) Stats {
 		}
 
 		// Update Plex, then save the rating cache with the Plex state that recorded.
-		stats.PlexErrors += p.applyPlexRatings(ctx, showID, seasonEffectiveID, showName, showFolder, showTouched, p.manualData[showFolder])
+		// After an interrupt only a show whose files this run tagged is updated.
+		if ctx.Err() == nil || showTouched {
+			stats.PlexErrors += p.applyPlexRatings(ctx, showID, seasonEffectiveID, showName, showFolder, showTouched, p.manualData[showFolder])
+		}
 		p.ratingSaver.save(showFolder)
 	}
 	for _, lost := range []bool{p.showSaver.finish(), p.ratingSaver.finish(), newRetrySaver(p.retryList).saveOnce(), p.saveChangedTitles()} {
@@ -437,7 +510,9 @@ func (p *Processor) Run(ctx context.Context) Stats {
 	// processed. The startup RefreshLibraries fires before tagging, so extras get
 	// untagged metadata on first discovery; this post-run scan picks up the tags.
 	if extrasProcessed && p.plex != nil {
-		if err := p.plex.RefreshLibraries(ctx); err != nil {
+		if err := p.plex.RefreshLibraries(ctx); killed(ctx, err) {
+			fmt.Println("[STOP] Plex: library not re-scanned for extras.")
+		} else if err != nil {
 			fmt.Printf("[!] Plex library refresh failed: %v\n", err)
 			stats.PlexErrors++
 		} else {
@@ -448,6 +523,13 @@ func (p *Processor) Run(ctx context.Context) Stats {
 	return stats
 }
 
+// noteCutScan says so when ctx was cancelled during the scan of MediaDir.
+func noteCutScan(ctx context.Context) {
+	if ctx.Err() != nil {
+		fmt.Println("[STOP] Scan interrupted; any files it hadn't listed yet aren't counted.")
+	}
+}
+
 // olderThan reports whether d was last modified before cutoff. A file whose
 // info can't be read counts as new, so it is processed rather than dropped.
 func olderThan(d fs.DirEntry, cutoff time.Time) bool {
@@ -456,7 +538,8 @@ func olderThan(d fs.DirEntry, cutoff time.Time) bool {
 }
 
 // resolveShowID returns the TMDB show ID for showFolder, prompting the user if
-// the show is not already cached or confirmed this session.
+// the show is not already cached or confirmed this session. Once ctx is
+// cancelled no answer is saved, and callers drop the result.
 func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string {
 	if p.sessionSkipped[showFolder] {
 		return "SKIP"
@@ -499,9 +582,15 @@ func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string
 	results, err := p.tmdb.SearchTV(ctx, searchQuery)
 	var resID string
 	if err != nil || len(results) == 0 {
-		ans, _ := p.prompter.Ask("No results. Enter TMDB ID or 's' to skip: ")
+		ans, err := p.prompter.Ask("No results. Enter TMDB ID or 's' to skip: ")
+		if ctx.Err() != nil {
+			return "SKIP"
+		}
 		ans = strings.TrimSpace(ans)
 		if strings.ToLower(ans) == "s" || ans == "" {
+			if err == nil { // an answer, not the end of input
+				p.retryList.RemoveUnder(cacheKey)
+			}
 			p.sessionSkipped[showFolder] = true
 			return "SKIP"
 		}
@@ -514,11 +603,15 @@ func (p *Processor) resolveShowID(ctx context.Context, showFolder string) string
 		}
 		fmt.Printf("Match: %s (%s)\n", best.Name, firstAir)
 		ans, _ := p.prompter.Ask("Correct? [y/n] or enter TMDB ID: ")
+		if ctx.Err() != nil { // a blank answer would accept the match
+			return "SKIP"
+		}
 		ans = strings.TrimSpace(ans)
 		switch strings.ToLower(ans) {
 		case "y", "yes", "":
 			resID = fmt.Sprintf("%d", best.ID)
 		case "n", "no", "s":
+			p.retryList.RemoveUnder(cacheKey)
 			p.sessionSkipped[showFolder] = true
 			return "SKIP"
 		default:
@@ -604,10 +697,12 @@ func (p *Processor) normalizeFilename(dir, file string) (string, string) {
 // differ or be empty) is used for filesystem timestamps. wrote is whether
 // mkvpropedit wrote the file; failed names the later steps that didn't
 // complete ("poster", "timestamps", "mtime", "ctime"). Errors are printed.
-func (p *Processor) applyMKV(ctx context.Context, filePath, title, summary, tmdbID, dateStr, stampDate, posterURL string, rating NZRating, deband bool) (wrote bool, failed []string) {
+// stopped is true when the kill came before mkvpropedit, which then never
+// runs: what was read by then may be cut short.
+func (p *Processor) applyMKV(ctx context.Context, filePath, title, summary, tmdbID, dateStr, stampDate, posterURL string, rating NZRating, deband bool) (wrote bool, failed []string, stopped bool) {
 	if !p.mkv.Available() {
 		fmt.Println("  [!] mkvpropedit not found in PATH")
-		return false, nil
+		return false, nil, false
 	}
 
 	args := []string{"--edit", "info", "--set", "title=" + title}
@@ -619,17 +714,21 @@ func (p *Processor) applyMKV(ctx context.Context, filePath, title, summary, tmdb
 	var tagsPath string
 	if xml := buildTagXML(summary, tmdbID, dateStr, rating, deband); xml != "" {
 		existing, err := p.mkv.ExtractTags(ctx, filePath)
+		if killed(ctx, err) {
+			printStopped(filePath)
+			return false, nil, true
+		}
 		if err != nil {
 			fmt.Printf("  [!] Failed to extract tags: %v\n", err)
-			return false, nil
+			return false, nil, false
 		}
 		if xml, err = mergeEpisodeTags(existing, xml); err != nil {
 			fmt.Printf("  [!] Failed to merge tags: %v\n", err)
-			return false, nil
+			return false, nil, false
 		}
 		if tagsPath, err = p.mkv.WriteTempTags(xml); err != nil {
 			fmt.Printf("  [!] Failed to write tags XML: %v\n", err)
-			return false, nil
+			return false, nil, false
 		}
 		args = append(args, "--tags", "all:"+tagsPath)
 	}
@@ -638,7 +737,9 @@ func (p *Processor) applyMKV(ctx context.Context, filePath, title, summary, tmdb
 	// so a missing poster or failed download leaves the old cover in place.
 	var posterPath string
 	if posterURL != "" {
-		if path, err := p.mkv.DownloadPoster(ctx, posterURL); err != nil {
+		if path, err := p.mkv.DownloadPoster(ctx, posterURL); killed(ctx, err) {
+			// Stopped below.
+		} else if err != nil {
 			fmt.Printf("  [!] Poster download failed; cover unchanged: %v\n", err)
 			failed = append(failed, "poster")
 		} else {
@@ -658,17 +759,20 @@ func (p *Processor) applyMKV(ctx context.Context, filePath, title, summary, tmdb
 		}
 	}
 
+	defer p.mkv.Cleanup(tagsPath, posterPath)
+	if killContext(ctx).Err() != nil {
+		printStopped(filePath)
+		return false, nil, true
+	}
 	combined, rc, err := p.mkv.Apply(filePath, args)
-	p.mkv.Cleanup(tagsPath, posterPath)
-
 	if err != nil {
 		fmt.Printf("  [!] subprocess error: %v\n", err)
-		return false, nil
+		return false, nil, false
 	}
 
 	if !mkvpropeditWrote(rc) {
 		fmt.Printf("  [!] mkvpropedit failed (rc=%d)\n%s\n", rc, strings.TrimSpace(combined))
-		return false, nil
+		return false, nil, false
 	}
 	if rc != 0 {
 		fmt.Printf("  [i] mkvpropedit returned rc=%d but reported success.\n%s\n", rc, combined)
@@ -686,11 +790,16 @@ func (p *Processor) applyMKV(ctx context.Context, filePath, title, summary, tmdb
 		dt, err := time.ParseInLocation("2006-01-02", datePart, time.Local)
 		if err != nil {
 			fmt.Printf("  [!] Air date %q can't be read; timestamps not set: %v\n", stampDate, err)
-			return true, append(failed, "timestamps")
+			return true, append(failed, "timestamps"), false
 		}
 		failed = append(failed, setFileTimes(p.timer, filePath, dt)...)
 	}
-	return true, failed
+	return true, failed, false
+}
+
+// printStopped says that the kill came before filePath was tagged.
+func printStopped(filePath string) {
+	fmt.Printf("  [STOP] %s: interrupted; not tagged\n", filepath.Base(filePath))
 }
 
 // setFileTimes sets filePath's modified and creation times to t through timer,
@@ -711,7 +820,9 @@ func setFileTimes(timer FileTimer, filePath string, t time.Time) (failed []strin
 // Cache hits are returned silently. When an external source finds a rating for
 // the first time it is shown and the user is prompted to confirm or override.
 // The result is cached at the show level to avoid re-prompting for subsequent
-// episodes of the same show within one run.
+// episodes of the same show within one run. Once ctx is cancelled the result
+// may be RatingNone or a default nobody accepted, and it isn't cached: callers
+// check ctx before using it.
 // filePath is the absolute path to the MKV being processed; used as a
 // last-resort Plex lookup when TMDB GUID and title matching both fail.
 func (p *Processor) resolveEpisodeRating(ctx context.Context, tmdbID, showName, filePath string, season, episode int) NZRating {
@@ -741,6 +852,9 @@ func (p *Processor) resolveEpisodeRating(ctx context.Context, tmdbID, showName, 
 	var suggested NZRating
 	for _, src := range p.ratingSources {
 		r, err := src.FetchEpisodeRating(ctx, tmdbID, showName, season, episode)
+		if killed(ctx, err) {
+			return RatingNone
+		}
 		if err != nil {
 			fmt.Printf("  [!] %s episode rating error: %v\n", src.Name(), err)
 			continue
@@ -753,6 +867,9 @@ func (p *Processor) resolveEpisodeRating(ctx context.Context, tmdbID, showName, 
 	if suggested == RatingNone {
 		for _, src := range p.ratingSources {
 			r, err := src.FetchShowRating(ctx, tmdbID, showName)
+			if killed(ctx, err) {
+				return RatingNone
+			}
 			if err != nil {
 				fmt.Printf("  [!] %s show rating error: %v\n", src.Name(), err)
 				continue
@@ -790,6 +907,9 @@ func (p *Processor) resolveEpisodeRating(ctx context.Context, tmdbID, showName, 
 		blankDoes = "skip"
 	}
 	r := askRating(p.prompter.Ask, header, def, blankDoes)
+	if ctx.Err() != nil {
+		return RatingNone
+	}
 	if r != RatingNone {
 		p.ratingCache.SetShowRating(tmdbID, r)
 	}
@@ -824,6 +944,9 @@ func (p *Processor) plexRatingDefault(ctx context.Context, tmdbID, showName, fil
 			showKey = key
 			break
 		}
+		if killed(ctx, err) {
+			return RatingNone
+		}
 		if err != nil && !errors.Is(err, ErrPlexNotFound) {
 			fmt.Printf("  [!] Plex: %s lookup failed for %q: %v\n", l.name, showName, err)
 			return RatingNone
@@ -837,6 +960,9 @@ func (p *Processor) plexRatingDefault(ctx context.Context, tmdbID, showName, fil
 		p.sessionPlexKey[tmdbID] = showKey
 	}
 	r, err := p.plex.GetContentRating(ctx, showKey)
+	if killed(ctx, err) {
+		return RatingNone
+	}
 	if err != nil {
 		fmt.Printf("  [!] Plex: rating fetch failed for %q: %v\n", showName, err)
 		return RatingNone
@@ -852,38 +978,38 @@ func (p *Processor) plexRatingDefault(ctx context.Context, tmdbID, showName, fil
 // The original file timestamps are preserved so that downstream tools (e.g.
 // mkv-tvshow in full mode) don't see every file as newly modified.
 // ok is true even when rating is RatingNone (nothing to do, not a failure);
-// failed is as rewriteTags'.
-func (p *Processor) applyRatingOnlyMKV(ctx context.Context, filePath string, rating NZRating) (failed []string, ok bool) {
+// failed and stopped are as rewriteTags'.
+func (p *Processor) applyRatingOnlyMKV(ctx context.Context, filePath string, rating NZRating) (failed []string, ok, stopped bool) {
 	if !p.mkv.Available() {
 		fmt.Println("  [!] mkvpropedit not found in PATH")
-		return nil, false
+		return nil, false, false
 	}
 	if rating == RatingNone {
-		return nil, true // nothing to write
+		return nil, true, false // nothing to write
 	}
 
 	// Skip if this file already has these tags written (avoids re-writing every run).
 	if p.ratingCache != nil && !p.cfg.OverwriteRatings && p.ratingCache.IsApplied(filePath, rating) {
-		return nil, true
+		return nil, true, false
 	}
 
-	failed, ok = p.rewriteTags(ctx, filePath, func(xml string) (string, error) {
+	failed, ok, stopped = p.rewriteTags(ctx, filePath, func(xml string) (string, error) {
 		return updateRatingInXML(xml, rating)
 	})
 	// Record that the tags have been written so subsequent runs can skip this file.
 	if ok && p.ratingCache != nil {
 		p.ratingCache.MarkApplied(filePath, rating)
 	}
-	return failed, ok
+	return failed, ok, stopped
 }
 
 // applyDebandOnlyMKV updates only the DEBAND tag in an MKV file, preserving
 // all other existing tags and restoring the original file timestamps afterward.
-// failed and ok are as rewriteTags'.
-func (p *Processor) applyDebandOnlyMKV(ctx context.Context, filePath string, deband bool) (failed []string, ok bool) {
+// Its results are rewriteTags'.
+func (p *Processor) applyDebandOnlyMKV(ctx context.Context, filePath string, deband bool) (failed []string, ok, stopped bool) {
 	if !p.mkv.Available() {
 		fmt.Println("  [!] mkvpropedit not found in PATH")
-		return nil, false
+		return nil, false, false
 	}
 	return p.rewriteTags(ctx, filePath, func(xml string) (string, error) {
 		return updateDebandInXML(xml, deband)
@@ -894,59 +1020,70 @@ func (p *Processor) applyDebandOnlyMKV(ctx context.Context, filePath string, deb
 // with mkvpropedit and restores the file's timestamps, so it appears
 // unmodified to other tools. ok is false when the tags weren't written; failed
 // names the timestamps ("mtime", "ctime") that couldn't be restored. Errors
-// are printed.
-func (p *Processor) rewriteTags(ctx context.Context, filePath string, update func(string) (string, error)) (failed []string, ok bool) {
+// are printed. stopped is applyMKV's.
+func (p *Processor) rewriteTags(ctx context.Context, filePath string, update func(string) (string, error)) (failed []string, ok, stopped bool) {
 	origStat, err := os.Stat(filePath)
 	if err != nil {
 		fmt.Printf("  [!] Cannot read timestamps to restore, not tagging: %v\n", err)
-		return nil, false
+		return nil, false, false
 	}
 
 	currentXML, err := p.mkv.ExtractTags(ctx, filePath)
+	if killed(ctx, err) {
+		printStopped(filePath)
+		return nil, false, true
+	}
 	if err != nil {
 		fmt.Printf("  [!] Failed to extract tags: %v\n", err)
-		return nil, false
+		return nil, false, false
 	}
 
 	updatedXML, err := update(currentXML)
 	if err != nil {
 		fmt.Printf("  [!] Failed to update tags: %v\n", err)
-		return nil, false
+		return nil, false, false
 	}
 
 	tagsPath, err := p.mkv.WriteTempTags(updatedXML)
 	if err != nil {
 		fmt.Printf("  [!] Failed to write tags XML: %v\n", err)
-		return nil, false
+		return nil, false, false
 	}
 
+	defer p.mkv.Cleanup(tagsPath)
+	if killContext(ctx).Err() != nil {
+		printStopped(filePath)
+		return nil, false, true
+	}
 	combined, rc, err := p.mkv.Apply(filePath, []string{"--tags", "all:" + tagsPath})
-	p.mkv.Cleanup(tagsPath)
-
 	if err != nil {
 		fmt.Printf("  [!] subprocess error: %v\n", err)
-		return nil, false
+		return nil, false, false
 	}
 	if !mkvpropeditWrote(rc) {
 		fmt.Printf("  [!] mkvpropedit failed (rc=%d)\n%s\n", rc, strings.TrimSpace(combined))
-		return nil, false
+		return nil, false, false
 	}
 
-	return setFileTimes(p.timer, filePath, origStat.ModTime()), true
+	return setFileTimes(p.timer, filePath, origStat.ModTime()), true, false
 }
 
 // RunDebandOnly scans MediaDir and updates only the DEBAND MKV tag for files
 // that have an explicit deband configuration in manual_data.json. It makes no
 // TMDB API calls and preserves all other existing tags and file timestamps.
-// Files with no deband configuration are skipped entirely.
+// Files with no deband configuration are skipped entirely. Once ctx is
+// cancelled no further file is touched; those left are counted as NotReached.
 func (p *Processor) RunDebandOnly(ctx context.Context) Stats {
 	var stats Stats
 
 	showFiles := map[string][]string{}
 	var showOrder []string
 
-	// The callback never returns an error, so neither does WalkDir.
+	// The callback returns no error but SkipAll, so WalkDir returns none.
 	_ = filepath.WalkDir(p.cfg.MediaDir, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
 		if err != nil {
 			fmt.Printf("[!] Skipping unreadable %s: %v\n", path, err)
 			return nil
@@ -973,6 +1110,8 @@ func (p *Processor) RunDebandOnly(ctx context.Context) Stats {
 		return nil
 	})
 
+	noteCutScan(ctx)
+
 	for _, showFolder := range showOrder {
 		entry, hasEntry := p.manualData[showFolder]
 		if !hasEntry {
@@ -982,7 +1121,10 @@ func (p *Processor) RunDebandOnly(ctx context.Context) Stats {
 		for _, path := range showFiles[showFolder] {
 			file := filepath.Base(path)
 			dir := filepath.Dir(path)
-			file, filePath := p.normalizeFilename(dir, file)
+			filePath := path
+			if ctx.Err() == nil {
+				file, filePath = p.normalizeFilename(dir, file)
+			}
 			stem := strings.TrimSuffix(file, filepath.Ext(file))
 
 			// Check extras first.
@@ -991,13 +1133,7 @@ func (p *Processor) RunDebandOnly(ctx context.Context) Stats {
 				if !entry.hasDebandConfig(seasonKey, "") {
 					continue
 				}
-				deband := entry.resolveDeband(seasonKey, "")
-				if failed, ok := p.applyDebandOnlyMKV(ctx, filePath, deband); ok {
-					stats.countTagged("Deband updated (extra)", file, failed)
-				} else {
-					fmt.Printf("  [X] Deband update failed: %s\n", file)
-					stats.Failed++
-				}
+				p.updateDeband(ctx, &stats, "Deband updated (extra)", filePath, entry.resolveDeband(seasonKey, ""))
 				continue
 			}
 
@@ -1014,13 +1150,7 @@ func (p *Processor) RunDebandOnly(ctx context.Context) Stats {
 				continue
 			}
 
-			deband := entry.resolveDeband(seasonKey, episodeKey)
-			if failed, ok := p.applyDebandOnlyMKV(ctx, filePath, deband); ok {
-				stats.countTagged("Deband updated", file, failed)
-			} else {
-				fmt.Printf("  [X] Deband update failed: %s\n", file)
-				stats.Failed++
-			}
+			p.updateDeband(ctx, &stats, "Deband updated", filePath, entry.resolveDeband(seasonKey, episodeKey))
 		}
 	}
 
@@ -1031,6 +1161,25 @@ func (p *Processor) RunDebandOnly(ctx context.Context) Stats {
 		}
 	}
 	return stats
+}
+
+// updateDeband sets filePath's DEBAND tag and counts the outcome, reporting it
+// under label. Once ctx is cancelled it only counts the file as not reached.
+func (p *Processor) updateDeband(ctx context.Context, stats *Stats, label, filePath string, deband bool) {
+	if ctx.Err() != nil {
+		stats.NotReached++
+		return
+	}
+	file := filepath.Base(filePath)
+	switch failed, ok, stopped := p.applyDebandOnlyMKV(ctx, filePath, deband); {
+	case stopped:
+		stats.NotReached++
+	case ok:
+		stats.countTagged(label, file, failed)
+	default:
+		fmt.Printf("  [X] Deband update failed: %s\n", file)
+		stats.Failed++
+	}
 }
 
 // saveChangedTitles saves the title cache when a rename or retitle changed it,
@@ -1046,10 +1195,21 @@ func (p *Processor) saveChangedTitles() (lost bool) {
 // showFolder is the show's directory name, used to look up manual_data overrides.
 // entry is the show's manual_data entry, supplying any per-account audio
 // language overrides. errs counts the lookups and pushes that failed, each
-// printed.
+// printed. The kill ends it with a line saying so, which isn't an error.
 func (p *Processor) applyPlexRatings(ctx context.Context, tmdbID string, seasonEffectiveID map[int]string, showName, showFolder string, touched bool, entry ManualEntry) (errs int) {
 	if p.plex == nil || p.ratingCache == nil {
 		return errs
+	}
+	// fail prints and counts err, unless the kill caused it: the caller then
+	// returns, as nothing after it could succeed.
+	fail := func(err error, format string, args ...any) (stop bool) {
+		if killed(ctx, err) {
+			fmt.Printf("  [STOP] Plex: %s interrupted; not fully updated\n", showName)
+			return true
+		}
+		fmt.Printf("  [!] Plex: "+format+": %v\n", append(args, err)...)
+		errs++
+		return false
 	}
 
 	// Use the showKey already discovered during rating lookup if available;
@@ -1060,15 +1220,13 @@ func (p *Processor) applyPlexRatings(ctx context.Context, tmdbID string, seasonE
 		showKey, err = p.plex.FindShowByTMDBID(ctx, tmdbID)
 		if err != nil {
 			if !errors.Is(err, ErrPlexNotFound) {
-				fmt.Printf("  [!] Plex: FindShowByTMDBID(%s): %v\n", tmdbID, err)
-				errs++
+				fail(err, "FindShowByTMDBID(%s)", tmdbID)
 			} else {
 				// Title fallback for shows using non-TMDB agents (e.g. HAMA).
 				var titleErr error
 				showKey, titleErr = p.plex.FindShowByTitle(ctx, showName)
 				if titleErr != nil && !errors.Is(titleErr, ErrPlexNotFound) {
-					fmt.Printf("  [!] Plex: FindShowByTitle(%q): %v\n", showName, titleErr)
-					errs++
+					fail(titleErr, "FindShowByTitle(%q)", showName)
 				}
 			}
 		}
@@ -1081,8 +1239,7 @@ func (p *Processor) applyPlexRatings(ctx context.Context, tmdbID string, seasonE
 
 	seasons, err := p.plex.GetSeasons(ctx, showKey)
 	if err != nil {
-		fmt.Printf("  [!] Plex: GetSeasons(%s): %v\n", showKey, err)
-		errs++
+		fail(err, "GetSeasons(%s)", showKey)
 		return errs
 	}
 
@@ -1103,8 +1260,9 @@ func (p *Processor) applyPlexRatings(ctx context.Context, tmdbID string, seasonE
 	for _, season := range seasons {
 		episodes, err := p.plex.GetEpisodes(ctx, season.RatingKey)
 		if err != nil {
-			fmt.Printf("  [!] Plex: GetEpisodes(%s) season %d: %v\n", season.RatingKey, season.SeasonNumber, err)
-			errs++
+			if fail(err, "GetEpisodes(%s) season %d", season.RatingKey, season.SeasonNumber) {
+				return errs
+			}
 			continue
 		}
 
@@ -1123,9 +1281,8 @@ func (p *Processor) applyPlexRatings(ctx context.Context, tmdbID string, seasonE
 			if !ok || r == RatingNone {
 				continue
 			}
-			if err := p.plex.SetContentRating(ctx, ep.RatingKey, PlexTypeEpisode, r); err != nil {
-				fmt.Printf("  [!] Plex: set episode %s rating: %v\n", ep.RatingKey, err)
-				errs++
+			if err := p.plex.SetContentRating(ctx, ep.RatingKey, PlexTypeEpisode, r); err != nil && fail(err, "set episode %s rating", ep.RatingKey) {
+				return errs
 			}
 			seasonMax = MaxRating(seasonMax, r)
 		}
@@ -1142,38 +1299,38 @@ func (p *Processor) applyPlexRatings(ctx context.Context, tmdbID string, seasonE
 				continue
 			}
 			epTitle := cleanMetadataTitle(manualEntry.TitleOverrides[localKey])
-			if err := p.plex.SetEpisodeMetadata(ctx, ep.RatingKey, epTitle, epDate); err != nil {
-				fmt.Printf("  [!] Plex: set episode %s metadata: %v\n", ep.RatingKey, err)
-				errs++
+			if err := p.plex.SetEpisodeMetadata(ctx, ep.RatingKey, epTitle, epDate); err != nil && fail(err, "set episode %s metadata", ep.RatingKey) {
+				return errs
 			}
 		}
 
 		if seasonMax != RatingNone {
-			if err := p.plex.SetContentRating(ctx, season.RatingKey, PlexTypeSeason, seasonMax); err != nil {
-				fmt.Printf("  [!] Plex: set season %s rating: %v\n", season.RatingKey, err)
-				errs++
+			if err := p.plex.SetContentRating(ctx, season.RatingKey, PlexTypeSeason, seasonMax); err != nil && fail(err, "set season %s rating", season.RatingKey) {
+				return errs
 			}
 			showMax = MaxRating(showMax, seasonMax)
 		}
 	}
 
 	if showMax != RatingNone {
-		if err := p.plex.SetContentRating(ctx, showKey, PlexTypeShow, showMax); err != nil {
-			fmt.Printf("  [!] Plex: set show %s rating: %v\n", showKey, err)
-			errs++
+		if err := p.plex.SetContentRating(ctx, showKey, PlexTypeShow, showMax); err != nil && fail(err, "set show %s rating", showKey) {
+			return errs
 		}
 	}
 
 	if !p.cfg.RatingsOnly {
-		if !p.applyPlexAudioLanguage(ctx, showKey, tmdbID, showName, entry) {
+		switch err := p.applyPlexAudioLanguage(ctx, showKey, tmdbID, showName, entry); {
+		case killed(ctx, err):
+			fail(err, "")
+			return errs
+		case err != nil: // already printed
 			errs++
 		}
 	}
 
 	if touched {
 		if err := p.plex.RefreshMetadata(ctx, showKey); err != nil {
-			fmt.Printf("  [!] Plex: refresh metadata for show %s: %v\n", showKey, err)
-			errs++
+			fail(err, "refresh metadata for show %s", showKey)
 		} else {
 			fmt.Printf("  [i] Plex: metadata refresh triggered for show %s\n", showKey)
 		}
@@ -1259,10 +1416,16 @@ func (p *Processor) trackTagFailure(filePath, file string, awaitingDate bool) {
 
 // failTMDBLookup reports a failed TMDB season lookup for file and leaves it
 // untagged rather than writing partial metadata. The retry list brings it back
-// on the next run even once it falls before the cutoff.
-func (p *Processor) failTMDBLookup(stats *Stats, filePath, file string, err error) {
+// on the next run even once it falls before the cutoff. A lookup the kill
+// ended leaves the file unreached instead.
+func (p *Processor) failTMDBLookup(ctx context.Context, stats *Stats, showFolder, filePath string, err error) {
+	if killed(ctx, err) {
+		printStopped(filePath)
+		p.leaveUnreached(stats, showFolder, filePath)
+		return
+	}
 	fmt.Printf("  [!] TMDB season lookup failed: %v\n", err)
-	fmt.Printf("  [X] Failed: %s\n", file)
+	fmt.Printf("  [X] Failed: %s\n", filepath.Base(filePath))
 	p.retryList.Add(filePath)
 	stats.Failed++
 }
@@ -1273,37 +1436,42 @@ func (p *Processor) failTMDBLookup(stats *Stats, filePath, file string, err erro
 // overwritten on subsequent runs. The language is manual_data.json's "language"
 // if set, otherwise TMDB's original_language; "alt-language" and
 // "alt2-language" override it for the corresponding alt accounts. Nothing is
-// applied when no language is known for the primary account. ok is false when
-// the TMDB lookup or the push failed (printed); a failed alt account is only
-// named, as in --language-only.
-func (p *Processor) applyPlexAudioLanguage(ctx context.Context, showKey, tmdbID, showName string, entry ManualEntry) (ok bool) {
+// applied when no language is known for the primary account. It returns the
+// error of a failed TMDB lookup or push, printed unless the kill caused it; a
+// failed alt account is only named, as in --language-only.
+func (p *Processor) applyPlexAudioLanguage(ctx context.Context, showKey, tmdbID, showName string, entry ManualEntry) error {
 	if p.ratingCache == nil {
-		return true
+		return nil
 	}
 	langs, err := p.showAudioLangs(ctx, tmdbID, entry)
+	if killed(ctx, err) {
+		return err
+	}
 	if err != nil {
 		fmt.Printf("  [!] TMDB show lookup failed for ID %s (original language unknown): %v\n", tmdbID, err)
-		return false
+		return err
 	}
 	if langs.Default == "" {
-		return true
+		return nil
 	}
 	applied, due := p.languageDue(tmdbID, langs)
 	if !due {
-		return true
+		return nil
 	}
 	set, altSuffix, err := p.setAudioLanguage(ctx, showKey, tmdbID, langs, applied)
 	switch {
 	case errors.Is(err, ErrPlexNotFound):
 		// Plex lost the key just looked up: it is cleared and the record
 		// kept, so the next run looks it up again and retries.
+	case killed(ctx, err):
+		return err
 	case err != nil:
 		fmt.Printf("  [!] Plex: set audio language for %q: %v\n", showName, err)
-		return false
+		return err
 	case set != "" || altSuffix != "":
 		fmt.Printf("  [i] Plex: audio language for %q set to %q%s\n", showName, appliedLangSignature(p.plex, langs), altSuffix)
 	}
-	return true
+	return nil
 }
 
 // showAudioLangs returns the show's audio languages from its manual_data.json

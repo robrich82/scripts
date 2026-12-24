@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,7 +31,8 @@ func retryToday() time.Time {
 
 // RetryList is a persistent set of file paths to re-process on every run
 // regardless of mod-time cutoff: ones without a real air date yet, whose TMDB
-// lookup failed, or whose tag write, poster or timestamps failed. Each entry
+// lookup failed, whose tag write, poster or timestamps failed, or that an
+// interrupted run didn't reach. Each entry
 // counts the runs in a row that failed a step, from the date of the first;
 // waiting on an air date, a failed TMDB lookup or missing mkvpropedit doesn't
 // count.
@@ -199,6 +202,15 @@ func (r *RetryList) Move(from, to string) bool {
 // Remove removes path from the retry list.
 func (r *RetryList) Remove(path string) {
 	delete(r.data, pathKey(path))
+}
+
+// RemoveUnder removes every entry inside dir. A nil list has none.
+func (r *RetryList) RemoveUnder(dir string) {
+	if r == nil {
+		return
+	}
+	prefix := pathKey(dir) + string(filepath.Separator)
+	maps.DeleteFunc(r.data, func(k string, _ retryEntry) bool { return strings.HasPrefix(k, prefix) })
 }
 
 // Len returns the number of entries in the retry list.

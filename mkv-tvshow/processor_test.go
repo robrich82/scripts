@@ -2495,10 +2495,10 @@ func TestApplyPaths_MkvpropeditWarningIsSuccess(t *testing.T) {
 }
 
 // wroteMKV is applyMKV's wrote result, for tests that only check it.
-func wroteMKV(wrote bool, _ []string) bool { return wrote }
+func wroteMKV(wrote bool, _ []string, _ bool) bool { return wrote }
 
 // tagOnlyOK is a tag-only update's ok result, for tests that only check it.
-func tagOnlyOK(_ []string, ok bool) bool { return ok }
+func tagOnlyOK(_ []string, ok, _ bool) bool { return ok }
 
 // An entry cached under the bare folder name asks the same question.
 func TestResolveShowID_LegacyCacheKey_Answers(t *testing.T) {

@@ -157,7 +157,7 @@ func (c *httpPlexClient) plexGet(ctx context.Context, path string) (*http.Respon
 // URL, so transport errors (which print the URL) can't leak it.
 func (c *httpPlexClient) plexRequest(ctx context.Context, method, path string) (*http.Response, error) {
 	u := c.baseURL + path
-	req, err := http.NewRequestWithContext(ctx, method, u, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), method, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +548,7 @@ func (c *httpPlexClient) SetEpisodeMetadata(ctx context.Context, ratingKey, titl
 		path += "&originallyAvailableAt.value=" + url.QueryEscape(originallyAvailableAt) + "&originallyAvailableAt.locked=1"
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}
@@ -607,7 +607,7 @@ func (c *httpPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string,
 	path := fmt.Sprintf("/library/metadata/%s/prefs?audioLanguage=%s",
 		ratingKey, url.QueryEscape(plexAudioLangTag(langs.Default)))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}
@@ -945,7 +945,7 @@ func (c *httpPlexClient) SetContentRating(ctx context.Context, ratingKey string,
 	path := fmt.Sprintf("/library/metadata/%s?type=%d&id=%s&contentRating.value=%s&contentRating.locked=1",
 		ratingKey, itemType, ratingKey, url.QueryEscape(plexRating))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}
