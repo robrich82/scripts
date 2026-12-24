@@ -157,7 +157,7 @@ func (c *httpPlexClient) plexGet(ctx context.Context, path string) (*http.Respon
 // URL, so transport errors (which print the URL) can't leak it.
 func (c *httpPlexClient) plexRequest(ctx context.Context, method, path string) (*http.Response, error) {
 	u := c.baseURL + path
-	req, err := http.NewRequestWithContext(ctx, method, u, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), method, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +548,7 @@ func (c *httpPlexClient) SetEpisodeMetadata(ctx context.Context, ratingKey, titl
 		path += "&originallyAvailableAt.value=" + url.QueryEscape(originallyAvailableAt) + "&originallyAvailableAt.locked=1"
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}
@@ -607,7 +607,7 @@ func (c *httpPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string,
 	path := fmt.Sprintf("/library/metadata/%s/prefs?audioLanguage=%s",
 		ratingKey, url.QueryEscape(plexAudioLangTag(langs.Default)))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}
@@ -808,7 +808,8 @@ func (m *multiPlexClient) SetAudioLanguage(ctx context.Context, ratingKey string
 // An alt that gets a 404 for a show another account reached in this call, or
 // the primary can see, is recorded with hiddenTagPrefix instead; when the
 // primary can't see it either, the key is stale and err is ErrPlexNotFound.
-// pushed reports whether any account succeeded.
+// pushed reports whether any account succeeded. A kill during an alt's push
+// ends it: err is then the kill's, with the record so far.
 func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (record string, pushed bool, err error) {
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
@@ -843,6 +844,10 @@ func (m *multiPlexClient) setLanguagePending(ctx context.Context, ratingKey stri
 			m.altErrs[i] = errHiddenFromAccount
 			done[a.name] = hiddenTagPrefix + plexAudioLangTag(lang)
 			continue
+		}
+		if killed(ctx, err) {
+			delete(done, a.name)
+			return m.formatSignature(done), pushed, killContext(ctx).Err()
 		}
 		if m.altErrs[i] = err; err != nil {
 			delete(done, a.name)
@@ -945,7 +950,7 @@ func (c *httpPlexClient) SetContentRating(ctx context.Context, ratingKey string,
 	path := fmt.Sprintf("/library/metadata/%s?type=%d&id=%s&contentRating.value=%s&contentRating.locked=1",
 		ratingKey, itemType, ratingKey, url.QueryEscape(plexRating))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}

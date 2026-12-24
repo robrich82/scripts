@@ -29,10 +29,10 @@ func retryToday() time.Time {
 
 // RetryList is a persistent set of file paths to re-process on every run
 // regardless of mod-time cutoff: ones without a real air date yet, whose TMDB
-// lookup failed, or whose tag write, poster or timestamps failed. Each entry
-// counts the runs in a row that failed a step, from the date of the first;
-// waiting on an air date, a failed TMDB lookup or missing mkvpropedit doesn't
-// count.
+// lookup failed, whose tag write, poster or timestamps failed, or that an
+// interrupted run didn't reach. Each entry counts the runs in a row that failed
+// a step, from the date of the first; waiting on an air date, a failed TMDB
+// lookup or missing mkvpropedit doesn't count.
 type RetryList struct {
 	path string
 	data map[string]retryEntry // pathKey → entry
@@ -43,12 +43,16 @@ type retryEntry struct {
 	path  string    // as last spelled, which Save writes
 	fails int       // failed runs in a row
 	since time.Time // date of the first of them; zero when fails is 0
+	// The directory of the show an interrupt queued it for, when that show had
+	// no TMDB match yet; otherwise "".
+	newShow string
 }
 
 // retryJSON is a retry entry as pending_dates.json holds it.
 type retryJSON struct {
-	Fails int    `json:"fails"`
-	Since string `json:"since,omitempty"` // YYYY-MM-DD
+	Fails   int    `json:"fails"`
+	Since   string `json:"since,omitempty"` // YYYY-MM-DD
+	NewShow string `json:"new_show,omitempty"`
 }
 
 // newRetryList returns an empty retry list that saves to path.
@@ -118,7 +122,7 @@ func parseRetryEntry(path string, v json.RawMessage) (retryEntry, error) {
 	if err := json.Unmarshal(v, &j); err != nil {
 		return e, err
 	}
-	e.fails = j.Fails
+	e.fails, e.newShow = j.Fails, j.NewShow
 	switch {
 	case j.Since != "":
 		since, err := time.ParseInLocation(time.DateOnly, j.Since, time.Local)
@@ -142,8 +146,17 @@ func (r *RetryList) Has(path string) bool {
 func (r *RetryList) Add(path string) {
 	k := pathKey(path)
 	e := r.data[k]
-	e.path = path
+	e.path, e.newShow = path, ""
 	r.data[k] = e
+}
+
+// AddNewShow adds path, a file of the show directory dir that has no TMDB match
+// yet, for DropNewShow. An entry path already has stays as it is, so a run
+// started in the wrong directory doesn't take over one queued for the real show.
+func (r *RetryList) AddNewShow(path, dir string) {
+	if !r.Has(path) {
+		r.data[pathKey(path)] = retryEntry{path: path, newShow: dir}
+	}
 }
 
 // Keep keeps path on the retry list after a run in which no step failed,
@@ -158,7 +171,7 @@ func (r *RetryList) Keep(path string) {
 func (r *RetryList) Fail(path string) (gaveUp bool, runs, days int) {
 	k := pathKey(path)
 	e := r.data[k]
-	e.path = path
+	e.path, e.newShow = path, ""
 	e.fails++
 	today := retryToday()
 	if e.since.IsZero() || e.since.After(today) { // a later date means the clock was ahead
@@ -201,6 +214,17 @@ func (r *RetryList) Remove(path string) {
 	delete(r.data, pathKey(path))
 }
 
+// DropNewShow removes the entries AddNewShow added for dir and returns how many
+// there were. Any others inside dir stay: when a run starts in the wrong
+// directory, dir can be a season of a show, or hold several shows.
+func (r *RetryList) DropNewShow(dir string) int {
+	before := len(r.data)
+	maps.DeleteFunc(r.data, func(_ string, e retryEntry) bool {
+		return e.newShow != "" && pathKey(e.newShow) == pathKey(dir)
+	})
+	return before - len(r.data)
+}
+
 // Len returns the number of entries in the retry list.
 func (r *RetryList) Len() int {
 	return len(r.data)
@@ -224,7 +248,7 @@ func (r *RetryList) CleanStalePaths() int {
 func (r *RetryList) Save() error {
 	out := make(map[string]retryJSON, len(r.data))
 	for _, e := range r.data {
-		j := retryJSON{Fails: e.fails}
+		j := retryJSON{Fails: e.fails, NewShow: e.newShow}
 		if !e.since.IsZero() {
 			j.Since = e.since.Format(time.DateOnly)
 		}

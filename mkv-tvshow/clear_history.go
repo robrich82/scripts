@@ -743,7 +743,7 @@ func runClearHistory(ctx context.Context, args []string, account string) {
 		server:    newHTTPPlexClient(plexURL, plexToken),
 		owner:     plexTV,
 		cloud:     plexTV,
-		prompt:    newStdinPrompter(),
+		prompt:    newPrompter(ctx, os.Stdin, os.Stdout),
 		recordDir: cfgDir,
 		out:       os.Stdout,
 		now:       time.Now,

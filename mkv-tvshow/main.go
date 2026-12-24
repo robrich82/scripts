@@ -86,7 +86,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error getting working directory: %v\n", err)
 			os.Exit(1)
 		}
-		runSetRating(*setRating, mediaDir, newStdinPrompter())
+		runSetRating(*setRating, mediaDir, newPrompter(ctx, os.Stdin, os.Stdout))
 		return
 	}
 
@@ -127,10 +127,12 @@ func main() {
 		}
 		cfg := Config{MediaDir: mediaDir}
 		processor := NewProcessor(cfg, nil, debandManualData, nil, mkv, nil, timer, debandRetryList, nil, nil, nil, debandTitleCache)
+		ctx = interruptContext()
 		fmt.Printf("Updating DEBAND tags in %s...\n", mediaDir)
 		stats := processor.RunDebandOnly(ctx)
-		fmt.Printf("\nDone. Updated: %d  Failed: %d\n", stats.Success, stats.Failed)
+		fmt.Printf("\n%s Updated: %d  Failed: %d%s\n", outcome(ctx), stats.Success, stats.Failed, notReached(ctx, stats))
 		exitIfSavesLost(stats.LostSaves)
+		exitIfInterrupted(ctx)
 		return
 	}
 
@@ -162,8 +164,6 @@ func main() {
 		}
 	}
 
-	prompter := newStdinPrompter()
-
 	cache, err := LoadCache(filepath.Join(cfgDir, "show_cache.json"))
 	if err != nil {
 		exitOnCacheLoadError(filepath.Join(cfgDir, "show_cache.json"), err)
@@ -183,7 +183,7 @@ func main() {
 			os.Exit(1)
 		}
 		cfg := Config{MediaDir: mediaDir}
-		checker := NewMissingChecker(cfg, cache, missingManualData, tmdb, prompter, ignoreList)
+		checker := NewMissingChecker(cfg, cache, missingManualData, tmdb, newPrompter(ctx, os.Stdin, os.Stdout), ignoreList)
 		fmt.Printf("Checking for missing episodes in %s...\n", mediaDir)
 		if err := checker.Run(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -231,7 +231,7 @@ func main() {
 			exitOnCacheLoadError(filepath.Join(cfgDir, "pending_dates.json"), err)
 		}
 		cfg := Config{MediaDir: mediaDir}
-		checker := NewTitleChecker(cfg, cache, titleManualData, tmdb, prompter, mkv, titleCache, timer, retryList)
+		checker := NewTitleChecker(cfg, cache, titleManualData, tmdb, newPrompter(ctx, os.Stdin, os.Stdout), mkv, titleCache, timer, retryList)
 		fmt.Printf("Checking episode titles in %s...\n", mediaDir)
 		checker.Run(ctx)
 		exitIfSavesLost(checker.LostSaves)
@@ -274,8 +274,11 @@ func main() {
 		plexClient = newMultiPlexClient(newHTTPPlexClient(plexURL, plexToken), altPlexClients(plexURL)...)
 	}
 
+	ctx = interruptContext()
 	if plexClient != nil {
-		if err := plexClient.RefreshLibraries(ctx); err != nil {
+		if err := plexClient.RefreshLibraries(ctx); killed(ctx, err) {
+			fmt.Println("[STOP] Plex: libraries not refreshed.")
+		} else if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Plex library refresh failed: %v\n", err)
 		} else {
 			fmt.Println("Plex libraries refreshed.")
@@ -284,12 +287,43 @@ func main() {
 
 	fmt.Printf("Scanning %s...\n", mediaDir)
 
-	processor := NewProcessor(cfg, cache, manualData, tmdb, mkv, prompter, timer, retryList, ratingCache, sources, plexClient, titleCache)
+	processor := NewProcessor(cfg, cache, manualData, tmdb, mkv, newPrompter(ctx, os.Stdin, os.Stdout), timer, retryList, ratingCache, sources, plexClient, titleCache)
 	stats := processor.Run(ctx)
 
-	fmt.Printf("\nDone. Success: %d  Failed: %d  Skipped (old): %d  Plex errors: %d\n",
-		stats.Success, stats.Failed, stats.SkippedOld, stats.PlexErrors)
+	fmt.Printf("\n%s Success: %d  Failed: %d  Skipped (old): %d  Plex errors: %d%s\n",
+		outcome(ctx), stats.Success, stats.Failed, stats.SkippedOld, stats.PlexErrors, notReached(ctx, stats))
 	exitIfSavesLost(stats.LostSaves)
+	exitIfInterrupted(ctx)
+}
+
+// outcome heads a run's summary.
+func outcome(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return "INTERRUPTED."
+	}
+	return "Done."
+}
+
+// notReached ends an interrupted run's summary with the files it left, and
+// whether they are on the retry list: after a mistaken --cutoff-date, all of
+// those are tagged by the next run.
+func notReached(ctx context.Context, stats Stats) string {
+	if ctx.Err() == nil {
+		return ""
+	}
+	line := fmt.Sprintf("  Not reached: %d", stats.NotReached)
+	if stats.Queued {
+		line += " (queued for the next run)"
+	}
+	return line
+}
+
+// exitIfInterrupted exits with 130, as a shell reports a Ctrl+C, once ctx is
+// cancelled.
+func exitIfInterrupted(ctx context.Context) {
+	if ctx.Err() != nil {
+		os.Exit(130)
+	}
 }
 
 // oneShotMode is a flag that picks what a run does instead of the main pass.

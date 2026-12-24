@@ -108,7 +108,7 @@ var errTMDBNotFound = errors.New("TMDB request failed: status 404 Not Found")
 // into an empty struct — indistinguishable from a genuine "no data" result, and
 // worse, that empty result then gets cached for the rest of the run.
 func (c *httpTMDBClient) getTMDB(ctx context.Context, u string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodGet, u, nil)
 	if err != nil {
 		return nil, redactAPIKey(err)
 	}

@@ -170,7 +170,7 @@ var cacheLoses = map[string]string{
 	"show_cache.json":     "every show's TMDB match, so the next run searches TMDB for each show and asks you to confirm it again",
 	"title_cache.json":    "the full episode titles --title-check wrote, so a normal run may set shorter titles from the filenames",
 	"rating_cache.json":   "the NZ ratings, including ones you entered, and which files and Plex shows have them applied",
-	"pending_dates.json":  "the episodes to retry (no air date yet, or a failed TMDB lookup), so they are rechecked only with --all or once modified",
+	"pending_dates.json":  "the episodes to retry (no air date yet, a failed step or TMDB lookup, or left by an interrupted run), so they are rechecked only with --all or once modified",
 	"missing_ignore.json": "the shows, seasons and episodes you told --missing to ignore",
 }
 

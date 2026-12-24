@@ -89,7 +89,7 @@ func TestApplyMKV_FailedSteps(t *testing.T) {
 			var wrote bool
 			var failed []string
 			out := captureStdout(t, func() {
-				wrote, failed = p.applyMKV(t.Context(), "ep.mkv", "T", "", "", "", tc.stampDate, "http://example.com/p.jpg", RatingNone, false)
+				wrote, failed, _ = p.applyMKV(t.Context(), "ep.mkv", "T", "", "", "", tc.stampDate, "http://example.com/p.jpg", RatingNone, false)
 			})
 			if !wrote {
 				t.Error("wrote = false; want true, mkvpropedit succeeded")
@@ -113,7 +113,7 @@ func TestApplyMKV_NotWrittenNamesNoSteps(t *testing.T) {
 	var wrote bool
 	var failed []string
 	captureStdout(t, func() {
-		wrote, failed = p.applyMKV(t.Context(), "ep.mkv", "T", "", "", "", "2022-03-01T00:00:00Z", "http://example.com/p.jpg", RatingNone, false)
+		wrote, failed, _ = p.applyMKV(t.Context(), "ep.mkv", "T", "", "", "", "2022-03-01T00:00:00Z", "http://example.com/p.jpg", RatingNone, false)
 	})
 	if wrote || failed != nil {
 		t.Errorf("wrote = %v, failed = %q; want false and none", wrote, failed)
@@ -234,7 +234,7 @@ func TestApplyPlexRatings_CountsFailures(t *testing.T) {
 			manual := ManualEntry{Dates: map[string]string{"S01E01": "2022-03-01"}}
 			p := NewProcessor(Config{}, nil, map[string]ManualEntry{"Show A": manual}, tc.tmdb, nil, nil, nil, nil, rc, nil, tc.plex, nil)
 			var errs int
-			captureStdout(t, func() { errs = p.applyPlexRatings(t.Context(), "111", nil, "Show A", "Show A", true, manual) })
+			captureStdout(t, func() { errs = p.applyPlexRatings(t.Context(), "111", "Show A", "Show A", true, manual) })
 			if errs != tc.want {
 				t.Errorf("errs = %d; want %d", errs, tc.want)
 			}

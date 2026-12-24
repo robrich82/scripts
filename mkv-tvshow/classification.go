@@ -87,7 +87,7 @@ func (c *classificationSource) scrapeResults(ctx context.Context, showName strin
 // fetch returns the whole body, so a page cut off short of its stated length
 // is an error rather than parsed as complete.
 func (c *classificationSource) fetch(ctx context.Context, pageURL string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodGet, pageURL, nil)
 	if err != nil {
 		return nil, err
 	}

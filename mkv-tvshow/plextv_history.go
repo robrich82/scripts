@@ -117,7 +117,7 @@ func (c *plexTVClient) graphQL(ctx context.Context, operation, query string, var
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.communityURL+"/api", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPost, c.communityURL+"/api", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

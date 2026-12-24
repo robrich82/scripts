@@ -75,10 +75,11 @@ func (r *realMKVRunner) ProbeAttachments(ctx context.Context, filePath string) (
 	if r.mkvmerge == "" {
 		return AttachmentInfo{}, nil
 	}
-	out, err := exec.CommandContext(ctx, r.mkvmerge, "-i", filePath).CombinedOutput()
+	out, err := command(ctx, r.mkvmerge, "-i", filePath).CombinedOutput()
 	if err != nil {
-		// mkvmerge may exit non-zero for warnings; treat output as valid
-		if len(out) == 0 {
+		// mkvmerge may exit non-zero for warnings; treat output as valid,
+		// unless the kill may have cut it short.
+		if err := commandErr(ctx, err); len(out) == 0 || killContext(ctx).Err() != nil {
 			return AttachmentInfo{}, err
 		}
 	}
@@ -91,14 +92,15 @@ func (r *realMKVRunner) ProbeAttachments(ctx context.Context, filePath string) (
 
 func (r *realMKVRunner) Apply(filePath string, extraArgs []string) (string, int, error) {
 	args := append([]string{filePath}, extraArgs...)
-	cmd := exec.CommandContext(context.Background(), r.mkvpropedit, args...)
+	// Never killed, but isolated so the terminal's Ctrl+C doesn't reach it.
+	cmd := command(context.Background(), r.mkvpropedit, args...)
 	out, err := cmd.CombinedOutput()
 	combined := string(out)
 	rc := 0
 	if cmd.ProcessState != nil {
 		rc = cmd.ProcessState.ExitCode()
 	}
-	// exec.Command returns an *exec.ExitError for non-zero exits; that is not an
+	// A non-zero exit is an *exec.ExitError; that is not an
 	// "exec error" for our purposes — the caller inspects rc and combined.
 	if err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
@@ -123,7 +125,7 @@ func (r *realMKVRunner) WriteTempTags(xml string) (string, error) {
 
 func (r *realMKVRunner) DownloadPoster(ctx context.Context, posterURL string) (string, error) {
 	client := &http.Client{Timeout: httpTimeout}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, posterURL, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodGet, posterURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -191,8 +193,10 @@ func (r *realMKVRunner) ExtractTags(ctx context.Context, filePath string) (strin
 	f.Close()
 	defer os.Remove(name)
 
-	out, err := exec.CommandContext(ctx, r.mkvextract, filePath, "tags", name).CombinedOutput()
-	if err != nil {
+	out, err := command(ctx, r.mkvextract, filePath, "tags", name).CombinedOutput()
+	// A killed mkvextract can exit 1 (Windows), so the kill is checked first:
+	// its tags may be cut short, and writing them back would drop the rest.
+	if err = commandErr(ctx, err); err != nil {
 		// Exit code 1 means warnings only — check output for actual errors.
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() > 1 {
@@ -210,7 +214,8 @@ func (r *realMKVRunner) ReadTitle(ctx context.Context, filePath string) (string,
 	if r.mkvmerge == "" {
 		return "", errNoMKVMerge
 	}
-	out, err := exec.CommandContext(ctx, r.mkvmerge, "-J", filePath).Output()
+	out, err := command(ctx, r.mkvmerge, "-J", filePath).Output()
+	err = commandErr(ctx, err) // a kill can look like an exit code
 	rc := 0
 	var exitErr *exec.ExitError
 	switch {
