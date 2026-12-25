@@ -11,6 +11,8 @@ import (
 )
 
 func main() {
+	// Only --deband-only, --ratings-only and the main pass handle Ctrl+C
+	// (interruptContext); it ends the other modes at once.
 	ctx := context.Background()
 	overwriteRatings := flag.Bool("overwrite-ratings", false, "Re-fetch all ratings, ignoring cached values.")
 	overwriteStreams := flag.Bool("overwrite-streams", false, "Re-select Plex audio/subtitle streams even if already applied for a movie.")
@@ -115,10 +117,12 @@ func main() {
 
 	// --deband-only mode: update the DEBAND tag for configured files only.
 	if *debandOnlyMode {
+		ctx = interruptContext()
 		tagger := newRealMKVTagger()
 		fmt.Printf("Updating DEBAND tags in %s...\n", dir)
 		stats := runDebandOnly(ctx, dir, manualData, tagger, timer)
-		fmt.Printf("\nDone. Updated: %d  Failed: %d\n", stats.Updated, stats.Errors)
+		fmt.Printf("\n%s Updated: %d  Failed: %d%s\n", outcome(ctx), stats.Updated, stats.Errors, notReached(ctx, stats))
+		exitIfUnfinished(ctx, stats)
 		return
 	}
 
@@ -142,12 +146,6 @@ func main() {
 		plex = newMultiPlexMovieClient(newHTTPPlexMovieClient(plexURL, plexToken), altPlexMovieClients(plexURL)...)
 	}
 
-	sources := []RatingSource{
-		tmdb,
-		newClassificationSource(),
-	}
-	rr := newMovieRatingResolver(sources, cache, *overwriteRatings, *overwriteStreams, plex, stdinPrompter)
-
 	// Before the library refresh: no files are read, so there is nothing new to scan.
 	if *languageOnly {
 		if plex == nil {
@@ -157,11 +155,21 @@ func main() {
 		fmt.Println("Setting Plex streams for every cached movie...")
 		stats := walkLanguageOnly(ctx, tmdb, plex, cache, manualData, *overwriteStreams)
 		fmt.Printf("\nDone. Updated: %d  Skipped: %d  Errors: %d\n", stats.Updated, stats.Skipped, stats.Errors)
+		exitIfUnfinished(ctx, stats)
 		return
 	}
 
-	if plex != nil {
-		if err := plex.RefreshLibraries(ctx); err != nil {
+	ctx = interruptContext()
+	sources := []RatingSource{
+		tmdb,
+		newClassificationSource(),
+	}
+	rr := newMovieRatingResolver(sources, cache, *overwriteRatings, *overwriteStreams, plex, newPrompter(ctx, os.Stdin, os.Stdout).Ask)
+
+	if plex != nil && ctx.Err() == nil {
+		if err := plex.RefreshLibraries(ctx); killed(ctx, err) {
+			fmt.Println("[STOP] Plex: libraries not refreshed.")
+		} else if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Plex library refresh failed: %v\n", err)
 		} else {
 			fmt.Println("Plex libraries refreshed.")
@@ -181,7 +189,9 @@ func main() {
 		}
 		fmt.Printf("Updating NZ ratings in %s (all files)...\n", dir)
 		stats := walkRatingsOnly(ctx, dir, tmdb, tagger, timer, rr, cache)
-		fmt.Printf("\nDone. Updated: %d  Skipped: %d  Errors: %d\n", stats.Updated, stats.Skipped, stats.Errors)
+		fmt.Printf("\n%s Updated: %d  Skipped: %d  Errors: %d%s\n",
+			outcome(ctx), stats.Updated, stats.Skipped, stats.Errors, notReached(ctx, stats))
+		exitIfUnfinished(ctx, stats)
 		return
 	}
 
@@ -201,8 +211,36 @@ func main() {
 	fmt.Printf("Scanning %s...\n", dir)
 	stats := walkAndProcess(ctx, dir, tmdb, applier, timer, rr, cache, manualData, cutoff)
 
-	fmt.Printf("\nDone. Updated: %d  Skipped: %d  Skipped (old): %d  Errors: %d\n",
-		stats.Updated, stats.Skipped, stats.SkippedOld, stats.Errors)
+	fmt.Printf("\n%s Updated: %d  Skipped: %d  Skipped (old): %d  Errors: %d%s\n",
+		outcome(ctx), stats.Updated, stats.Skipped, stats.SkippedOld, stats.Errors, notReached(ctx, stats))
+	exitIfUnfinished(ctx, stats)
+}
+
+// outcome heads a run's summary.
+func outcome(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return "INTERRUPTED."
+	}
+	return "Done."
+}
+
+// notReached ends an interrupted run's summary with the files it left.
+func notReached(ctx context.Context, stats Stats) string {
+	if ctx.Err() == nil {
+		return ""
+	}
+	return fmt.Sprintf("  Not reached: %d", stats.NotReached)
+}
+
+// exitIfUnfinished exits 1 when the cache's last save was lost, which the run
+// has printed, or else 130, as a shell reports a Ctrl+C, once ctx is cancelled.
+func exitIfUnfinished(ctx context.Context, stats Stats) {
+	if stats.LostSave {
+		os.Exit(1)
+	}
+	if ctx.Err() != nil {
+		os.Exit(130)
+	}
 }
 
 // oneShotMode is a flag that picks what a run does instead of the main pass.

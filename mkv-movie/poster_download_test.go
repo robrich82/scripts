@@ -68,6 +68,22 @@ func TestDownloadPoster(t *testing.T) {
 	}
 }
 
+// A poster cut off early is an error, though what came looks like an image.
+func TestDownloadPoster_CutOff(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte("\xff\xd8\xff\xe0\x00\x10JFIF\x00"))
+	}))
+	defer srv.Close()
+	dir := setTempDir(t)
+	if path, err := downloadPoster(t.Context(), srv.URL); err == nil {
+		t.Errorf("saved %q; want an error", path)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("temp files left behind: %v", entries)
+	}
+}
+
 func TestProcessFile_PosterDownloadFails_WarnsAndKeepsCover(t *testing.T) {
 	cases := []struct {
 		name, body, wantWarn string

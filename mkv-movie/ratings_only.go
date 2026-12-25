@@ -15,6 +15,9 @@ import (
 //
 // TMDB details are fetched only when the rating must be looked up, or pushed:
 // Plex's title lookup needs TMDB's title and release year, not the filename's.
+//
+// An interrupt leaves the file as it does in processFile, and the kill also
+// leaves one that only Plex was due for.
 func processRatingOnly(ctx context.Context, filePath string, tmdb TMDBMovieClient, tagger MKVTagger, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache) FileResult {
 	basename := filepath.Base(filePath)
 	year := extractYear(basename)
@@ -46,23 +49,36 @@ func processRatingOnly(ctx context.Context, filePath string, tmdb TMDBMovieClien
 	}
 
 	if details != nil || !rr.settled(tmdbID) {
-		if err := fetchDetails(); err != nil {
+		err := fetchDetails()
+		if killed(ctx, err) {
+			printStopped(basename)
+			return ResultNotReached
+		}
+		if err != nil {
 			fmt.Printf("[ERR]     %s: TMDB details: %v\n", basename, err)
 			return ResultError
 		}
 	}
 	rating := rr.ResolveMovieRating(ctx, tmdbID, title, year)
+	if ctx.Err() != nil { // the rating may be missing
+		printStopped(basename)
+		return ResultNotReached
+	}
 	if rating == RatingNone {
 		fmt.Printf("[SKIP]    %s (no NZ rating)\n", basename)
 		return ResultSkipped
 	}
 
 	var failed []string
-	var tagged, tagsFailed bool
+	var tagged, tagsFailed, stopped bool
 	if tagger != nil && (rr.overwrite || !cache.IsApplied(filePath, rating)) {
-		failed, tagged = rewriteTags(ctx, filePath, tagger, timer, func(xml string) (string, error) {
+		failed, tagged, stopped = rewriteTags(ctx, filePath, tagger, timer, func(xml string) (string, error) {
 			return updateRatingInXML(xml, rating)
 		})
+		if stopped {
+			printStopped(basename)
+			return ResultNotReached
+		}
 		if tagged {
 			cache.MarkApplied(filePath, rating)
 		} else {
@@ -72,16 +88,24 @@ func processRatingOnly(ctx context.Context, filePath string, tmdb TMDBMovieClien
 
 	pushed := false
 	if plexRatingDue(rr.plex, cache, tmdbID, rating) {
-		if err := fetchDetails(); err != nil {
+		if err := fetchDetails(); killed(ctx, err) {
+			printPlexStopped("rating not pushed")
+			stopped = true
+		} else if err != nil {
 			fmt.Printf("  [!] TMDB details failed – Plex rating not pushed: %v\n", err)
 			failed = append(failed, "TMDB details")
 		} else {
 			var pushFailed string
-			pushed, pushFailed = pushPlexRating(ctx, rr.plex, cache, tmdbID, title, year, rating)
+			pushed, pushFailed, stopped = pushPlexRating(ctx, rr.plex, cache, tmdbID, title, year, rating)
 			if pushFailed != "" {
 				failed = append(failed, pushFailed)
 			}
 		}
+	}
+
+	if stopped && !tagged && !tagsFailed {
+		fmt.Printf("[STOP]    %s (interrupted; Plex not updated)\n", basename)
+		return ResultNotReached
 	}
 
 	tag, result := "[SKIP]   ", ResultSkipped
@@ -120,17 +144,21 @@ func plexRatingDue(plex PlexMovieClient, cache *MovieRatingCache, tmdbID string,
 }
 
 // pushPlexRating sets rating on the movie in Plex and records it. It reports
-// whether it pushed, or names the step that failed. A movie Plex doesn't have
-// is a warning, and nothing is recorded, so the next --ratings-only run retries.
-func pushPlexRating(ctx context.Context, plex PlexMovieClient, cache *MovieRatingCache, tmdbID, title, year string, rating NZRating) (pushed bool, failed string) {
-	rk, failed := lookupPlexMovie(ctx, plex, tmdbID, title, year, "rating not pushed", "--ratings-only")
+// whether it pushed, names the step that failed, or says the kill stopped it. A
+// movie Plex doesn't have is a warning. Unless it pushed, nothing is recorded,
+// so the next --ratings-only run retries.
+func pushPlexRating(ctx context.Context, plex PlexMovieClient, cache *MovieRatingCache, tmdbID, title, year string, rating NZRating) (pushed bool, failed string, stopped bool) {
+	rk, failed, stopped := lookupPlexMovie(ctx, plex, tmdbID, title, year, "rating not pushed", "--ratings-only")
 	if rk == "" {
-		return false, failed
+		return false, failed, stopped
 	}
-	if err := plex.SetContentRating(ctx, rk, rating); err != nil {
+	if err := plex.SetContentRating(ctx, rk, rating); killed(ctx, err) {
+		printPlexStopped("rating not pushed")
+		return false, "", true
+	} else if err != nil {
 		fmt.Printf("  [!] Plex rating update failed: %v\n", err)
-		return false, "Plex rating"
+		return false, "Plex rating", false
 	}
 	cache.SetPlexRating(tmdbID, rating)
-	return true, ""
+	return true, "", false
 }

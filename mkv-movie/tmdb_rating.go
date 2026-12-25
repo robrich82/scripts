@@ -93,7 +93,7 @@ func (t *tmdbMovieSource) FetchRating(ctx context.Context, key, title string) (N
 // (invalid api_key, rate-limit) with a JSON body that would otherwise decode
 // into an empty struct — indistinguishable from a genuine "no data" result.
 func (t *tmdbMovieSource) getTMDB(ctx context.Context, u string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodGet, u, nil)
 	if err != nil {
 		return nil, redactAPIKey(err)
 	}

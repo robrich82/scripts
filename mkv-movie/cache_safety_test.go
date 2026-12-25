@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -413,6 +415,17 @@ func TestWalkAndProcess_SaveRecovers(t *testing.T) {
 	}
 }
 
+// offlineTransport sends requests for this machine through local and all others
+// through other.
+type offlineTransport struct{ local, other http.RoundTripper }
+
+func (rt offlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if ip := net.ParseIP(req.URL.Hostname()); ip != nil && ip.IsLoopback() {
+		return rt.local.RoundTrip(req)
+	}
+	return rt.other.RoundTrip(req)
+}
+
 // TestRunMainHelper is the child side of runMain: it runs main() with the
 // arguments after "--" when the test binary is re-executed with MKV_MOVIE_RUN_MAIN=1.
 func TestRunMainHelper(t *testing.T) {
@@ -431,6 +444,11 @@ func TestRunMainHelper(t *testing.T) {
 	// A fake plex.tv, or an address nothing listens on: no test reaches the real one.
 	plexTVBaseURL = cmp.Or(os.Getenv("MKV_MOVIE_TEST_PLEXTV"), "http://127.0.0.1:1")
 	plexTVCommunityURL = plexTVBaseURL
+	// Any other host is a fake TMDB, or again nothing.
+	http.DefaultTransport = offlineTransport{
+		local: http.DefaultTransport,
+		other: &redirectTransport{target: cmp.Or(os.Getenv("MKV_MOVIE_TEST_TMDB"), "http://127.0.0.1:1"), base: http.DefaultTransport},
+	}
 	main()
 	os.Exit(0)
 }

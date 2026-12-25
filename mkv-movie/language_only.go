@@ -42,7 +42,7 @@ func walkLanguageOnly(ctx context.Context, tmdb TMDBMovieClient, plex PlexMovieC
 		stats.add(processLanguageOnly(ctx, id, movies[id], tmdb, plex, cache, manualData, overwrite))
 		saver.save(movies[id][0])
 	}
-	saver.finish()
+	stats.LostSave = saver.finish()
 	return stats
 }
 
@@ -109,7 +109,7 @@ func processLanguageOnly(ctx context.Context, tmdbID string, stems []string, tmd
 	if year == "" {
 		year = extractYear(name)
 	}
-	rk, failed := lookupPlexMovie(ctx, plex, tmdbID, details.Title, year, "streams not set", "--language-only")
+	rk, failed, _ := lookupPlexMovie(ctx, plex, tmdbID, details.Title, year, "streams not set", "--language-only")
 	if failed != "" {
 		fmt.Printf("[ERR]     %s (failed: %s)\n", name, failed)
 		return ResultError
@@ -119,7 +119,7 @@ func processLanguageOnly(ctx context.Context, tmdbID string, stems []string, tmd
 		return ResultSkipped
 	}
 
-	langSet, altSuffix, ok := pushPlexStreams(ctx, plex, cache, rk, tmdbID, entryStem, langs, overwrite)
+	langSet, altSuffix, ok, _ := pushPlexStreams(ctx, plex, cache, rk, tmdbID, entryStem, langs, overwrite)
 	if !ok {
 		fmt.Printf("[ERR]     %s (failed: Plex streams)\n", name)
 		return ResultError
