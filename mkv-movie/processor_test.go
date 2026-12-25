@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,11 +18,11 @@ type fakeTMDBMovieClient struct {
 	err     error
 }
 
-func (f *fakeTMDBMovieClient) SearchAndFetch(_, _ string) (string, MovieDetails, error) {
+func (f *fakeTMDBMovieClient) SearchAndFetch(_ context.Context, _, _ string) (string, MovieDetails, error) {
 	return f.tmdbID, f.details, f.err
 }
 
-func (f *fakeTMDBMovieClient) GetMovieDetails(_ string) (MovieDetails, error) {
+func (f *fakeTMDBMovieClient) GetMovieDetails(_ context.Context, _ string) (MovieDetails, error) {
 	return f.details, f.err
 }
 
@@ -38,7 +39,7 @@ type fakeApplyCall struct {
 	posterPath string
 }
 
-func (f *fakeApplier) Apply(_ string, title, dateStr, tagsPath, posterPath string) error {
+func (f *fakeApplier) Apply(_ context.Context, _ string, title, dateStr, tagsPath, posterPath string) error {
 	f.calls = append(f.calls, fakeApplyCall{title, dateStr, tagsPath, posterPath})
 	return f.err
 }
@@ -134,7 +135,7 @@ func TestParseDate_InvalidYear(t *testing.T) {
 func TestProcessFile_TMDBSearchError_Error(t *testing.T) {
 	path := makeTempMKVNamed(t, "Avengers.Endgame.2019.mkv")
 	tmdb := &fakeTMDBMovieClient{err: fmt.Errorf("network error")}
-	result := processFile(path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
+	result := processFile(t.Context(), path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
 	if result != ResultError {
 		t.Errorf("got %v, want ResultError", result)
 	}
@@ -143,7 +144,7 @@ func TestProcessFile_TMDBSearchError_Error(t *testing.T) {
 func TestProcessFile_TMDBNotFound_Skipped(t *testing.T) {
 	path := makeTempMKVNamed(t, "Avengers.Endgame.2019.mkv")
 	tmdb := &fakeTMDBMovieClient{tmdbID: "", details: MovieDetails{}}
-	result := processFile(path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
+	result := processFile(t.Context(), path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
 	if result != ResultSkipped {
 		t.Errorf("got %v, want ResultSkipped", result)
 	}
@@ -152,7 +153,7 @@ func TestProcessFile_TMDBNotFound_Skipped(t *testing.T) {
 func TestProcessFile_NoReleaseDate_Skipped(t *testing.T) {
 	path := makeTempMKVNamed(t, "Avengers.Endgame.2019.mkv")
 	tmdb := &fakeTMDBMovieClient{tmdbID: "12345", details: MovieDetails{TMDBID: "12345", Title: "Avengers Endgame"}}
-	result := processFile(path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
+	result := processFile(t.Context(), path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
 	if result != ResultSkipped {
 		t.Errorf("got %v, want ResultSkipped", result)
 	}
@@ -172,7 +173,7 @@ func TestProcessFile_PreviouslyTagged_RetaggedInWindow(t *testing.T) {
 	timer := &fakeFileTimer{}
 	cache := legacyTaggedCache(t, path) // tagged by a version that recorded meta_applied
 
-	result := processFile(path, tmdb, applier, timer, nil, cache, nil)
+	result := processFile(t.Context(), path, tmdb, applier, timer, nil, cache, nil)
 	if result != ResultUpdated {
 		t.Errorf("got %v, want ResultUpdated", result)
 	}
@@ -192,7 +193,7 @@ func TestProcessFile_NoApplier_TaggedFileNotBackdated(t *testing.T) {
 
 	var result FileResult
 	out := captureStdout(t, func() {
-		result = processFile(path, &fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}, nil, timer, nil, legacyTaggedCache(t, path), nil)
+		result = processFile(t.Context(), path, &fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}, nil, timer, nil, legacyTaggedCache(t, path), nil)
 	})
 	if result != ResultSkipped || !strings.Contains(out, "[SKIP]") {
 		t.Errorf("got %v, want ResultSkipped:\n%s", result, out)
@@ -208,7 +209,7 @@ func TestProcessFile_NoApplier_LeavesFileAlone(t *testing.T) {
 	timer := &fakeFileTimer{}
 	cache := makeCache(t)
 
-	result := processFile(path, tmdb, nil, timer, nil, cache, nil)
+	result := processFile(t.Context(), path, tmdb, nil, timer, nil, cache, nil)
 	if result != ResultSkipped {
 		t.Errorf("got %v, want ResultSkipped", result)
 	}
@@ -226,7 +227,7 @@ func TestProcessFile_NoApplier_ReportsPlexPush(t *testing.T) {
 
 	timer := &fakeFileTimer{}
 	var result FileResult
-	out := captureStdout(t, func() { result = processFile(path, tmdb, nil, timer, rr, cache, nil) })
+	out := captureStdout(t, func() { result = processFile(t.Context(), path, tmdb, nil, timer, rr, cache, nil) })
 	if result != ResultSkipped {
 		t.Errorf("got %v, want ResultSkipped", result)
 	}
@@ -249,7 +250,7 @@ func TestProcessFile_PlexLookupError_Reported(t *testing.T) {
 	plex := &fakePlexMovieClient{findTitleErr: errors.New("dial tcp: connection refused")}
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, func(string) (string, error) { return "", nil })
 
-	out := captureStdout(t, func() { processFile(path, tmdb, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil) })
+	out := captureStdout(t, func() { processFile(t.Context(), path, tmdb, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil) })
 	if !strings.Contains(out, "Plex lookup failed") || !strings.Contains(out, "connection refused") {
 		t.Errorf("output doesn't report the Plex lookup error:\n%s", out)
 	}
@@ -271,7 +272,7 @@ func TestProcessFile_PlexTMDBIDLookupError_NoTitleFallback(t *testing.T) {
 	}
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, func(string) (string, error) { return "", nil })
 
-	out := captureStdout(t, func() { processFile(path, tmdb, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil) })
+	out := captureStdout(t, func() { processFile(t.Context(), path, tmdb, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil) })
 	if !strings.Contains(out, "Plex lookup failed") || !strings.Contains(out, "HTTP 500") {
 		t.Errorf("output doesn't report the TMDB-ID lookup error:\n%s", out)
 	}
@@ -295,7 +296,7 @@ func TestProcessFile_NotApplied_AppliesMetadata(t *testing.T) {
 	timer := &fakeFileTimer{}
 	cache := makeCache(t)
 
-	result := processFile(path, tmdb, applier, timer, nil, cache, nil)
+	result := processFile(t.Context(), path, tmdb, applier, timer, nil, cache, nil)
 	if result != ResultUpdated {
 		t.Errorf("got %v, want ResultUpdated", result)
 	}
@@ -331,7 +332,7 @@ func TestProcessFile_TagsTempFileFails_ErrorWithoutApply(t *testing.T) {
 	applier := &fakeApplier{}
 	cache := makeCache(t)
 
-	if got := processFile(path, tmdb, applier, &fakeFileTimer{}, nil, cache, nil); got != ResultError {
+	if got := processFile(t.Context(), path, tmdb, applier, &fakeFileTimer{}, nil, cache, nil); got != ResultError {
 		t.Errorf("got %v, want ResultError", got)
 	}
 	if len(applier.calls) != 0 {
@@ -353,7 +354,7 @@ func TestProcessFile_MkvpropeditRuns_AlwaysRestoresMtime(t *testing.T) {
 	cache := makeCache(t)
 	// Not yet applied — mkvpropedit will run.
 
-	processFile(path, tmdb, applier, timer, nil, cache, nil)
+	processFile(t.Context(), path, tmdb, applier, timer, nil, cache, nil)
 
 	if len(timer.setTimesCalls) == 0 {
 		t.Error("SetTimes must be called after mkvpropedit even when mtime was already correct")
@@ -376,7 +377,7 @@ func TestProcessFile_WithRating_TagsPathSet(t *testing.T) {
 	prompter := func(string) (string, error) { return "", nil }
 	rr := newMovieRatingResolver(nil, cache, false, false, nil, prompter)
 
-	result := processFile(path, tmdb, applier, timer, rr, cache, nil)
+	result := processFile(t.Context(), path, tmdb, applier, timer, rr, cache, nil)
 	if result != ResultUpdated {
 		t.Errorf("got %v, want ResultUpdated", result)
 	}
@@ -402,7 +403,7 @@ type fakePlexMovieClient struct {
 	setStreamsErr    error
 }
 
-func (f *fakePlexMovieClient) FindMovieByTMDBID(_ string) (string, error) {
+func (f *fakePlexMovieClient) FindMovieByTMDBID(_ context.Context, _ string) (string, error) {
 	if f.findTMDBErr != nil {
 		return "", f.findTMDBErr
 	}
@@ -412,28 +413,28 @@ func (f *fakePlexMovieClient) FindMovieByTMDBID(_ string) (string, error) {
 	return "", ErrPlexMovieNotFound
 }
 
-func (f *fakePlexMovieClient) FindMovieByTitle(title, year string) (string, error) {
+func (f *fakePlexMovieClient) FindMovieByTitle(_ context.Context, title, year string) (string, error) {
 	f.titleLookups = append(f.titleLookups, [2]string{title, year})
 	return f.titleRatingKey, f.findTitleErr
 }
 
-func (f *fakePlexMovieClient) GetContentRating(rk string) (NZRating, error) {
+func (f *fakePlexMovieClient) GetContentRating(_ context.Context, rk string) (NZRating, error) {
 	if f.ratingsByKey != nil {
 		return f.ratingsByKey[rk], f.contentRatingErr
 	}
 	return f.contentRating, f.contentRatingErr
 }
 
-func (f *fakePlexMovieClient) SetContentRating(_ string, _ NZRating) error {
+func (f *fakePlexMovieClient) SetContentRating(_ context.Context, _ string, _ NZRating) error {
 	f.ratingSets++
 	return f.setRatingErr
 }
 
-func (f *fakePlexMovieClient) SetMovieStreams(_ string, _ AudioLangs) (bool, bool, error) {
+func (f *fakePlexMovieClient) SetMovieStreams(_ context.Context, _ string, _ AudioLangs) (bool, bool, error) {
 	f.streamSets++
 	return false, false, f.setStreamsErr
 }
-func (f *fakePlexMovieClient) RefreshLibraries() error { return nil }
+func (f *fakePlexMovieClient) RefreshLibraries(_ context.Context) error { return nil }
 
 func TestResolveMovieRating_BlankAcceptsPlexDefault(t *testing.T) {
 	cache := makeCache(t)
@@ -441,7 +442,7 @@ func TestResolveMovieRating_BlankAcceptsPlexDefault(t *testing.T) {
 	prompter := func(string) (string, error) { return "", nil }
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, prompter)
 
-	rating := rr.ResolveMovieRating("Some Film:2022", "Some Film", "2022")
+	rating := rr.ResolveMovieRating(t.Context(), "Some Film:2022", "Some Film", "2022")
 	if rating != RatingR16 {
 		t.Errorf("got %q, want R16 (Plex default)", rating)
 	}
@@ -457,7 +458,7 @@ func TestResolveMovieRating_BlankWithNoPlexDefault_Skips(t *testing.T) {
 	prompter := func(string) (string, error) { return "", nil }
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, prompter)
 
-	rating := rr.ResolveMovieRating("Some Film:2022", "Some Film", "2022")
+	rating := rr.ResolveMovieRating(t.Context(), "Some Film:2022", "Some Film", "2022")
 	if rating != RatingNone {
 		t.Errorf("got %q, want RatingNone when Plex has no rating and user skips", rating)
 	}
@@ -475,7 +476,7 @@ func TestResolveMovieRating_InvalidInput_RePrompts(t *testing.T) {
 	}
 	rr := newMovieRatingResolver(nil, cache, false, false, nil, prompter)
 
-	rating := rr.ResolveMovieRating("title:2020", "Some Movie", "")
+	rating := rr.ResolveMovieRating(t.Context(), "title:2020", "Some Movie", "")
 	if rating != RatingR16 {
 		t.Errorf("got %q, want R16", rating)
 	}
@@ -498,7 +499,7 @@ func TestWalkAndProcess_SkipsNonMKV(t *testing.T) {
 
 	tmdb := &fakeTMDBMovieClient{}
 	cache := makeCache(t)
-	stats := walkAndProcess(dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+	stats := walkAndProcess(t.Context(), dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 	if stats.Skipped != 0 || stats.Updated != 0 || stats.Errors != 0 {
 		t.Errorf("unexpected stats for non-mkv file: %+v", stats)
 	}
@@ -513,7 +514,7 @@ func TestWalkAndProcess_CountsSkipped(t *testing.T) {
 	// TMDB finds nothing → skipped.
 	tmdb := &fakeTMDBMovieClient{tmdbID: ""}
 	cache := makeCache(t)
-	stats := walkAndProcess(dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+	stats := walkAndProcess(t.Context(), dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 	if stats.Skipped != 1 {
 		t.Errorf("got Skipped=%d, want 1", stats.Skipped)
 	}

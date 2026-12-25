@@ -23,7 +23,7 @@ func outcomeRun(t *testing.T, applier MKVApplier, timer *fakeFileTimer, plex *fa
 	}
 	var result FileResult
 	out := captureStdout(t, func() {
-		result = processFile(path, &fakeTMDBMovieClient{tmdbID: "12345", details: details}, applier, timer, rr, cache, nil)
+		result = processFile(t.Context(), path, &fakeTMDBMovieClient{tmdbID: "12345", details: details}, applier, timer, rr, cache, nil)
 	})
 	return result, out, cache
 }
@@ -208,7 +208,7 @@ func TestProcessFile_NotInPlex_PushedOnLaterRun(t *testing.T) {
 		rr := newMovieRatingResolver(nil, cache, false, false, plex, answerPrompter())
 		var result FileResult
 		captureStdout(t, func() {
-			result = processFile(path, &fakeTMDBMovieClient{tmdbID: "12345", details: detailsWithLanguage()}, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil)
+			result = processFile(t.Context(), path, &fakeTMDBMovieClient{tmdbID: "12345", details: detailsWithLanguage()}, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil)
 		})
 		return result
 	}
@@ -296,7 +296,7 @@ func TestWalkAndProcess_OutcomeCounts(t *testing.T) {
 
 			var stats Stats
 			captureStdout(t, func() {
-				stats = walkAndProcess(dir, &fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}, tc.applier, &fakeFileTimer{}, rr, cache, nil, time.Time{})
+				stats = walkAndProcess(t.Context(), dir, &fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}, tc.applier, &fakeFileTimer{}, rr, cache, nil, time.Time{})
 			})
 			if stats.Errors != tc.errors || stats.Updated != tc.updated || stats.Skipped != tc.skipped {
 				t.Errorf("stats = %+v; want %d errors, %d updated, %d skipped", stats, tc.errors, tc.updated, tc.skipped)

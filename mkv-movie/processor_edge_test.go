@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,7 +152,7 @@ func TestProcessFile_BadFilename_Skipped(t *testing.T) {
 	// "(2019).mkv" → year="2019", title="" after truncation.
 	path := makeTempMKVNamed(t, "(2019).mkv")
 	tmdb := &fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}
-	result := processFile(path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
+	result := processFile(t.Context(), path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
 	if result != ResultSkipped {
 		t.Errorf("got %v, want ResultSkipped for empty-title filename", result)
 	}
@@ -177,7 +178,7 @@ func TestProcessFile_ApplierError_IsErrorAndNotBackdated(t *testing.T) {
 	cache := makeCache(t)
 
 	var result FileResult
-	out := captureStdout(t, func() { result = processFile(path, tmdb, applier, timer, nil, cache, nil) })
+	out := captureStdout(t, func() { result = processFile(t.Context(), path, tmdb, applier, timer, nil, cache, nil) })
 	if result != ResultError {
 		t.Errorf("got %v, want ResultError", result)
 	}
@@ -218,7 +219,7 @@ func TestProcessFile_CachedTMDBID_SkipsSearch(t *testing.T) {
 	// Pre-seed the TMDB ID so search should be skipped.
 	cache.SetTMDBID("Interstellar:2014", "157336")
 
-	result := processFile(path, tmdb, applier, timer, nil, cache, nil)
+	result := processFile(t.Context(), path, tmdb, applier, timer, nil, cache, nil)
 	if result != ResultUpdated {
 		t.Errorf("got %v, want ResultUpdated", result)
 	}
@@ -247,7 +248,7 @@ func TestProcessFile_Updated_RestoresTimestamps(t *testing.T) {
 	cache := makeCache(t)
 	cache.SetTMDBID("Avengers:2012", "24428")
 
-	result := processFile(path, tmdb, applier, timer, nil, cache, nil)
+	result := processFile(t.Context(), path, tmdb, applier, timer, nil, cache, nil)
 	if result != ResultUpdated {
 		t.Errorf("got %v, want ResultUpdated", result)
 	}
@@ -276,7 +277,7 @@ func TestWalkAndProcess_MultipleFiles_CountsAll(t *testing.T) {
 	// Client always returns not-found.
 	tmdb := &fakeTMDBMovieClient{tmdbID: ""}
 	cache := makeCache(t)
-	stats := walkAndProcess(dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+	stats := walkAndProcess(t.Context(), dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 
 	// All three have derivable titles and go to TMDB, which returns not-found for each.
 	if stats.Skipped != 3 {
@@ -296,7 +297,7 @@ func TestWalkAndProcess_SavesCache(t *testing.T) {
 	cache.Set("test", RatingG)
 
 	tmdb := &fakeTMDBMovieClient{tmdbID: ""}
-	walkAndProcess(dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+	walkAndProcess(t.Context(), dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 
 	if _, statErr := os.Stat(cacheFile); os.IsNotExist(statErr) {
 		t.Error("cache file should be written by walkAndProcess")
@@ -310,7 +311,7 @@ func TestResolveMovieRating_NilCache_ReturnsNone(t *testing.T) {
 		cache:           nil,
 		sessionPrompted: make(map[string]NZRating),
 	}
-	rating := rr.ResolveMovieRating("key", "Title", "")
+	rating := rr.ResolveMovieRating(t.Context(), "key", "Title", "")
 	if rating != RatingNone {
 		t.Errorf("got %q, want RatingNone when cache is nil", rating)
 	}
@@ -326,7 +327,7 @@ func TestResolveMovieRating_CachedRating_ReturnedWithoutPrompt(t *testing.T) {
 		return "", nil
 	}
 	rr := newMovieRatingResolver(nil, cache, false, false, nil, prompter)
-	rating := rr.ResolveMovieRating("99999", "Some Film", "")
+	rating := rr.ResolveMovieRating(t.Context(), "99999", "Some Film", "")
 	if rating != RatingPG {
 		t.Errorf("got %q, want PG from cache", rating)
 	}
@@ -344,8 +345,8 @@ func TestResolveMovieRating_SessionDedup_PromptsOnce(t *testing.T) {
 	}
 	rr := newMovieRatingResolver(nil, cache, false, false, nil, prompter)
 
-	r1 := rr.ResolveMovieRating("film:2020", "Film", "")
-	r2 := rr.ResolveMovieRating("film:2020", "Film", "")
+	r1 := rr.ResolveMovieRating(t.Context(), "film:2020", "Film", "")
+	r2 := rr.ResolveMovieRating(t.Context(), "film:2020", "Film", "")
 
 	if r1 != RatingM || r2 != RatingM {
 		t.Errorf("got r1=%q r2=%q, want both M", r1, r2)
@@ -364,7 +365,7 @@ func TestResolveMovieRating_ExternalSourceError_ContinuesToNext(t *testing.T) {
 	prompter := func(string) (string, error) { return "", nil }
 	rr := newMovieRatingResolver([]RatingSource{errSource, goodSource}, cache, false, false, nil, prompter)
 
-	rating := rr.ResolveMovieRating("film:2021", "Film", "")
+	rating := rr.ResolveMovieRating(t.Context(), "film:2021", "Film", "")
 	if rating != RatingG {
 		t.Errorf("got %q, want G (from second source)", rating)
 	}
@@ -378,14 +379,14 @@ type trackingTMDBClient struct {
 	onSearchCalled func()
 }
 
-func (c *trackingTMDBClient) SearchAndFetch(_, _ string) (string, MovieDetails, error) {
+func (c *trackingTMDBClient) SearchAndFetch(_ context.Context, _, _ string) (string, MovieDetails, error) {
 	if c.onSearchCalled != nil {
 		c.onSearchCalled()
 	}
 	return c.details.TMDBID, c.details, nil
 }
 
-func (c *trackingTMDBClient) GetMovieDetails(_ string) (MovieDetails, error) {
+func (c *trackingTMDBClient) GetMovieDetails(_ context.Context, _ string) (MovieDetails, error) {
 	return c.details, nil
 }
 
@@ -397,6 +398,6 @@ type fakeRatingSource struct {
 }
 
 func (f *fakeRatingSource) Name() string { return f.name }
-func (f *fakeRatingSource) FetchRating(_, _ string) (NZRating, error) {
+func (f *fakeRatingSource) FetchRating(_ context.Context, _, _ string) (NZRating, error) {
 	return f.rating, f.err
 }

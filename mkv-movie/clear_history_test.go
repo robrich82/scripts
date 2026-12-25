@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,7 +77,7 @@ func newClearHistoryRun(t *testing.T, answers ...string) *clearHistoryRun {
 func (r *clearHistoryRun) run(t *testing.T, account string, movies ...string) error {
 	t.Helper()
 	plexTV := r.tv.client()
-	return clearHistory(movies, account, clearHistoryDeps{
+	return clearHistory(t.Context(), movies, account, clearHistoryDeps{
 		server:    newHTTPPlexMovieClient(r.pms.serve().URL, secretToken),
 		owner:     plexTV,
 		cloud:     plexTV,
@@ -942,7 +943,7 @@ func TestClearHistory_RecordExists_DeletesNothing(t *testing.T) {
 // stdin, and returns its combined output and exit error.
 func runMainStdin(t *testing.T, dir, cfgHome string, extraEnv []string, stdin string, args ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestRunMainHelper$", "--"}, args...)...)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestRunMainHelper$", "--"}, args...)...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(stdin)
 	var env []string
@@ -1095,13 +1096,13 @@ func TestMain_ClearHistory(t *testing.T) {
 
 type fixedOwner plexTVUser
 
-func (o fixedOwner) User() (plexTVUser, error) { return plexTVUser(o), nil }
+func (o fixedOwner) User(_ context.Context) (plexTVUser, error) { return plexTVUser(o), nil }
 
 // Behind plex.tv's own check: an empty owner name never picks the unnamed
 // account the server lists.
 func TestResolveHistoryAccount_EmptyOwnerNameMatchesNothing(t *testing.T) {
 	f := &fakePMS{t: t, accounts: []plexAccount{{ID: 0, Name: ""}, {ID: 1, Name: "QuienNZ"}}}
-	acct, err := resolveHistoryAccount(newHTTPPlexMovieClient(f.serve().URL, secretToken), fixedOwner{}, "")
+	acct, err := resolveHistoryAccount(t.Context(), newHTTPPlexMovieClient(f.serve().URL, secretToken), fixedOwner{}, "")
 	if err == nil {
 		t.Errorf("resolved account %+v; want an error", acct)
 	}

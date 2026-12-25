@@ -41,11 +41,11 @@ func closedServerURL() string {
 func TestPlexMovieClient_SendsTokenInHeader(t *testing.T) {
 	requests := 0
 	c := newHTTPPlexMovieClient(plexTokenServer(t, &requests).URL, secretToken)
-	_, _ = c.FindMovieByTMDBID("12345")
-	if err := c.SetContentRating("77", NZRating("M")); err != nil {
+	_, _ = c.FindMovieByTMDBID(t.Context(), "12345")
+	if err := c.SetContentRating(t.Context(), "77", NZRating("M")); err != nil {
 		t.Errorf("SetContentRating: %v", err)
 	}
-	if err := c.plexSetStream(5, "audioStreamID", 9); err != nil {
+	if err := c.plexSetStream(t.Context(), 5, "audioStreamID", 9); err != nil {
 		t.Errorf("plexSetStream: %v", err)
 	}
 	if requests < 3 {
@@ -55,9 +55,9 @@ func TestPlexMovieClient_SendsTokenInHeader(t *testing.T) {
 
 func TestPlexMovieClient_TransportErrorOmitsToken(t *testing.T) {
 	c := newHTTPPlexMovieClient(closedServerURL(), secretToken)
-	_, getErr := c.FindMovieByTMDBID("12345")
-	putErr := c.SetContentRating("77", NZRating("M"))
-	streamErr := c.plexSetStream(5, "audioStreamID", 9)
+	_, getErr := c.FindMovieByTMDBID(t.Context(), "12345")
+	putErr := c.SetContentRating(t.Context(), "77", NZRating("M"))
+	streamErr := c.plexSetStream(t.Context(), 5, "audioStreamID", 9)
 	for _, err := range []error{getErr, putErr, streamErr} {
 		if err == nil {
 			t.Fatal("expected a connection error")
@@ -76,9 +76,9 @@ func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestTMDBMovieSource_TransportErrorOmitsAPIKey(t *testing.T) {
 	src := &tmdbMovieSource{apiKey: secretToken, httpClient: &http.Client{Transport: failingTransport{}}}
-	_, searchErr := src.SearchMovieID("Heat", "1995")
-	_, certErr := src.nzCertification("949")
-	_, detailErr := src.GetMovieDetails("949")
+	_, searchErr := src.SearchMovieID(t.Context(), "Heat", "1995")
+	_, certErr := src.nzCertification(t.Context(), "949")
+	_, detailErr := src.GetMovieDetails(t.Context(), "949")
 	for _, err := range []error{searchErr, certErr, detailErr} {
 		if err == nil {
 			t.Fatal("expected a transport error")
@@ -115,7 +115,7 @@ func TestPlexMovieClient_RedirectToOtherHostDropsToken(t *testing.T) {
 	}))
 	t.Cleanup(plex.Close)
 
-	_, _ = newHTTPPlexMovieClient(plex.URL, secretToken).FindMovieByTMDBID("12345")
+	_, _ = newHTTPPlexMovieClient(plex.URL, secretToken).FindMovieByTMDBID(t.Context(), "12345")
 	if len(sameHostTokens) == 0 || sameHostTokens[0] != secretToken {
 		t.Errorf("same-host redirect tokens = %q, want %q kept", sameHostTokens, secretToken)
 	}
@@ -129,7 +129,7 @@ func TestPlexMovieClient_RedirectToOtherHostDropsToken(t *testing.T) {
 func TestTMDBMovieSource_OddIDOmitsAPIKey(t *testing.T) {
 	for _, id := range []string{"12%zz", "1399?x=1", "1399#x"} {
 		src := &tmdbMovieSource{apiKey: secretToken, httpClient: &http.Client{Transport: failingTransport{}}}
-		_, err := src.GetMovieDetails(id)
+		_, err := src.GetMovieDetails(t.Context(), id)
 		if err == nil {
 			t.Fatalf("id %q: expected an error", id)
 		}
@@ -146,16 +146,16 @@ func TestHistoryClients_SendTokenInHeader(t *testing.T) {
 	requests := 0
 	srv := plexTokenServer(t, &requests)
 	c := newHTTPPlexMovieClient(srv.URL, secretToken)
-	if _, err := c.Accounts(); err != nil {
+	if _, err := c.Accounts(t.Context()); err != nil {
 		t.Errorf("Accounts: %v", err)
 	}
-	if _, err := c.WatchHistory(1); err != nil {
+	if _, err := c.WatchHistory(t.Context(), 1); err != nil {
 		t.Errorf("WatchHistory: %v", err)
 	}
-	if err := c.DeleteHistory(historyKeyPrefix + "1"); err != nil {
+	if err := c.DeleteHistory(t.Context(), historyKeyPrefix+"1"); err != nil {
 		t.Errorf("DeleteHistory: %v", err)
 	}
-	_, _ = newPlexTVClient(srv.URL, srv.URL, secretToken).User() // no username in the reply
+	_, _ = newPlexTVClient(srv.URL, srv.URL, secretToken).User(t.Context()) // no username in the reply
 	if requests != 4 {
 		t.Errorf("server got %d requests, want 4", requests)
 	}
@@ -163,10 +163,10 @@ func TestHistoryClients_SendTokenInHeader(t *testing.T) {
 
 func TestHistoryClients_TransportErrorOmitsToken(t *testing.T) {
 	c := newHTTPPlexMovieClient(closedServerURL(), secretToken)
-	_, accountsErr := c.Accounts()
-	_, historyErr := c.WatchHistory(1)
-	_, userErr := newPlexTVClient(closedServerURL(), closedServerURL(), secretToken).User()
-	for _, err := range []error{accountsErr, historyErr, c.DeleteHistory(historyKeyPrefix + "1"), userErr} {
+	_, accountsErr := c.Accounts(t.Context())
+	_, historyErr := c.WatchHistory(t.Context(), 1)
+	_, userErr := newPlexTVClient(closedServerURL(), closedServerURL(), secretToken).User(t.Context())
+	for _, err := range []error{accountsErr, historyErr, c.DeleteHistory(t.Context(), historyKeyPrefix+"1"), userErr} {
 		if err == nil {
 			t.Fatal("expected a connection error")
 		}
@@ -178,8 +178,8 @@ func TestHistoryClients_TransportErrorOmitsToken(t *testing.T) {
 
 func TestPlexTVGraphQL_TransportErrorOmitsToken(t *testing.T) {
 	c := newPlexTVClient(closedServerURL(), closedServerURL(), secretToken)
-	_, historyErr := c.CloudHistoryPage("u-1", "")
-	for _, err := range []error{historyErr, c.RemoveActivity("e1")} {
+	_, historyErr := c.CloudHistoryPage(t.Context(), "u-1", "")
+	for _, err := range []error{historyErr, c.RemoveActivity(t.Context(), "e1")} {
 		if err == nil {
 			t.Fatal("expected a connection error")
 		}
@@ -204,15 +204,15 @@ func TestPlexTVClient_RefusesRedirects(t *testing.T) {
 			http.Redirect(w, r, other.URL+r.URL.Path+"?X-Plex-Token="+secretToken, status)
 		}))
 		c := newPlexTVClient(plexTV.URL, plexTV.URL, secretToken)
-		if err := c.RemoveActivity("e1"); err == nil || !strings.Contains(err.Error(), "refusing to follow it") || strings.Contains(err.Error(), "PLEX_URL") {
+		if err := c.RemoveActivity(t.Context(), "e1"); err == nil || !strings.Contains(err.Error(), "refusing to follow it") || strings.Contains(err.Error(), "PLEX_URL") {
 			t.Errorf("%d: RemoveActivity err = %v; want the redirect refused", status, err)
 		} else if strings.Contains(err.Error(), secretToken) {
 			t.Errorf("%d: RemoveActivity err = %v; prints the token from the redirect's query", status, err)
 		}
-		if _, err := c.CloudHistoryPage("u-1", ""); err == nil || !strings.Contains(err.Error(), "refusing to follow it") {
+		if _, err := c.CloudHistoryPage(t.Context(), "u-1", ""); err == nil || !strings.Contains(err.Error(), "refusing to follow it") {
 			t.Errorf("%d: CloudHistoryPage err = %v; want the redirect refused", status, err)
 		}
-		if _, err := c.User(); err == nil || !strings.Contains(err.Error(), "refusing to follow it") || strings.Contains(err.Error(), secretToken) {
+		if _, err := c.User(t.Context()); err == nil || !strings.Contains(err.Error(), "refusing to follow it") || strings.Contains(err.Error(), secretToken) {
 			t.Errorf("%d: User err = %v; want the redirect refused, not a 401, without the token", status, err)
 		}
 		plexTV.Close()
@@ -235,7 +235,7 @@ func TestPlexTVClient_RedirectWithoutAddress(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusFound)
 		}))
-		err := newPlexTVClient(plexTV.URL, plexTV.URL, secretToken).RemoveActivity("e1")
+		err := newPlexTVClient(plexTV.URL, plexTV.URL, secretToken).RemoveActivity(t.Context(), "e1")
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), secretToken) {
 			t.Errorf("Location %q: err = %v; want %q", loc, err, want)
 		}
@@ -251,8 +251,8 @@ func TestPlexTVClient_UnparseableRedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := newPlexTVClient(srv.URL, srv.URL, secretToken)
-	_, userErr := c.User()
-	for name, err := range map[string]error{"User": userErr, "RemoveActivity": c.RemoveActivity("e1")} {
+	_, userErr := c.User(t.Context())
+	for name, err := range map[string]error{"User": userErr, "RemoveActivity": c.RemoveActivity(t.Context(), "e1")} {
 		if err == nil || !strings.Contains(err.Error(), "refusing to follow it") || strings.Contains(err.Error(), secretToken) {
 			t.Errorf("%s err = %v; want the redirect refused without the token", name, err)
 		}

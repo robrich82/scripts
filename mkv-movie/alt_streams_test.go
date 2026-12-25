@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,7 +34,7 @@ func (f *altFixture) run(applier MKVApplier, overwriteStreams bool, alts ...*fak
 	rr := newMovieRatingResolver(nil, f.cache, false, overwriteStreams, newMultiPlexMovieClient(f.primary, named...), answerPrompter())
 	var result FileResult
 	out := captureStdout(f.t, func() {
-		result = processFile(f.path, &fakeTMDBMovieClient{tmdbID: "12345", details: detailsWithLanguage()}, applier, &fakeFileTimer{}, rr, f.cache, nil)
+		result = processFile(f.t.Context(), f.path, &fakeTMDBMovieClient{tmdbID: "12345", details: detailsWithLanguage()}, applier, &fakeFileTimer{}, rr, f.cache, nil)
 	})
 	return result, out
 }
@@ -139,7 +140,7 @@ func TestProcessFile_AltFailure_PrimaryChanged(t *testing.T) {
 	plex := newMultiPlexMovieClient(primary, namedPlexMovieClient{name: altAccount, client: failingAlt()})
 	rr := newMovieRatingResolver(nil, f.cache, false, false, plex, answerPrompter())
 	out := captureStdout(t, func() {
-		processFile(f.path, &fakeTMDBMovieClient{tmdbID: "12345", details: detailsWithLanguage()}, &fakeApplier{}, &fakeFileTimer{}, rr, f.cache, nil)
+		processFile(t.Context(), f.path, &fakeTMDBMovieClient{tmdbID: "12345", details: detailsWithLanguage()}, &fakeApplier{}, &fakeFileTimer{}, rr, f.cache, nil)
 	})
 	if !strings.Contains(out, "(lang: en|alt=en; alt: alt failed)") {
 		t.Errorf("line doesn't show the change and the alt failure:\n%s", out)
@@ -153,7 +154,9 @@ func TestProcessFile_AltFailure_PrimaryChanged(t *testing.T) {
 // changes, stand in as a primary that finds the movie.
 type primaryWithLookup struct{ *fakeMultiPlexMovieClient }
 
-func (p *primaryWithLookup) FindMovieByTMDBID(_ string) (string, error) { return "10", nil }
+func (p *primaryWithLookup) FindMovieByTMDBID(_ context.Context, _ string) (string, error) {
+	return "10", nil
+}
 
 // #141: a change on an alt account alone shows on the result line.
 func TestProcessFile_AltChangeOnly_Shown(t *testing.T) {
@@ -190,7 +193,7 @@ func TestProcessFile_AltTokensRemoved_PrimaryNotSet(t *testing.T) {
 	primary := &fakePlexMovieClient{tmdbRatingKey: "10"}
 	rr := newMovieRatingResolver(nil, cache, false, false, primary, answerPrompter())
 	captureStdout(t, func() {
-		processFile(path, &fakeTMDBMovieClient{tmdbID: "12345", details: detailsWithLanguage()}, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil)
+		processFile(t.Context(), path, &fakeTMDBMovieClient{tmdbID: "12345", details: detailsWithLanguage()}, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil)
 	})
 	if primary.streamSets != 0 {
 		t.Errorf("primary streams set %d times; want 0", primary.streamSets)
@@ -226,11 +229,11 @@ func TestMultiPlexMovieClient_SetStreamsPending_RecordMatchesSignature(t *testin
 		namedPlexMovieClient{name: altAccount, client: alt},
 		namedPlexMovieClient{name: alt2Account, client: alt2}).(*multiPlexMovieClient)
 	langs := AudioLangs{Default: "ja", Alts: map[string]string{alt2Account: "en"}}
-	_, _, record, _ := mc.setStreamsPending("rk1", langs, "")
+	_, _, record, _ := mc.setStreamsPending(t.Context(), "rk1", langs, "")
 	if want := mc.appliedSignature(langs); record != want {
 		t.Errorf("record = %q; want %q", record, want)
 	}
-	_, _, _, _ = mc.setStreamsPending("rk1", langs, record) // only the call counts matter
+	_, _, _, _ = mc.setStreamsPending(t.Context(), "rk1", langs, record) // only the call counts matter
 	if primary.setStreamsCalls != 1 || alt.setStreamsCalls != 1 || alt2.setStreamsCalls != 1 {
 		t.Errorf("calls primary %d, alt %d, alt2 %d; want 1 each", primary.setStreamsCalls, alt.setStreamsCalls, alt2.setStreamsCalls)
 	}
@@ -238,7 +241,7 @@ func TestMultiPlexMovieClient_SetStreamsPending_RecordMatchesSignature(t *testin
 	// A changed primary language sets only the primary when the alt has its own.
 	primary.setStreamsCalls, alt.setStreamsCalls, alt2.setStreamsCalls = 0, 0, 0
 	langs = AudioLangs{Default: "ko", Alts: map[string]string{altAccount: "ja", alt2Account: "en"}}
-	_, _, record, _ = mc.setStreamsPending("rk1", langs, "ja|alt=ja|alt2=en")
+	_, _, record, _ = mc.setStreamsPending(t.Context(), "rk1", langs, "ja|alt=ja|alt2=en")
 	if primary.setStreamsCalls != 1 || alt.setStreamsCalls != 0 || alt2.setStreamsCalls != 0 || record != "ko|alt=ja|alt2=en" {
 		t.Errorf("calls primary %d, alt %d, alt2 %d, record %q; want only the primary, ko|alt=ja|alt2=en", primary.setStreamsCalls, alt.setStreamsCalls, alt2.setStreamsCalls, record)
 	}
@@ -327,7 +330,7 @@ func TestMultiPlexMovieClient_SetStreamsPending_HiddenOnlyOn404(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mc := newMultiPlexMovieClient(&fakeMultiPlexMovieClient{},
 				namedPlexMovieClient{name: altAccount, client: &fakeMultiPlexMovieClient{setStreamsErr: tc.err}}).(*multiPlexMovieClient)
-			_, _, record, err := mc.setStreamsPending("10", AudioLangs{Default: "ja"}, "")
+			_, _, record, err := mc.setStreamsPending(t.Context(), "10", AudioLangs{Default: "ja"}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -387,7 +390,7 @@ func TestMultiPlexMovieClient_SetStreamsPending_PrimaryCheckedWhenSkipped(t *tes
 		t.Run(tc.name, func(t *testing.T) {
 			primary := &fakeMultiPlexMovieClient{contentRatingErr: tc.checkErr}
 			mc := newMultiPlexMovieClient(primary, namedPlexMovieClient{name: altAccount, client: hiddenAlt()}).(*multiPlexMovieClient)
-			_, _, record, err := mc.setStreamsPending("10", AudioLangs{Default: "ja"}, tc.applied)
+			_, _, record, err := mc.setStreamsPending(t.Context(), "10", AudioLangs{Default: "ja"}, tc.applied)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v; want error %v", err, tc.wantErr)
 			}
@@ -410,7 +413,7 @@ func TestMultiPlexMovieClient_SetStreamsPending_HiddenAltsSkippedAndCheckedOnce(
 	mc := newMultiPlexMovieClient(primary,
 		namedPlexMovieClient{name: altAccount, client: alt},
 		namedPlexMovieClient{name: alt2Account, client: alt2}).(*multiPlexMovieClient)
-	_, _, record, err := mc.setStreamsPending("10", AudioLangs{Default: "ja"}, "ja")
+	_, _, record, err := mc.setStreamsPending(t.Context(), "10", AudioLangs{Default: "ja"}, "ja")
 	if err != nil || record != "ja|alt=hidden:ja|alt2=hidden:ja" || primary.contentRatingGets != 1 {
 		t.Errorf("record %q err %v checks %d; want both hidden, one check", record, err, primary.contentRatingGets)
 	}
@@ -420,7 +423,7 @@ func TestMultiPlexMovieClient_SetStreamsPending_HiddenAltsSkippedAndCheckedOnce(
 	mc = newMultiPlexMovieClient(primary,
 		namedPlexMovieClient{name: altAccount, client: alt},
 		namedPlexMovieClient{name: alt2Account, client: okAlt2}).(*multiPlexMovieClient)
-	_, _, record, err = mc.setStreamsPending("10", AudioLangs{Default: "ja"}, "ja|alt=hidden:ja")
+	_, _, record, err = mc.setStreamsPending(t.Context(), "10", AudioLangs{Default: "ja"}, "ja|alt=hidden:ja")
 	if err != nil || alt.setStreamsCalls != 0 || okAlt2.setStreamsCalls != 1 || record != "ja|alt=hidden:ja|alt2=ja" {
 		t.Errorf("new alt2: err %v, hidden alt calls %d, alt2 calls %d, record %q", err, alt.setStreamsCalls, okAlt2.setStreamsCalls, record)
 	}

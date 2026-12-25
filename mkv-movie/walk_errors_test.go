@@ -34,11 +34,11 @@ func TestWalks_UnreadableRootWarns(t *testing.T) {
 	walks := map[string]func(t *testing.T){
 		"walkAndProcess": func(t *testing.T) {
 			t.Helper()
-			walkAndProcess(root, &fakeTMDBMovieClient{}, nil, &fakeFileTimer{}, nil, makeCache(t), nil, time.Time{})
+			walkAndProcess(t.Context(), root, &fakeTMDBMovieClient{}, nil, &fakeFileTimer{}, nil, makeCache(t), nil, time.Time{})
 		},
 		"runDebandOnly": func(t *testing.T) {
 			t.Helper()
-			runDebandOnly(root, map[string]MovieManualEntry{}, &fakeMKVTagger{available: true}, &fakeFileTimer{})
+			runDebandOnly(t.Context(), root, map[string]MovieManualEntry{}, &fakeMKVTagger{available: true}, &fakeFileTimer{})
 		},
 		"planSetRating": func(t *testing.T) { //nolint:thelper // reports its own assertion line
 			if plans, unknown := planSetRating(root, makeCache(t)); len(plans)+len(unknown) != 0 {

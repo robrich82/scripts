@@ -26,7 +26,7 @@ func TestClassificationSource_FetchRating_Found(t *testing.T) {
 	defer srv.Close()
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: srv.Client()}
-	rating, err := src.FetchRating("", "The Dark Knight")
+	rating, err := src.FetchRating(t.Context(), "", "The Dark Knight")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestClassificationSource_FetchRating_NoMatch(t *testing.T) {
 	defer srv.Close()
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: srv.Client()}
-	rating, err := src.FetchRating("", "The Dark Knight")
+	rating, err := src.FetchRating(t.Context(), "", "The Dark Knight")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestClassificationSource_FetchRating_NetworkError(t *testing.T) {
 	srv.Close()
 
 	src := &classificationSource{baseURL: srv.URL, httpClient: &http.Client{}}
-	_, err := src.FetchRating("", "Some Movie")
+	_, err := src.FetchRating(t.Context(), "", "Some Movie")
 	if err == nil {
 		t.Error("expected network error")
 	}
@@ -138,7 +138,7 @@ func TestClassificationSource_RetriesDroppedConnectionOnce(t *testing.T) {
 				srv := dropServer(t, mode, drops, &requests)
 				src := &classificationSource{baseURL: srv.URL, httpClient: &http.Client{}}
 
-				rating, err := src.FetchRating("", "The Dark Knight")
+				rating, err := src.FetchRating(t.Context(), "", "The Dark Knight")
 
 				if requests.Load() != 2 {
 					t.Errorf("%d requests; want 2", requests.Load())
@@ -168,7 +168,7 @@ func TestClassificationSource_TimeoutNotRetried(t *testing.T) {
 	t.Cleanup(srv.Close)
 	src := &classificationSource{baseURL: srv.URL, httpClient: &http.Client{Timeout: 100 * time.Millisecond}}
 
-	_, err := src.FetchRating("", "The Dark Knight")
+	_, err := src.FetchRating(t.Context(), "", "The Dark Knight")
 
 	if err == nil || connectionDropped(err) || requests.Load() != 1 {
 		t.Errorf("err %v after %d requests; want a timeout after 1", err, requests.Load())

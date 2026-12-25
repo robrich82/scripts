@@ -55,7 +55,7 @@ func TestTMDBMovieSource_FetchRating_FoundNZCert(t *testing.T) {
 		Transport: &redirectTransport{target: srv.URL},
 	}
 
-	rating, err := src.FetchRating("title:2019", "Avengers Endgame")
+	rating, err := src.FetchRating(t.Context(), "title:2019", "Avengers Endgame")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestTMDBMovieSource_FetchRating_FoundNZCert(t *testing.T) {
 
 func TestTMDBMovieSource_FetchRating_NoAPIKey_ReturnsNone(t *testing.T) {
 	src := newTMDBMovieSource("")
-	r, err := src.FetchRating("title:2020", "Some Movie")
+	r, err := src.FetchRating(t.Context(), "title:2020", "Some Movie")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestTMDBMovieSource_FetchRating_NZAbsent_ReturnsNone(t *testing.T) {
 	src := &tmdbMovieSource{apiKey: "key", httpClient: &http.Client{
 		Transport: &redirectTransport{target: srv.URL},
 	}}
-	r, err := src.FetchRating("title:2020", "Some Movie")
+	r, err := src.FetchRating(t.Context(), "title:2020", "Some Movie")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestTMDBMovieSource_FetchRating_NumericKey_SkipsSearch(t *testing.T) {
 	src := &tmdbMovieSource{apiKey: "key", httpClient: &http.Client{
 		Transport: &redirectTransport{target: srv.URL},
 	}}
-	r, err := src.FetchRating("12345", "Ignored Title")
+	r, err := src.FetchRating(t.Context(), "12345", "Ignored Title")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestTMDBMovieSource_GetMovieDetails_Success(t *testing.T) {
 	src := &tmdbMovieSource{apiKey: "key", httpClient: &http.Client{
 		Transport: &redirectTransport{target: srv.URL},
 	}}
-	details, err := src.GetMovieDetails("12345")
+	details, err := src.GetMovieDetails(t.Context(), "12345")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestTMDBMovieSource_SearchAndFetch_Success(t *testing.T) {
 	src := &tmdbMovieSource{apiKey: "key", httpClient: &http.Client{
 		Transport: &redirectTransport{target: srv.URL},
 	}}
-	id, details, err := src.SearchAndFetch("Avengers Endgame", "2019")
+	id, details, err := src.SearchAndFetch(t.Context(), "Avengers Endgame", "2019")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestTMDBMovieSource_SearchAndFetch_NoMatch_ReturnsEmpty(t *testing.T) {
 	src := &tmdbMovieSource{apiKey: "key", httpClient: &http.Client{
 		Transport: &redirectTransport{target: srv.URL},
 	}}
-	id, details, err := src.SearchAndFetch("Unknown Movie", "2099")
+	id, details, err := src.SearchAndFetch(t.Context(), "Unknown Movie", "2099")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestTMDBMovieSource_SearchAndFetch_NoMatch_ReturnsEmpty(t *testing.T) {
 
 func TestTMDBMovieSource_SearchAndFetch_NoAPIKey_ReturnsEmpty(t *testing.T) {
 	src := newTMDBMovieSource("")
-	id, details, err := src.SearchAndFetch("Some Movie", "2020")
+	id, details, err := src.SearchAndFetch(t.Context(), "Some Movie", "2020")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

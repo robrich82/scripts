@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -13,8 +14,9 @@ import (
 // MKVTagger abstracts tag extraction and application.
 type MKVTagger interface {
 	Available() bool
-	ExtractTags(filePath string) (string, error)
+	ExtractTags(ctx context.Context, filePath string) (string, error)
 	WriteTempTags(xml string) (string, error)
+	// ApplyTags takes no ctx: an edit in place must never be killed part-way.
 	ApplyTags(filePath, tagsPath string) error
 	Cleanup(paths ...string)
 }
@@ -37,7 +39,7 @@ func (r *realMKVTagger) Available() bool {
 
 // ExtractTags returns all Matroska tags XML for filePath, per-track included,
 // or "" when the file has no tags.
-func (r *realMKVTagger) ExtractTags(filePath string) (string, error) {
+func (r *realMKVTagger) ExtractTags(ctx context.Context, filePath string) (string, error) {
 	if r.mkvextract == "" {
 		return "", fmt.Errorf("mkvextract not found in PATH")
 	}
@@ -49,7 +51,7 @@ func (r *realMKVTagger) ExtractTags(filePath string) (string, error) {
 	f.Close()
 	defer os.Remove(name)
 
-	out, err := exec.Command(r.mkvextract, filePath, "tags", name).CombinedOutput()
+	out, err := exec.CommandContext(ctx, r.mkvextract, filePath, "tags", name).CombinedOutput()
 	if err != nil {
 		// Exit code 1 means warnings only.
 		var exitErr *exec.ExitError
@@ -81,7 +83,7 @@ func (r *realMKVTagger) ApplyTags(filePath, tagsPath string) error {
 	if r.mkvpropedit == "" {
 		return fmt.Errorf("mkvpropedit not found in PATH")
 	}
-	cmd := exec.Command(r.mkvpropedit, filePath, "--tags", "all:"+tagsPath)
+	cmd := exec.CommandContext(context.Background(), r.mkvpropedit, filePath, "--tags", "all:"+tagsPath)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -228,7 +229,7 @@ type diskCheckingTMDB struct {
 	sawSaved  []bool
 }
 
-func (d *diskCheckingTMDB) SearchAndFetch(title, _ string) (string, MovieDetails, error) {
+func (d *diskCheckingTMDB) SearchAndFetch(_ context.Context, title, _ string) (string, MovieDetails, error) {
 	d.calls++
 	if d.calls > 1 {
 		onDisk, err := LoadMovieRatingCache(d.cachePath)
@@ -243,7 +244,7 @@ func (d *diskCheckingTMDB) SearchAndFetch(title, _ string) (string, MovieDetails
 	return "202", MovieDetails{Title: "Beta", ReleaseDate: "2002-01-01"}, nil
 }
 
-func (d *diskCheckingTMDB) GetMovieDetails(string) (MovieDetails, error) {
+func (d *diskCheckingTMDB) GetMovieDetails(context.Context, string) (MovieDetails, error) {
 	return MovieDetails{}, nil
 }
 
@@ -257,7 +258,7 @@ func TestWalkAndProcess_SavesAfterEachFile(t *testing.T) {
 	tmdb := &diskCheckingTMDB{t: t, cachePath: cachePath}
 
 	captureStdout(t, func() {
-		walkAndProcess(dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+		walkAndProcess(t.Context(), dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 	})
 
 	if len(tmdb.sawSaved) != 1 || !tmdb.sawSaved[0] {
@@ -282,14 +283,14 @@ func TestWalkAndProcess_SavesAfterEachFile(t *testing.T) {
 // stubTMDB finds every movie as ID "1", calling onSearch (if set) first.
 type stubTMDB struct{ onSearch func(title string) }
 
-func (s stubTMDB) SearchAndFetch(title, year string) (string, MovieDetails, error) {
+func (s stubTMDB) SearchAndFetch(_ context.Context, title, year string) (string, MovieDetails, error) {
 	if s.onSearch != nil {
 		s.onSearch(title)
 	}
 	return "1", MovieDetails{Title: title, ReleaseDate: year + "-01-01"}, nil
 }
 
-func (stubTMDB) GetMovieDetails(string) (MovieDetails, error) {
+func (stubTMDB) GetMovieDetails(context.Context, string) (MovieDetails, error) {
 	return MovieDetails{}, nil
 }
 
@@ -312,7 +313,7 @@ func TestWalkAndProcess_PersistentSaveFailureReportedOnce(t *testing.T) {
 	cache, _ := LoadMovieRatingCache(filepath.Join(t.TempDir(), "missing", "movie_rating_cache.json"))
 
 	out := captureStdout(t, func() {
-		walkAndProcess(dir, stubTMDB{}, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+		walkAndProcess(t.Context(), dir, stubTMDB{}, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 	})
 
 	if n := strings.Count(out, "Failed to save rating cache"); n != 1 {
@@ -351,7 +352,7 @@ func TestWalkAndProcess_LastSaveRetried(t *testing.T) {
 		})
 
 		out := captureStdout(t, func() {
-			walkAndProcess(dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+			walkAndProcess(t.Context(), dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 		})
 
 		if recovers {
@@ -376,7 +377,7 @@ func TestProcessFile_CachedIDFetchErrorKeepsFileMapping(t *testing.T) {
 	cache.SetTMDBID("Coco:2017", "354912")
 
 	captureStdout(t, func() {
-		processFile(path, &fakeTMDBMovieClient{err: errors.New("timeout")}, nil, &fakeFileTimer{}, nil, cache, nil)
+		processFile(t.Context(), path, &fakeTMDBMovieClient{err: errors.New("timeout")}, nil, &fakeFileTimer{}, nil, cache, nil)
 	})
 
 	if got := cache.data.Files[path]; got != "354912" {
@@ -401,7 +402,7 @@ func TestWalkAndProcess_SaveRecovers(t *testing.T) {
 	}}
 
 	out := captureStdout(t, func() {
-		walkAndProcess(dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+		walkAndProcess(t.Context(), dir, tmdb, nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 	})
 
 	if !strings.Contains(out, "Failed to save rating cache") || !strings.Contains(out, "[i] Rating cache saved.") {
@@ -464,7 +465,7 @@ func TestMain_UnloadableRatingCache_Exits(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestRunMainHelper$", "--"}, tc.args...)...)
+			cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestRunMainHelper$", "--"}, tc.args...)...)
 			cmd.Dir = t.TempDir()
 			var env []string
 			for _, kv := range os.Environ() {
