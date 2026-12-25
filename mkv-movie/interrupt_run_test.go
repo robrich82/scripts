@@ -196,10 +196,12 @@ func newInterruptRun(t *testing.T, at string, kills bool) *interruptRun {
 	t.Helper()
 	setTempDir(t) // t.TempDir isn't in it, so wantNoTemp sees only the run's files
 	in := newInterrupter(t, at, kills)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if in.step("poster") == nil {
-			_, _ = io.WriteString(w, "\xff\xd8\xff\xe0\x00\x10JFIF\x00jpegdata")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if in.step("poster") != nil {
+			<-req.Context().Done() // an answer could reach the client before the kill does
+			return
 		}
+		_, _ = io.WriteString(w, "\xff\xd8\xff\xe0\x00\x10JFIF\x00jpegdata")
 	}))
 	t.Cleanup(srv.Close)
 	old := tmdbImageBase
