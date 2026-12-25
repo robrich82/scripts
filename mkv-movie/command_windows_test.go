@@ -7,7 +7,15 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"unsafe"
 )
+
+// isolated reports whether this process has a console to itself.
+func isolated() bool {
+	var pids [2]uint32
+	n, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&pids[0])), uintptr(len(pids)))
+	return n == 1
+}
 
 // command starts children in a hidden console of their own, so no Ctrl+C or
 // Ctrl+Break at ours reaches them.

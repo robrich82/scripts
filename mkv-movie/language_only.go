@@ -119,7 +119,7 @@ func processLanguageOnly(ctx context.Context, tmdbID string, stems []string, tmd
 		return ResultSkipped
 	}
 
-	langSet, altSuffix, ok := pushPlexStreams(ctx, plex, cache, rk, tmdbID, entryStem, langs, overwrite)
+	langSet, altSuffix, ok, _ := pushPlexStreams(ctx, plex, cache, rk, tmdbID, entryStem, langs, overwrite)
 	if !ok {
 		fmt.Printf("[ERR]     %s (failed: Plex streams)\n", name)
 		return ResultError

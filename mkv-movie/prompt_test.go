@@ -24,6 +24,16 @@ func TestPrompter_Answers(t *testing.T) {
 	}
 }
 
+// One prompter gives successive prompts successive piped lines, though it reads ahead.
+func TestPrompter_SuccessiveAnswers(t *testing.T) {
+	p := newPrompter(t.Context(), strings.NewReader("M\nPG\n"), io.Discard)
+	for _, want := range []string{"M", "PG"} {
+		if got, err := p.Ask("q"); err != nil || got != want {
+			t.Errorf("answer = %q, %v; want %q", got, err, want)
+		}
+	}
+}
+
 // EOF with no answer and no interrupt is an error.
 func TestPrompter_EOF(t *testing.T) {
 	if _, err := newPrompter(t.Context(), strings.NewReader(""), io.Discard).Ask("q"); !errors.Is(err, io.EOF) {

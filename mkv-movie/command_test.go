@@ -35,7 +35,19 @@ var helperModes = map[string]func(){
 		if slices.Contains(os.Args, "--tags") {
 			ready()
 			time.Sleep(time.Second)
+			if err := os.WriteFile(os.Getenv(readyEnv)+".done", nil, 0o600); err != nil {
+				os.Exit(1)
+			}
 		}
+	},
+	// isolated appends to the ready file whether our terminal's Ctrl+C misses it.
+	"isolated": func() {
+		f, err := os.OpenFile(os.Getenv(readyEnv), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			os.Exit(1)
+		}
+		fmt.Fprintln(f, isolated())
+		_ = f.Close()
 	},
 }
 

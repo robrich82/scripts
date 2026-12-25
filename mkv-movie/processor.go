@@ -427,8 +427,8 @@ func lookupMovie(ctx context.Context, filePath, title, year string, tmdb TMDBMov
 
 // processFile looks up the movie on TMDB by filename, fetches full metadata,
 // and applies it to the MKV file (title, date header, tags, poster, timestamps).
-// The first Ctrl+C leaves a file whose rating isn't settled yet, and lets any
-// other finish. The kill leaves a file that mkvpropedit hasn't started on.
+// The first Ctrl+C leaves a file still at its TMDB and rating lookups, and lets
+// any other finish. The kill leaves a file that mkvpropedit hasn't started on.
 func processFile(ctx context.Context, filePath string, tmdb TMDBMovieClient, applier MKVApplier, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache, manualData map[string]MovieManualEntry) FileResult {
 	basename := filepath.Base(filePath)
 
@@ -558,17 +558,19 @@ func processFile(ctx context.Context, filePath string, tmdb TMDBMovieClient, app
 	// Both are gated on what was last pushed, so corrected cache entries are propagated.
 	var langSet string
 	var langAltSuffix string
-	ratingPushed := false
+	ratingPushed, plexStopped := false, false
 	if plexRatingNeedsUpdate(rating) || plexStreamsNeedSet() {
 		// Not found records nothing as pushed. The file is still backdated once
 		// tagged, so only a later --all (or older --cutoff-date) run pushes.
-		rk, lookupFailed, _ := lookupPlexMovie(ctx, rr.plex, tmdbID, details.Title, releaseYear(details.ReleaseDate), "rating and streams not pushed", "--all")
+		rk, lookupFailed, lookupStopped := lookupPlexMovie(ctx, rr.plex, tmdbID, details.Title, releaseYear(details.ReleaseDate), "rating and streams not pushed", "--all")
+		plexStopped = lookupStopped
 		if lookupFailed != "" {
 			failed = append(failed, lookupFailed)
 		} else if rk != "" {
 			if plexRatingNeedsUpdate(rating) {
 				if err := rr.plex.SetContentRating(ctx, rk, rating); killed(ctx, err) {
 					printPlexStopped("rating not pushed")
+					plexStopped = true
 				} else if err != nil {
 					fmt.Printf("  [!] Plex rating update failed: %v\n", err)
 					failed = append(failed, "Plex rating")
@@ -578,8 +580,11 @@ func processFile(ctx context.Context, filePath string, tmdb TMDBMovieClient, app
 				}
 			}
 			if plexStreamsNeedSet() {
-				var ok bool
-				if langSet, langAltSuffix, ok = pushPlexStreams(ctx, rr.plex, cache, rk, tmdbID, stem, langs, rr.overwriteStreams); !ok {
+				var ok, stopped bool
+				langSet, langAltSuffix, ok, stopped = pushPlexStreams(ctx, rr.plex, cache, rk, tmdbID, stem, langs, rr.overwriteStreams)
+				if stopped {
+					plexStopped = true
+				} else if !ok {
 					failed = append(failed, "Plex streams")
 				}
 			}
@@ -589,6 +594,10 @@ func processFile(ctx context.Context, filePath string, tmdb TMDBMovieClient, app
 	// No tags were written, so don't backdate the file: that would move it out
 	// of the --cutoff-date window before it is ever tagged.
 	if applier == nil {
+		if plexStopped && len(failed) == 0 {
+			fmt.Printf("[STOP]    %s (interrupted; Plex update not finished)\n", basename)
+			return ResultNotReached
+		}
 		tag, result := "[SKIP]   ", ResultSkipped
 		if len(failed) > 0 {
 			tag, result = "[ERR]    ", ResultError
@@ -660,10 +669,10 @@ func streamsDue(plex PlexMovieClient, cache *MovieRatingCache, tmdbID string, la
 // failed alts: a warning, retried alone next run, except an alt the movie is
 // hidden from, which is recorded. ok is false, with nothing recorded, when the
 // primary failed or Plex no longer has rk; stem is the manual_data.json entry
-// the hint names when the file has no audio track in the language. A kill isn't
-// a failure: it is printed, with any alt that failed before it, and the accounts
-// done by then are recorded.
-func pushPlexStreams(ctx context.Context, plex PlexMovieClient, cache *MovieRatingCache, rk, tmdbID, stem string, langs AudioLangs, overwrite bool) (langSet, altSuffix string, ok bool) {
+// the hint names when the file has no audio track in the language. A kill gives
+// stopped, not a failure: it is printed, with any alt that failed before it, and
+// the accounts done by then are recorded.
+func pushPlexStreams(ctx context.Context, plex PlexMovieClient, cache *MovieRatingCache, rk, tmdbID, stem string, langs AudioLangs, overwrite bool) (langSet, altSuffix string, ok, stopped bool) {
 	langSig := appliedLangSignature(plex, langs)
 	applied, _ := cache.GetStreamsApplied(tmdbID)
 	if overwrite {
@@ -688,14 +697,14 @@ func pushPlexStreams(ctx context.Context, plex PlexMovieClient, cache *MovieRati
 			altSuffix = multi.altErrSuffix()
 		}
 		printPlexStopped("streams not set on every account" + altSuffix)
-		return "", "", true
+		return "", "", false, true
 	}
 	if err != nil {
 		fmt.Printf("  [!] Plex stream update failed (key=%s lang=%s): %v\n", rk, langSig, err)
 		if errors.Is(err, ErrPlexNoAudioStream) {
 			fmt.Printf("  [i] Set \"language\" for %q in manual_data.json to a language the file has\n", stem)
 		}
-		return "", "", false
+		return "", "", false, false
 	}
 	if isMulti {
 		altSuffix = multi.altErrSuffix()
@@ -704,7 +713,7 @@ func pushPlexStreams(ctx context.Context, plex PlexMovieClient, cache *MovieRati
 	if audioSet || subtitleSet {
 		langSet = langSig
 	}
-	return langSet, altSuffix, true
+	return langSet, altSuffix, true, false
 }
 
 // langNote is the result line's stream note: the language signature when any

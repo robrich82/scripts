@@ -261,7 +261,7 @@ func wantNoTemp(t *testing.T) {
 	}
 }
 
-// The first Ctrl+C leaves a file whose rating isn't settled and lets any other
+// The first Ctrl+C leaves a file still at its lookups and lets any other
 // finish; the kill leaves one mkvpropedit hasn't started on. Neither starts the
 // next file, and the count of files left is exact.
 func TestRun_Interrupted(t *testing.T) {
@@ -313,6 +313,11 @@ func TestRun_Interrupted(t *testing.T) {
 			if got := r.cache.GetTMDBID("Alpha:2001") != ""; got != (tc.at != "search" || !tc.kills) {
 				t.Errorf("match cached = %v", got)
 			}
+			for at, line := range map[string]string{"find": "rating and streams not pushed", "rate": "rating not pushed", "streams": "streams not set on every account"} {
+				if got := strings.Contains(r.out, "[STOP] Plex: interrupted – "+line+"\n"); tc.at == at && got != tc.kills {
+					t.Errorf("Plex update reported as stopped = %v; want %v:\n%s", got, tc.kills, r.out)
+				}
+			}
 			_, pushed := r.cache.GetPlexRating("Alpha")
 			if want := tc.tagged == 1 && (!tc.kills || tc.at == "streams"); pushed != want {
 				t.Errorf("Plex rating recorded = %v; want %v", pushed, want)
@@ -321,6 +326,32 @@ func TestRun_Interrupted(t *testing.T) {
 				t.Errorf("streams recorded = %v", set)
 			}
 			wantNoTemp(t)
+		})
+	}
+}
+
+// Without MKVToolNix, a file whose Plex update the kill ends isn't reached. One
+// that Plex had already refused is still an error.
+func TestRun_KilledPlexWithoutTools(t *testing.T) {
+	for _, tc := range []struct {
+		at      string
+		rateErr error
+		want    Stats
+	}{
+		{"find", nil, Stats{NotReached: 3}},
+		{"rate", nil, Stats{NotReached: 3}},
+		{"streams", nil, Stats{NotReached: 3}},
+		{"streams", errors.New("boom"), Stats{Errors: 1, NotReached: 2}},
+	} {
+		t.Run(fmt.Sprintf("%s %v", tc.at, tc.rateErr), func(t *testing.T) {
+			r := newInterruptRun(t, tc.at, true)
+			r.plex = intPlex{&fakePlexMovieClient{tmdbRatingKey: "10", setRatingErr: tc.rateErr}, r.in, ""}
+			r.out = captureStdout(t, func() {
+				r.stats = walkAndProcess(r.in.ctx, r.dir, r.tmdb, nil, &fakeFileTimer{}, r.resolver(), r.cache, nil, time.Time{})
+			})
+			if r.stats != tc.want {
+				t.Errorf("stats = %+v; want %+v\n%s", r.stats, tc.want, r.out)
+			}
 		})
 	}
 }
@@ -574,6 +605,9 @@ func TestRatingsOnly_Interrupted(t *testing.T) {
 			if _, ok := r.cache.GetPlexRating("Alpha"); ok != tc.pushed {
 				t.Errorf("push recorded = %v; want %v", ok, tc.pushed)
 			}
+			if stopped := strings.Contains(r.out, "[STOP] Plex: interrupted – rating not pushed\n"); stopped != (tc.kills && !tc.pushed && !strings.Contains(tc.line, "not tagged")) {
+				t.Errorf("push reported as stopped = %v:\n%s", stopped, r.out)
+			}
 			if !strings.Contains(r.out, tc.line) || strings.Contains(r.out, "[!]") || strings.Contains(r.out, "[ERR]") {
 				t.Errorf("want %q and no failure:\n%s", tc.line, r.out)
 			}
@@ -742,7 +776,35 @@ func TestReal_EditNeverKilled(t *testing.T) {
 			if err := awaitErr(t, result); err != nil {
 				t.Errorf("the edit in progress didn't finish: %v", err)
 			}
+			// On Windows a killed edit exits 1, which passes for warnings only.
+			if _, err := os.Stat(os.Getenv(readyEnv) + ".done"); err != nil {
+				t.Errorf("the edit in progress was cut short: %v", err)
+			}
 		})
+	}
+}
+
+// Every tool is started out of reach of the terminal's Ctrl+C, which would
+// otherwise end mkvpropedit part-way through an edit in place.
+func TestReal_ToolsIsolated(t *testing.T) {
+	useHelper(t, "isolated")
+	tags := filepath.Join(t.TempDir(), "tags.xml")
+	if err := os.WriteFile(tags, []byte("<Tags></Tags>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tagger := &realMKVTagger{mkvpropedit: os.Args[0], mkvextract: os.Args[0]}
+	_, extractErr := tagger.ExtractTags(t.Context(), "x.mkv")
+	applyErr := tagger.ApplyTags("x.mkv", tags)
+	editErr := (&realMKVApplier{path: os.Args[0]}).Apply(t.Context(), "x.mkv", "T", "2001", "", "")
+	if err := errors.Join(extractErr, applyErr, editErr); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(os.Getenv(readyEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "true\ntrue\ntrue\n"; string(got) != want {
+		t.Errorf("mkvextract, tag edit, full edit isolated = %q; want %q", got, want)
 	}
 }
 

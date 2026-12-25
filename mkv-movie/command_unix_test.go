@@ -254,6 +254,9 @@ func TestInterruptContext_BrokenPipe(t *testing.T) {
 	}
 }
 
+// isolated reports whether this process leads a process group of its own.
+func isolated() bool { return syscall.Getpgrp() == os.Getpid() }
+
 // command starts children in their own process group, so the terminal's
 // SIGINT doesn't reach them.
 func TestCommand_OwnProcessGroup(t *testing.T) {

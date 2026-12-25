@@ -166,7 +166,7 @@ func main() {
 	}
 	rr := newMovieRatingResolver(sources, cache, *overwriteRatings, *overwriteStreams, plex, newPrompter(ctx, os.Stdin, os.Stdout).Ask)
 
-	if plex != nil {
+	if plex != nil && ctx.Err() == nil {
 		if err := plex.RefreshLibraries(ctx); killed(ctx, err) {
 			fmt.Println("[STOP] Plex: libraries not refreshed.")
 		} else if err != nil {
