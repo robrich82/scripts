@@ -173,14 +173,11 @@ func TestMain_CtrlCAtPrompt(t *testing.T) {
 	}
 }
 
-// A real Ctrl+C while a normal run loads its caches: Plex isn't asked to
-// refresh its libraries.
-func TestMain_CtrlCWhileLoading(t *testing.T) {
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
-	defer srv.Close()
-	cfgHome := t.TempDir()
-	cache := filepath.Join(cfgHome, "mkv-tvshow", "rating_cache.json")
+// slowCache makes cfgHome's cache file name one that takes half a second to
+// load. loading reports whether that has begun.
+func slowCache(t *testing.T, cfgHome, name string) (loading func(string) bool) {
+	t.Helper()
+	cache := filepath.Join(cfgHome, "mkv-tvshow", name)
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -188,15 +185,57 @@ func TestMain_CtrlCWhileLoading(t *testing.T) {
 	if err := syscall.Mkfifo(cache, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := []string{"TMDB_API_KEY=x", "PLEX_URL=" + srv.URL, "PLEX_TOKEN=x", "PLEX_ALT_TOKEN=", "PLEX_ALT2_TOKEN="}
-	code, out := interruptMain(t, showLibrary(t, "A", "A - S01E01.mkv"), cfgHome, env, nil, func(string) bool {
+	return func(string) bool {
 		f, err := os.OpenFile(cache, os.O_WRONLY|syscall.O_NONBLOCK, 0) // fails until it's being read
 		if err != nil {
 			return false
 		}
 		time.AfterFunc(500*time.Millisecond, func() { _, _ = f.WriteString("{}"); _ = f.Close() })
 		return true
-	})
+	}
+}
+
+// A real Ctrl+C ends --clean and --reset-rating at once.
+func TestMain_CtrlCEndsOfflineModes(t *testing.T) {
+	for _, args := range [][]string{{"--clean"}, {"--reset-rating", "A"}} {
+		t.Run(args[0], func(t *testing.T) {
+			cfgHome := t.TempDir()
+			if code, out := interruptMain(t, t.TempDir(), cfgHome, nil, args, slowCache(t, cfgHome, "show_cache.json")); code != -1 {
+				t.Errorf("exit code %d; want the signal to end it:\n%s", code, out)
+			}
+		})
+	}
+}
+
+// A real Ctrl+C ends --clear-history's prompt, and its wait for plex.tv's rate
+// limit, without deleting anything.
+func TestMain_ClearHistoryCtrlC(t *testing.T) {
+	for name, at := range map[string]string{"prompt": "[y/N]: ", "rate limit": "plex.tv rate limit: waiting"} {
+		t.Run(name, func(t *testing.T) {
+			pms := &fakePMS{t: t, accounts: []plexAccount{{ID: 1, Name: "QuienNZ"}}, history: blueyEpisodes(1)}
+			tv := newFakePlexTV(t)
+			if name == "rate limit" {
+				tv.historyRateLimits = 1 // the wait is longer than interruptMain's
+			}
+			env := []string{"PLEX_URL=" + pms.serve().URL, "PLEX_TOKEN=" + secretToken, "MKV_TVSHOW_TEST_PLEXTV=" + tv.serve().URL}
+			code, out := interruptMain(t, t.TempDir(), t.TempDir(), env, []string{"--clear-history", "Bluey"},
+				func(out string) bool { return strings.Contains(out, at) })
+			if code != 130 || !strings.Contains(out, "INTERRUPTED. Nothing was deleted.") || len(pms.deleted) != 0 {
+				t.Errorf("exit code %d, deleted %v; want 130 after none:\n%s", code, pms.deleted, out)
+			}
+		})
+	}
+}
+
+// A real Ctrl+C while a normal run loads its caches: Plex isn't asked to
+// refresh its libraries.
+func TestMain_CtrlCWhileLoading(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	defer srv.Close()
+	cfgHome := t.TempDir()
+	env := []string{"TMDB_API_KEY=x", "PLEX_URL=" + srv.URL, "PLEX_TOKEN=x", "PLEX_ALT_TOKEN=", "PLEX_ALT2_TOKEN="}
+	code, out := interruptMain(t, showLibrary(t, "A", "A - S01E01.mkv"), cfgHome, env, nil, slowCache(t, cfgHome, "rating_cache.json"))
 	if code != 130 || requests.Load() != 0 || !strings.Contains(out, "INTERRUPTED.") {
 		t.Errorf("exit code %d after %d Plex requests; want 130 after none:\n%s", code, requests.Load(), out)
 	}

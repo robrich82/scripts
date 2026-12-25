@@ -34,6 +34,7 @@ type fakePlexTV struct {
 	historyStatus     int          // with historyErr, the HTTP status; 0 is 200
 	historyRateLimits int          // GetWatchHistoryHub calls refused with RATE_LIMITED before the rest
 	pagesRead         []int        // the start of each page served
+	onPage            func()       // runs before each page is answered
 	retryAfter        float64      // seconds, in RATE_LIMITED refusals
 
 	removed       []string
@@ -44,6 +45,7 @@ type fakePlexTV struct {
 	failRemove    map[string]bool
 	removeResult  any             // removeActivity's value
 	onRemove      func()          // runs before each removal is answered
+	holdRemove    bool            // removals are left unanswered until the client gives up
 	removeHTTP    int             // with failRemove, the HTTP status; 0 is 200
 	retryHeader   string          // with failRemove, a Retry-After header
 	removeExtra   []graphQLError  // more errors beside failRemove's
@@ -155,6 +157,9 @@ func (f *fakePlexTV) graphQL(w http.ResponseWriter, r *http.Request) {
 			gqlErr(http.StatusInternalServerError, "too many pages", "", 0)
 			return
 		}
+		if f.onPage != nil {
+			f.onPage()
+		}
 		size := int(req.Variables["first"].(float64))
 		if f.pageSize > 0 {
 			size = f.pageSize
@@ -185,6 +190,10 @@ func (f *fakePlexTV) graphQL(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.onRemove != nil {
 			f.onRemove()
+		}
+		if f.holdRemove {
+			<-r.Context().Done()
+			return
 		}
 		switch {
 		case f.rateLimits > 0:
@@ -346,7 +355,7 @@ func TestReadCloudHistory_RetriesEachPage(t *testing.T) {
 	f.history = []cloudEntry{cloudShowItem("a", "A", 0, ""), cloudShowItem("b", "B", 0, "")}
 	var slept []time.Duration
 	retry := func(fn func() error) error {
-		return waitOutRateLimit(&strings.Builder{}, func(d time.Duration) error { slept = append(slept, d); return nil }, fn)
+		return waitOutRateLimit(t.Context(), &strings.Builder{}, func(d time.Duration) error { slept = append(slept, d); return nil }, fn)
 	}
 	got, err := readCloudHistory(t.Context(), f.client(), "u-1", retry)
 	if err != nil {
@@ -489,7 +498,7 @@ func TestRemoveActivity_RateLimited(t *testing.T) {
 // so the error doesn't read like a single refusal.
 func TestWaitOutRateLimit_GivesUp(t *testing.T) {
 	tries := 0
-	err := waitOutRateLimit(io.Discard, func(time.Duration) error { return nil }, func() error { tries++; return &rateLimitError{After: time.Second} })
+	err := waitOutRateLimit(t.Context(), io.Discard, func(time.Duration) error { return nil }, func() error { tries++; return &rateLimitError{After: time.Second} })
 	var limited *rateLimitError
 	if tries != maxRateLimitTries || !errors.As(err, &limited) || !strings.Contains(err.Error(), fmt.Sprintf("gave up after %d tries", maxRateLimitTries)) {
 		t.Errorf("%d tries, err = %v; want %d and a gave-up rate limit", tries, err, maxRateLimitTries)

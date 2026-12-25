@@ -822,7 +822,8 @@ removed items. Each read must still list every item that wasn't to be removed
 or wasn't tried; if the first can't be read, or doesn't, the deletes are
 unchecked: `plexTVUnchecked` says why, and `failedPlexTV` lists the items
 plex.tv didn't reply true for. If the second can't be read, or doesn't, the
-first stands. Otherwise `failedPlexTV` lists the items the last read still
+first stands, unless Ctrl+C stopped it: the deletes are then unchecked too.
+Otherwise `failedPlexTV` lists the items the last read still
 lists, those whose removal failed with an error or wasn't tried, and those
 plex.tv didn't reply true for when the last read lists nothing after them (in
 the first read) to show it was read that far; a later run clears them. An item

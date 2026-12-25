@@ -315,6 +315,7 @@ func TestClearHistory_InterruptBeforeDeletes(t *testing.T) {
 		"start":      func(r *clearHistoryRun) { r.in.stop() },
 		"prompt":     func(r *clearHistoryRun) { r.in.at = "ask" },
 		"rate limit": func(r *clearHistoryRun) { r.tv.historyRateLimits = 1; r.onSleep = r.in.stop },
+		"last read":  func(r *clearHistoryRun) { r.tv.onPage = r.in.stop },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newCloudRun(t, "y")
@@ -324,6 +325,9 @@ func TestClearHistory_InterruptBeforeDeletes(t *testing.T) {
 				t.Errorf("err = %v; want errInterrupted", err)
 			}
 			r.assertUntouched(t)
+			if name != "prompt" && strings.Contains(r.out.String(), "Bluey") {
+				t.Errorf("listed the matches after the Ctrl+C:\n%s", r.out.String())
+			}
 			if name == "start" && len(r.pms.pageStarts)+r.tv.userHits+r.tv.graphHits != 0 {
 				t.Errorf("read %d history pages, %d owners and %d plex.tv pages after the Ctrl+C; want none", len(r.pms.pageStarts), r.tv.userHits, r.tv.graphHits)
 			}
@@ -332,7 +336,7 @@ func TestClearHistory_InterruptBeforeDeletes(t *testing.T) {
 }
 
 // planHistoryClient is a HistoryClient whose account list fails as the Ctrl+C
-// lands: with failure, or with the kill's error once that is nil.
+// lands: with the kill's error if in kills, else with failure.
 type planHistoryClient struct {
 	HistoryClient
 	in      *interrupter
@@ -343,7 +347,7 @@ func (c planHistoryClient) Accounts(context.Context) ([]plexAccount, error) {
 	if err := c.in.step("accounts"); err != nil {
 		return nil, err
 	}
-	return nil, c.failure
+	return []plexAccount{{ID: 1, Name: "QuienNZ"}}, c.failure
 }
 
 // A real failure while planning is still reported when a Ctrl+C lands with it,
@@ -357,6 +361,26 @@ func TestClearHistory_FailureDuringPlanInterrupt(t *testing.T) {
 		if errors.Is(err, errInterrupted) != kills || errors.Is(err, down) == kills {
 			t.Errorf("kills = %v: err = %v; want the failure unless killed", kills, err)
 		}
+	}
+}
+
+// Once ctx is cancelled the plan asks the server for nothing, not even its
+// accounts.
+func TestPlanClear_AlreadyInterrupted(t *testing.T) {
+	in := newInterrupter(t, "", false)
+	in.stop()
+	if _, err := planClear(in.ctx, nil, "", clearHistoryDeps{server: planHistoryClient{in: in}}, nil); !errors.Is(err, errInterrupted) || len(in.steps) != 0 {
+		t.Errorf("err = %v after steps %v; want errInterrupted after none", err, in.steps)
+	}
+}
+
+// After a Ctrl+C during the account list, plex.tv isn't asked who the owner is.
+func TestPlanClear_InterruptBeforeOwner(t *testing.T) {
+	in := newInterrupter(t, "accounts", false)
+	asked := false
+	owner := ownerFunc(func() (plexTVUser, error) { asked = true; return plexTVUser{}, nil })
+	if _, err := planClear(in.ctx, nil, "", clearHistoryDeps{server: planHistoryClient{in: in}, owner: owner}, nil); !errors.Is(err, errInterrupted) || asked {
+		t.Errorf("err = %v, owner asked = %v; want errInterrupted and no lookup", err, asked)
 	}
 }
 
@@ -453,17 +477,55 @@ func TestClearHistory_InterruptDuringRemovalRateLimit(t *testing.T) {
 	}
 }
 
-// A Ctrl+C while plex.tv's history settles skips the second read, so the
-// first stands.
+// A Ctrl+C while plex.tv's history settles skips the second read. The first
+// came too soon to overrule plex.tv's replies, so the removals are unchecked.
 func TestClearHistory_InterruptDuringSettle(t *testing.T) {
 	r := newCloudRun(t, "y")
 	r.in = newInterrupter(t, "", false)
 	r.tv.ignoreRemove = true
 	r.onSleep = r.in.stop
 	_ = r.run(t, "", "Bluey (2018)")
-	assertContains(t, r.out.String(), "The second read of plex.tv can't be used (interrupted), so the first read stands.")
-	if recs := r.records(t); len(recs) != 1 || len(recs[0].FailedPlexTV) != 4 || recs[0].PlexTVUnchecked != "" {
-		t.Errorf("records %+v; want the 4 items still listed", recs)
+	assertContains(t, r.out.String(), "Couldn't check the plex.tv deletes: interrupted",
+		"INTERRUPTED. Deleted 2 of 2 server and 4 of 4 plex.tv history entries (plex.tv's by its replies, not checked).")
+	if recs := r.records(t); len(recs) != 1 || len(recs[0].FailedPlexTV) != 0 || recs[0].PlexTVUnchecked != "interrupted" {
+		t.Errorf("records %+v; want the 4 removals unchecked", recs)
+	}
+}
+
+// A removal refused by a rate limit after the Ctrl+C isn't waited out.
+func TestClearHistory_RateLimitAfterInterrupt(t *testing.T) {
+	r := newCloudRun(t, "y")
+	r.in = newInterrupter(t, "", false)
+	r.tv.rateLimits = 1
+	r.tv.onRemove = r.in.stop
+	_ = r.run(t, "", "Bluey (2018)")
+	assertContains(t, r.out.String(), "Interrupted; 4 entries on plex.tv weren't tried.")
+	if len(r.slept) != 0 || strings.Contains(r.out.String(), "waiting") {
+		t.Errorf("waited %v out after the Ctrl+C:\n%s", r.slept, r.out.String())
+	}
+}
+
+// As the kill lands, a refused delete is a plain failure, but one whose reply
+// was cut off may have gone through.
+func TestDeleteEach_FailureDuringKill(t *testing.T) {
+	for want, err := range map[string]error{
+		"  failed: a: unexpected status 500\n":                              errors.New("unexpected status 500"),
+		"  interrupted: a: it may still have been deleted: reply cut off\n": &unconfirmedError{msg: "reply cut off", cut: true},
+		"  unconfirmed: a: not true\n":                                      &unconfirmedError{msg: "not true"},
+	} {
+		in := newInterrupter(t, "", false)
+		var out strings.Builder
+		res := deleteEach(in.ctx, &out, "plex.tv", []string{"a", "b"}, strings.Clone, strings.Clone, func(string) error {
+			in.stop()
+			in.kill()
+			return err
+		})
+		if want += "Interrupted; 1 entries on plex.tv weren't tried.\n"; out.String() != want {
+			t.Errorf("output %q; want %q", out.String(), want)
+		}
+		if !slices.Equal(res.failed, []string{"a", "b"}) || res.untried["a"] || !res.untried["b"] {
+			t.Errorf("result %+v; want a failed and b untried", res)
+		}
 	}
 }
 
@@ -473,7 +535,7 @@ func TestClearHistory_KillDuringDelete(t *testing.T) {
 	t.Run("server", func(t *testing.T) {
 		r := newClearHistoryRun(t, "y")
 		r.in = newInterrupter(t, "", false)
-		r.pms.onDelete = func() { r.in.stop(); r.in.kill(); time.Sleep(50 * time.Millisecond) }
+		r.pms.onDelete, r.pms.hold = func() { r.in.stop(); r.in.kill() }, true
 		_ = r.run(t, "", "Bluey (2018)")
 		assertContains(t, r.out.String(), `  interrupted: Bluey (2018) S01E01 "Magic Xylophone": it may still have been deleted: `, "INTERRUPTED. Deleted 0 of 2 history entries.")
 		if recs := r.records(t); len(recs) != 1 || len(recs[0].Failed) != 2 || !recs[0].Complete {
@@ -483,7 +545,7 @@ func TestClearHistory_KillDuringDelete(t *testing.T) {
 	t.Run("plex.tv", func(t *testing.T) {
 		r := newCloudRun(t, "y")
 		r.in = newInterrupter(t, "", false)
-		r.tv.onRemove = func() { r.in.stop(); r.in.kill(); time.Sleep(50 * time.Millisecond) }
+		r.tv.onRemove, r.tv.holdRemove = func() { r.in.stop(); r.in.kill() }, true
 		_ = r.run(t, "", "Bluey (2018)")
 		assertContains(t, r.out.String(), "it may still have been deleted: ", "Interrupted; 3 entries on plex.tv weren't tried.")
 		if recs := r.records(t); len(recs) != 1 || len(recs[0].FailedPlexTV) != 4 || recs[0].PlexTVUnchecked != "interrupted" {
@@ -544,6 +606,11 @@ func TestSleepContext(t *testing.T) {
 	time.AfterFunc(10*time.Millisecond, cancel)
 	if err := sleepContext(ctx, time.Hour); !errors.Is(err, errInterrupted) {
 		t.Errorf("err = %v; want errInterrupted", err)
+	}
+	for range 1000 { // the wait is over too: select picks either
+		if err := sleepContext(ctx, 0); !errors.Is(err, errInterrupted) {
+			t.Fatalf("err = %v from a wait that was over at once; want errInterrupted", err)
+		}
 	}
 }
 

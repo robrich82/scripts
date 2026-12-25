@@ -123,9 +123,9 @@ type historyRecord struct {
 	PlexTV        []cloudEntry `json:"plexTV"`
 	PlexTVSkipped string       `json:"plexTVSkipped,omitempty"`
 	// PlexTVUnchecked is why plex.tv couldn't be read again after the deletes
-	// to see which took, or its history then couldn't be trusted. Only the
-	// first read after the deletes sets it; a failed second read leaves the
-	// first standing.
+	// to see which took, or its history then couldn't be trusted. A second
+	// read that failed doesn't set it, as the first then stands, unless an
+	// interrupt stopped it.
 	PlexTVUnchecked string `json:"plexTVUnchecked,omitempty"`
 	// Complete is false until the run finishes and the record is rewritten,
 	// so a record left false is from a run that was ended at once (some of
@@ -176,6 +176,9 @@ type clearPlan struct {
 // planClear reads both histories and matches the targets in them. It changes
 // nothing. Once ctx is cancelled it starts no further request.
 func planClear(ctx context.Context, targets []historyTarget, account string, d clearHistoryDeps, retry func(func() error) error) (clearPlan, error) {
+	if ctx.Err() != nil {
+		return clearPlan{}, errInterrupted
+	}
 	// resolveHistoryAccount and plexTVAccount both need the owner: ask once.
 	owner := ownerFunc(sync.OnceValues(func() (plexTVUser, error) {
 		if ctx.Err() != nil {
@@ -226,7 +229,7 @@ func clearHistory(ctx context.Context, args []string, account string, d clearHis
 		return err
 	}
 	sleep := func(wait time.Duration) error { return d.sleep(ctx, wait) }
-	retry := func(f func() error) error { return waitOutRateLimit(d.out, sleep, f) }
+	retry := func(f func() error) error { return waitOutRateLimit(ctx, d.out, sleep, f) }
 	p, err := planClear(ctx, targets, account, d, retry)
 	if ctx.Err() != nil && (err == nil || errors.Is(err, errInterrupted) || killContext(ctx).Err() != nil) {
 		return errInterrupted
@@ -633,7 +636,7 @@ func deleteEach[E any](ctx context.Context, out io.Writer, where string, entries
 		} else {
 			err = errInterrupted
 		}
-		if errors.Is(err, errInterrupted) { // not tried, or refused by a rate limit it was waiting out
+		if errors.Is(err, errInterrupted) { // not tried, or refused by a rate limit
 			fmt.Fprintf(out, "Interrupted; %d entries on %s weren't tried.\n", len(entries)-i, where)
 			leave(entries[i:])
 			break
@@ -643,11 +646,12 @@ func deleteEach[E any](ctx context.Context, out io.Writer, where string, entries
 			continue
 		}
 		res.failed = append(res.failed, id(e))
-		if killContext(ctx).Err() != nil {
+		u, ok := errors.AsType[*unconfirmedError](err)
+		if killed(ctx, err) || (ok && u.cut && killContext(ctx).Err() != nil) {
 			fmt.Fprintf(out, "  interrupted: %s: it may still have been deleted: %v\n", describe(e), err)
 			continue
 		}
-		if u, ok := errors.AsType[*unconfirmedError](err); ok {
+		if ok {
 			res.unconfirmed[id(e)] = true
 			if !u.cut {
 				fmt.Fprintf(out, "  unconfirmed: %s: %v\n", describe(e), err)
@@ -670,13 +674,17 @@ func deleteEach[E any](ctx context.Context, out io.Writer, where string, entries
 }
 
 // waitOutRateLimit runs the plex.tv request f, and again after each rate
-// limit, up to maxRateLimitTries times. An error from sleep ends it.
-func waitOutRateLimit(out io.Writer, sleep func(time.Duration) error, f func() error) error {
+// limit, up to maxRateLimitTries times. An error from sleep ends it, and so
+// does a rate limit once ctx is cancelled, with errInterrupted.
+func waitOutRateLimit(ctx context.Context, out io.Writer, sleep func(time.Duration) error, f func() error) error {
 	for try := 1; ; try++ {
 		err := f()
 		var limited *rateLimitError
 		if !errors.As(err, &limited) {
 			return err
+		}
+		if ctx.Err() != nil {
+			return errInterrupted
 		}
 		if try == maxRateLimitTries {
 			return fmt.Errorf("gave up after %d tries: %w", try, err)
