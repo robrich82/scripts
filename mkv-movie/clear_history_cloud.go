@@ -152,9 +152,14 @@ func checkCloudRemoved(ctx context.Context, d clearHistoryDeps, retry func(func(
 	if n := pending(listed); n > 0 {
 		fmt.Fprintf(d.out, "plex.tv still lists %d play(s) it was asked to remove; checking again in %s.\n", n, settleWait)
 		_ = d.sleep(ctx, settleWait) // read reports an interrupt
-		if again, againListed, err := read(); err != nil {
+		again, againListed, err := read()
+		switch {
+		case errors.Is(err, errInterrupted): // the first read came too soon to say what took
+			fmt.Fprintf(d.out, "Couldn't check the plex.tv deletes: %v\n", err)
+			return cloudCheck{failed: res.failed, unchecked: err.Error()}
+		case err != nil:
 			fmt.Fprintf(d.out, "The second read of plex.tv can't be used (%v), so the first read stands.\n", err)
-		} else {
+		default:
 			after, listed = again, againListed
 		}
 	}

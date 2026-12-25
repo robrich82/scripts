@@ -58,6 +58,9 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-ctx.Done():
 		return errInterrupted
 	case <-timer.C:
+		if ctx.Err() != nil { // both were ready, and select picks either
+			return errInterrupted
+		}
 		return nil
 	}
 }
