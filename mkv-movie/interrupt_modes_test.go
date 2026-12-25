@@ -333,6 +333,7 @@ func TestDeleteEach_FailureDuringKill(t *testing.T) {
 	for want, err := range map[string]error{
 		"  failed: a: unexpected status 500\n":                              errors.New("unexpected status 500"),
 		"  interrupted: a: it may still have been deleted: reply cut off\n": &unconfirmedError{msg: "reply cut off", cut: true},
+		"  unconfirmed: a: not true\n":                                      &unconfirmedError{msg: "not true"},
 	} {
 		in := newInterrupter(t, "", false)
 		var out strings.Builder

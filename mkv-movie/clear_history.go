@@ -123,9 +123,9 @@ type historyRecord struct {
 	PlexTV        []cloudEntry `json:"plexTV"`
 	PlexTVSkipped string       `json:"plexTVSkipped,omitempty"`
 	// PlexTVUnchecked is why plex.tv couldn't be read again after the deletes
-	// to see which took, or its history then couldn't be trusted. Only the
-	// first read after the deletes sets it; a failed second read leaves the
-	// first standing.
+	// to see which took, or its history then couldn't be trusted. A second
+	// read that failed doesn't set it, as the first then stands, unless an
+	// interrupt stopped it.
 	PlexTVUnchecked string `json:"plexTVUnchecked,omitempty"`
 	// Complete is false until the run finishes and the record is rewritten,
 	// so a record left false is from a run that was ended at once (some of
@@ -714,7 +714,7 @@ func deleteEach[E any](ctx context.Context, out io.Writer, where string, entries
 		} else {
 			err = errInterrupted
 		}
-		if errors.Is(err, errInterrupted) { // not tried, or refused by a rate limit it was waiting out
+		if errors.Is(err, errInterrupted) { // not tried, or refused by a rate limit
 			fmt.Fprintf(out, "Interrupted; %d entries on %s weren't tried.\n", len(entries)-i, where)
 			leave(entries[i:])
 			break
