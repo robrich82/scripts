@@ -24,6 +24,8 @@ const (
 // with helperEnv set, which TestMain hands to the mode instead of the tests.
 // Those startHelper runs say "ready" first.
 var helperModes = map[string]func(){
+	// main runs the tool itself, on the child's own arguments.
+	"main": main,
 	// sleep sleeps for a minute or until killed.
 	"sleep": func() { ready(); time.Sleep(time.Minute) },
 }

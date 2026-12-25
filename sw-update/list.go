@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-func cmdList(_ []string) error {
+func cmdList(args []string) error {
+	if err := atMostArgs(args, 0); err != nil {
+		return err
+	}
 	cfg, err := LoadConfig()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)

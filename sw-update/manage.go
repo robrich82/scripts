@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-func cmdAdd(_ []string) error {
+func cmdAdd(args []string) error {
+	if err := atMostArgs(args, 0); err != nil {
+		return err
+	}
 	reader := bufio.NewReader(os.Stdin)
 
 	prompt := func(msg string) string {
@@ -84,6 +87,9 @@ func cmdRemove(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: sw-update remove <name>")
 	}
+	if err := atMostArgs(args, 1); err != nil {
+		return err
+	}
 	name := args[0]
 
 	cfg, err := LoadConfig()
@@ -128,6 +134,9 @@ func setEnabled(args []string, enabled bool) error {
 		}
 		return fmt.Errorf("usage: sw-update %s <name>", verb)
 	}
+	if err := atMostArgs(args, 1); err != nil {
+		return err
+	}
 	name := args[0]
 
 	cfg, err := LoadConfig()
@@ -153,6 +162,9 @@ func setEnabled(args []string, enabled bool) error {
 func cmdMark(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: sw-update mark <name>")
+	}
+	if err := atMostArgs(args, 1); err != nil {
+		return err
 	}
 	name := args[0]
 

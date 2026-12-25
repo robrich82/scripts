@@ -75,6 +75,15 @@ func main() {
 	os.Exit(exitCode(os.Stderr, err))
 }
 
+// atMostArgs returns an error naming the first argument past the n a command
+// takes, which would otherwise be ignored.
+func atMostArgs(args []string, n int) error {
+	if len(args) > n {
+		return fmt.Errorf("unexpected argument %q: quote a name or path that has spaces", args[n])
+	}
+	return nil
+}
+
 // exitCode reports err on w and returns the exit code for it: 130 for an
 // interrupt.
 func exitCode(w io.Writer, err error) int {

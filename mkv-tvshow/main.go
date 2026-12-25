@@ -30,6 +30,16 @@ func main() {
 	historyAccount := flag.String("account", "", "With --clear-history, the Plex server account whose history to clear, by name. Defaults to the PLEX_TOKEN owner.")
 	flag.Parse()
 
+	// flag stops at the first stray argument, which would drop every later flag.
+	if flag.NArg() > 0 {
+		if len(clearHistoryShows) > 0 {
+			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: give each title its own --clear-history, quoted if it has spaces or a year, e.g. --clear-history \"Bluey (2018)\" --clear-history Fargo.\n", flag.Arg(0))
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: mkv-tvshow takes only flags; quote a flag value that has spaces.\n", flag.Arg(0))
+		}
+		os.Exit(1)
+	}
+
 	if names := conflictingModes([]oneShotMode{
 		{"--clean", *cleanFlag},
 		{"--reset-rating", *resetRatingQuery != ""},
@@ -73,11 +83,6 @@ func main() {
 	ctx := interruptContext()
 
 	if len(clearHistoryShows) > 0 {
-		// flag stops at the first stray argument, which would drop a later --account.
-		if flag.NArg() > 0 {
-			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: give each title its own --clear-history, quoted if it has spaces or a year, e.g. --clear-history \"Bluey (2018)\" --clear-history Fargo.\n", flag.Arg(0))
-			os.Exit(1)
-		}
 		runClearHistory(ctx, clearHistoryShows, *historyAccount)
 		return
 	}

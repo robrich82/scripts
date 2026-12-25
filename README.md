@@ -113,7 +113,7 @@ already exists the file is left untouched and an error is reported.
 
 ### Usage
 
-Run from (or pass as an argument) the directory containing your CBZ files:
+Run from the directory containing your CBZ files, or pass it as an argument after any flags:
 
 ```sh
 cbz-fix              # process all CBZs under the current directory

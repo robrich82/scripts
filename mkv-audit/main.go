@@ -20,6 +20,12 @@ func main() {
 	cleanFlag := flag.Bool("clean", false, "remove stale directory-override entries from config for paths that no longer exist, then exit")
 	flag.Parse()
 
+	// flag stops at the first stray argument, which would drop every later flag.
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: mkv-audit takes only flags; quote a flag value that has spaces.\n", flag.Arg(0))
+		os.Exit(1)
+	}
+
 	if *cleanFlag {
 		runClean()
 		return

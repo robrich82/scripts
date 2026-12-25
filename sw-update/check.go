@@ -34,6 +34,9 @@ func cmdCheck(ctx context.Context, args []string) error {
 		}
 	}
 	args = filtered
+	if err := atMostArgs(args, 1); err != nil {
+		return err
+	}
 
 	cfg, err := LoadConfig()
 	if err != nil {

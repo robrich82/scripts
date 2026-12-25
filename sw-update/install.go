@@ -18,6 +18,9 @@ func cmdInstall(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: sw-update install <name>")
 	}
+	if err := atMostArgs(args, 1); err != nil {
+		return err
+	}
 	return install(ctx, args[0], newPrompter(ctx, os.Stdin, os.Stdout))
 }
 

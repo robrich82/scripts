@@ -34,6 +34,12 @@ func main() {
 	flag.BoolVar(&o.updateCover, "update-cover", false, "replace cover.* in each CBZ with a larger cover.jpg from the same directory")
 	flag.Parse()
 
+	// flag stops at the directory, which would drop every later flag.
+	if flag.NArg() > 1 {
+		fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: cbz-fix takes one directory, quoted if it has spaces, after any flags.\n", flag.Arg(1))
+		os.Exit(1)
+	}
+
 	dir := "."
 	if flag.NArg() > 0 {
 		dir = flag.Arg(0)

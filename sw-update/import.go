@@ -17,6 +17,9 @@ func cmdImport(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: sw-update import <bookmarks.html>")
 	}
+	if err := atMostArgs(args, 1); err != nil {
+		return err
+	}
 
 	f, err := os.Open(args[0])
 	if err != nil {
