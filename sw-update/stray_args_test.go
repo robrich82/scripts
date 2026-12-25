@@ -8,16 +8,18 @@ import (
 	"testing"
 )
 
-// #256: a stray argument stops the run before it does anything, where main used
-// to ignore it and every flag after it.
+// #256: an argument a command would ignore stops it before it does anything.
 func TestMain_StrayArgument_Exits(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"list", "x"}, `Error: unexpected argument "x": quote a name or path that has spaces`},
-		{[]string{"add", "x"}, `Error: unexpected argument "x": quote a name or path that has spaces`},
-		{[]string{"clean", "x"}, `Error: unexpected argument "x": quote a name or path that has spaces`},
+		{[]string{"list", "x"}, `Error: unexpected argument "x": this command takes none`},
+		{[]string{"add", "x"}, `Error: unexpected argument "x": this command takes none`},
+		{[]string{"clean", "--dry-run"}, `Error: unknown option "--dry-run"`},
+		{[]string{"install", "-v", "App"}, `Error: unknown option "-v"`},
+		{[]string{"remove", "App", "--dry-run"}, `Error: unknown option "--dry-run"`},
+		{[]string{"clean", "x"}, `Error: unexpected argument "x": this command takes none`},
 		{[]string{"check", "My", "-v", "App"}, `Error: unexpected argument "App": quote a name or path that has spaces`},
 		{[]string{"install", "My", "App"}, `Error: unexpected argument "App": quote a name or path that has spaces`},
 		{[]string{"update", "My", "App"}, `Error: unexpected argument "App": quote a name or path that has spaces`},

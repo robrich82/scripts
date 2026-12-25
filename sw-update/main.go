@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 const usage = `sw-update — software update checker
@@ -75,13 +76,21 @@ func main() {
 	os.Exit(exitCode(os.Stderr, err))
 }
 
-// atMostArgs returns an error naming the first argument past the n a command
-// takes, which would otherwise be ignored.
+// atMostArgs returns an error if args has more than the n a command takes,
+// which would otherwise be ignored. It blames an unknown option before a name.
 func atMostArgs(args []string, n int) error {
-	if len(args) > n {
-		return fmt.Errorf("unexpected argument %q: quote a name or path that has spaces", args[n])
+	if len(args) <= n {
+		return nil
 	}
-	return nil
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			return fmt.Errorf("unknown option %q", a)
+		}
+	}
+	if n == 0 {
+		return fmt.Errorf("unexpected argument %q: this command takes none", args[0])
+	}
+	return fmt.Errorf("unexpected argument %q: quote a name or path that has spaces", args[n])
 }
 
 // exitCode reports err on w and returns the exit code for it: 130 for an

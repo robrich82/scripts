@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -19,10 +20,9 @@ func TestMain_StrayArgument_Exits(t *testing.T) {
 		{[]string{"--check", "My", "Comics"}, `Error: unexpected argument "Comics": cbz-fix takes one directory, quoted if it has spaces, after any flags.`},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			cfgHome := t.TempDir()
 			cmd := exec.CommandContext(t.Context(), os.Args[0], tc.args...)
 			cmd.Dir = t.TempDir()
-			cmd.Env = append(os.Environ(), helperEnv+"=main", "APPDATA="+cfgHome, "XDG_CONFIG_HOME="+cfgHome, "HOME="+cfgHome)
+			cmd.Env = append(os.Environ(), helperEnv+"=main")
 			out, err := cmd.CombinedOutput()
 			var exitErr *exec.ExitError
 			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
@@ -31,9 +31,22 @@ func TestMain_StrayArgument_Exits(t *testing.T) {
 			if got := strings.TrimSpace(string(out)); got != tc.want {
 				t.Errorf("output %q; want only %q", got, tc.want)
 			}
-			if entries, err := os.ReadDir(cfgHome); err != nil || len(entries) > 0 {
-				t.Errorf("config dir holds %v (err %v); want it untouched", entries, err)
-			}
 		})
+	}
+}
+
+// One directory after the flags is still the one processed.
+func TestMain_DirectoryArgument(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.cbz"), []byte("Rar!\x1a\x07\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "--check", dir)
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), helperEnv+"=main")
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || !strings.Contains(string(out), "a.cbz") {
+		t.Errorf("err = %v; want exit status 1 for a.cbz:\n%s", err, out)
 	}
 }

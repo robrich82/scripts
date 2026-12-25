@@ -37,3 +37,13 @@ func TestMain_StrayArgument_Exits(t *testing.T) {
 		})
 	}
 }
+
+func TestMain_FlagsOnly_Runs(t *testing.T) {
+	cfgHome := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "--clean")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), helperEnv+"=main", "PLEX_URL=", "PLEX_TOKEN=", "APPDATA="+cfgHome, "XDG_CONFIG_HOME="+cfgHome, "HOME="+cfgHome)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("--clean: %v\n%s", err, out)
+	}
+}
