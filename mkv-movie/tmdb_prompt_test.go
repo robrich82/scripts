@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
@@ -15,11 +16,11 @@ type idLookupTMDBClient struct {
 	idsAsked []string
 }
 
-func (f *idLookupTMDBClient) SearchAndFetch(_, _ string) (string, MovieDetails, error) {
+func (f *idLookupTMDBClient) SearchAndFetch(_ context.Context, _, _ string) (string, MovieDetails, error) {
 	return "", MovieDetails{}, nil
 }
 
-func (f *idLookupTMDBClient) GetMovieDetails(id string) (MovieDetails, error) {
+func (f *idLookupTMDBClient) GetMovieDetails(_ context.Context, id string) (MovieDetails, error) {
 	f.idsAsked = append(f.idsAsked, id)
 	if id != f.knownID {
 		return MovieDetails{}, fmt.Errorf("no movie with id %s", id)
@@ -62,14 +63,14 @@ func TestParseTMDBID(t *testing.T) {
 func TestPromptTMDBID_BlankSkips(t *testing.T) {
 	tmdb := &idLookupTMDBClient{knownID: "12345"}
 	rr := newMovieRatingResolver(nil, makeCache(t), false, false, nil, answerPrompter(""))
-	if _, _, ok := rr.promptTMDBID("Some Movie", "2019", tmdb); ok {
+	if _, _, ok := rr.promptTMDBID(t.Context(), "Some Movie", "2019", tmdb); ok {
 		t.Error("blank answer should skip")
 	}
 }
 
 func TestPromptTMDBID_NilResolverSkips(t *testing.T) {
 	var rr *MovieRatingResolver
-	if _, _, ok := rr.promptTMDBID("Some Movie", "2019", &idLookupTMDBClient{}); ok {
+	if _, _, ok := rr.promptTMDBID(t.Context(), "Some Movie", "2019", &idLookupTMDBClient{}); ok {
 		t.Error("nil resolver should skip")
 	}
 }
@@ -79,7 +80,7 @@ func TestPromptTMDBID_RepromptsUntilValid(t *testing.T) {
 	rr := newMovieRatingResolver(nil, makeCache(t), false, false, nil,
 		answerPrompter("nonsense", "999", "https://www.themoviedb.org/movie/12345-x"))
 
-	id, details, ok := rr.promptTMDBID("Some Movie", "2019", tmdb)
+	id, details, ok := rr.promptTMDBID(t.Context(), "Some Movie", "2019", tmdb)
 	if !ok {
 		t.Fatal("expected a resolved ID")
 	}
@@ -107,7 +108,7 @@ func TestProcessFile_TMDBNotFound_PromptedIDIsUsedAndCached(t *testing.T) {
 	cache := makeCache(t)
 	rr := newMovieRatingResolver(nil, cache, false, false, nil, answerPrompter("12345"))
 
-	result := processFile(path, tmdb, applier, &fakeFileTimer{}, rr, cache, nil)
+	result := processFile(t.Context(), path, tmdb, applier, &fakeFileTimer{}, rr, cache, nil)
 	if result != ResultUpdated {
 		t.Errorf("got %v, want ResultUpdated", result)
 	}
@@ -119,7 +120,7 @@ func TestProcessFile_TMDBNotFound_PromptedIDIsUsedAndCached(t *testing.T) {
 func TestProcessFile_TMDBNotFound_NoPrompterStillSkips(t *testing.T) {
 	path := makeTempMKVNamed(t, "Obscure.Film.2019.mkv")
 	tmdb := &idLookupTMDBClient{knownID: "12345", details: testDetails()}
-	result := processFile(path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
+	result := processFile(t.Context(), path, tmdb, nil, &fakeFileTimer{}, nil, makeCache(t), nil)
 	if result != ResultSkipped {
 		t.Errorf("got %v, want ResultSkipped", result)
 	}

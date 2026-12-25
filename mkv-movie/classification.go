@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -38,8 +39,8 @@ func (c *classificationSource) Name() string { return "NZ Classification Office"
 // FetchRating searches the Classification Office site for title and returns
 // the highest NZ rating found among title-matching results.
 // Returns (RatingNone, nil) when no matching results are found.
-func (c *classificationSource) FetchRating(_, title string) (NZRating, error) {
-	results, err := c.scrapeResults(title)
+func (c *classificationSource) FetchRating(ctx context.Context, _, title string) (NZRating, error) {
+	results, err := c.scrapeResults(ctx, title)
 	if err != nil {
 		return RatingNone, err
 	}
@@ -60,13 +61,13 @@ type classificationResult struct {
 
 // scrapeResults fetches the search page for title and returns all (title,
 // rating) pairs it can extract. It does not apply any title matching.
-func (c *classificationSource) scrapeResults(title string) ([]classificationResult, error) {
+func (c *classificationSource) scrapeResults(ctx context.Context, title string) ([]classificationResult, error) {
 	searchURL := fmt.Sprintf("%s/find-a-rating/?search=%s",
 		c.baseURL, url.QueryEscape(title))
 
-	page, err := c.fetch(searchURL)
+	page, err := c.fetch(ctx, searchURL)
 	if connectionDropped(err) { // the site sometimes drops a connection; a second request works
-		if page, err = c.fetch(searchURL); err != nil {
+		if page, err = c.fetch(ctx, searchURL); err != nil {
 			err = fmt.Errorf("%w (after one retry)", err)
 		}
 	}
@@ -78,8 +79,12 @@ func (c *classificationSource) scrapeResults(title string) ([]classificationResu
 
 // fetch returns the whole body, so a page cut off short of its stated length
 // is an error rather than parsed as complete.
-func (c *classificationSource) fetch(pageURL string) ([]byte, error) {
-	resp, err := c.httpClient.Get(pageURL)
+func (c *classificationSource) fetch(ctx context.Context, pageURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

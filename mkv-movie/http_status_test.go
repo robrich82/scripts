@@ -25,9 +25,9 @@ func errorTMDBSource(t *testing.T, status int) *tmdbMovieSource {
 func TestTMDBMovieSource_ErrorStatus_ReturnsError(t *testing.T) {
 	src := errorTMDBSource(t, http.StatusUnauthorized)
 	calls := map[string]func() error{
-		"SearchAndFetch":  func() error { _, _, err := src.SearchAndFetch("Inception", "2010"); return err },
-		"GetMovieDetails": func() error { _, err := src.GetMovieDetails("27205"); return err },
-		"FetchRating":     func() error { _, err := src.FetchRating("27205", "Inception"); return err },
+		"SearchAndFetch":  func() error { _, _, err := src.SearchAndFetch(t.Context(), "Inception", "2010"); return err },
+		"GetMovieDetails": func() error { _, err := src.GetMovieDetails(t.Context(), "27205"); return err },
+		"FetchRating":     func() error { _, err := src.FetchRating(t.Context(), "27205", "Inception"); return err },
 	}
 	for name, call := range calls {
 		err := call()
@@ -49,7 +49,7 @@ func TestWalkAndProcess_TMDBRateLimited_CountsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := makeCache(t)
-	stats := walkAndProcess(dir, errorTMDBSource(t, http.StatusTooManyRequests), nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
+	stats := walkAndProcess(t.Context(), dir, errorTMDBSource(t, http.StatusTooManyRequests), nil, &fakeFileTimer{}, nil, cache, nil, time.Time{})
 	if stats.Errors != 1 || stats.Skipped != 0 {
 		t.Errorf("got Errors=%d Skipped=%d, want 1 and 0", stats.Errors, stats.Skipped)
 	}

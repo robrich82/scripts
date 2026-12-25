@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -177,7 +178,7 @@ func TestApplyDebandOnlyFile_EmptiedBlock_WritesEmptyTagsDoc(t *testing.T) {
 		available:    true,
 		extractedXML: `<Tags><Tag><Targets /><Simple><Name>DEBAND</Name><String>true</String></Simple></Tag></Tags>`,
 	}
-	if _, ok := applyDebandOnlyFile(makeTempMKVNamed(t, "Movie.2020.mkv"), false, tagger, &fakeFileTimer{}); !ok {
+	if _, ok := applyDebandOnlyFile(t.Context(), makeTempMKVNamed(t, "Movie.2020.mkv"), false, tagger, &fakeFileTimer{}); !ok {
 		t.Fatal("applyDebandOnlyFile failed")
 	}
 	if tagger.writtenXML != emptyTagsDoc {
@@ -187,7 +188,7 @@ func TestApplyDebandOnlyFile_EmptiedBlock_WritesEmptyTagsDoc(t *testing.T) {
 
 func TestApplyDebandOnlyFile_NotTagsDocument_DoesNotApply(t *testing.T) {
 	tagger := &fakeMKVTagger{available: true, extractedXML: "<Tags/>"}
-	if debandApplied(makeTempMKVNamed(t, "Movie.2020.mkv"), true, tagger, &fakeFileTimer{}) {
+	if debandApplied(t, makeTempMKVNamed(t, "Movie.2020.mkv"), true, tagger, &fakeFileTimer{}) {
 		t.Error("applyDebandOnlyFile succeeded, want failure")
 	}
 	if len(tagger.appliedPaths) != 0 {
@@ -325,9 +326,9 @@ func TestMergeMovieTags_ExistingNotTagsDocument_Errors(t *testing.T) {
 
 func TestRealMKVApplier_MergedTagsFile_MergesIntoExtractedTags(t *testing.T) {
 	fresh := freshTagsFile(t, buildMovieTagXML("new", "7", "", RatingNone, false))
-	a := &realMKVApplier{extractTags: func(string) (string, error) { return mkvextractXML, nil }}
+	a := &realMKVApplier{extractTags: func(context.Context, string) (string, error) { return mkvextractXML, nil }}
 
-	merged, err := a.mergedTagsFile("film.mkv", fresh)
+	merged, err := a.mergedTagsFile(t.Context(), "film.mkv", fresh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,8 +345,8 @@ func TestRealMKVApplier_MergedTagsFile_MergesIntoExtractedTags(t *testing.T) {
 // Applying the fresh tags alone would delete every other tag in the file.
 func TestRealMKVApplier_Apply_ExtractFails_ReturnsError(t *testing.T) {
 	fresh := freshTagsFile(t, buildMovieTagXML("new", "7", "", RatingNone, false))
-	a := &realMKVApplier{extractTags: func(string) (string, error) { return "", errors.New("mkvextract not found in PATH") }}
-	if err := a.Apply("film.mkv", "Film", "", fresh, ""); err == nil || !strings.Contains(err.Error(), "mkvextract") {
+	a := &realMKVApplier{extractTags: func(context.Context, string) (string, error) { return "", errors.New("mkvextract not found in PATH") }}
+	if err := a.Apply(t.Context(), "film.mkv", "Film", "", fresh, ""); err == nil || !strings.Contains(err.Error(), "mkvextract") {
 		t.Errorf("Apply error = %v, want the extraction failure", err)
 	}
 }
@@ -377,8 +378,8 @@ func TestNewRealMKVApplier_NeedsMkvextract(t *testing.T) {
 
 func TestRealMKVApplier_Apply_MergeFails_ReturnsError(t *testing.T) {
 	fresh := freshTagsFile(t, buildMovieTagXML("new", "7", "", RatingNone, false))
-	a := &realMKVApplier{extractTags: func(string) (string, error) { return "<Tags/>", nil }}
-	if err := a.Apply("film.mkv", "Film", "", fresh, ""); err == nil || !strings.Contains(err.Error(), "not a Matroska tags document") {
+	a := &realMKVApplier{extractTags: func(context.Context, string) (string, error) { return "<Tags/>", nil }}
+	if err := a.Apply(t.Context(), "film.mkv", "Film", "", fresh, ""); err == nil || !strings.Contains(err.Error(), "not a Matroska tags document") {
 		t.Errorf("Apply error = %v, want the merge failure", err)
 	}
 }
@@ -400,13 +401,13 @@ func muxTestMKV(t *testing.T, dir, name string, mkvmergeArgs ...string) string {
 		t.Skip("MKVToolNix not in PATH")
 	}
 	raw := filepath.Join(dir, "raw-"+name)
-	if out, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
+	if out, err := exec.CommandContext(t.Context(), ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
 		"-c:v", "mpeg4", raw).CombinedOutput(); err != nil {
 		t.Fatalf("ffmpeg: %v\n%s", err, out)
 	}
 	path := filepath.Join(dir, name)
 	args := append(append([]string{"-o", path}, mkvmergeArgs...), raw)
-	if out, err := exec.Command(mkvmerge, args...).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), mkvmerge, args...).CombinedOutput(); err != nil {
 		t.Fatalf("mkvmerge: %v\n%s", err, out)
 	}
 	return path
@@ -414,7 +415,7 @@ func muxTestMKV(t *testing.T, dir, name string, mkvmergeArgs ...string) string {
 
 func extractRealTags(t *testing.T, path string) string {
 	t.Helper()
-	tags, err := newRealMKVTagger().ExtractTags(path)
+	tags, err := newRealMKVTagger().ExtractTags(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +433,7 @@ func assertNameCounts(t *testing.T, tags string, want map[string]int) {
 
 func applyMovieTags(t *testing.T, applier *realMKVApplier, movie, xml string) {
 	t.Helper()
-	if err := applier.Apply(movie, "Film", "2020-01-02", freshTagsFile(t, xml), ""); err != nil {
+	if err := applier.Apply(t.Context(), movie, "Film", "2020-01-02", freshTagsFile(t, xml), ""); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 }
@@ -449,7 +450,7 @@ func TestRealMKVApplier_TagUpdates_KeepOtherTagsWithoutDuplicates(t *testing.T) 
 	for _, rating := range []NZRating{RatingM, RatingR16} {
 		applyMovieTags(t, applier, movie, buildMovieTagXML("a < b & c", "42", "2020-01-02", rating, true))
 	}
-	if !debandApplied(movie, false, newRealMKVTagger(), &fakeFileTimer{}) {
+	if !debandApplied(t, movie, false, newRealMKVTagger(), &fakeFileTimer{}) {
 		t.Fatal("applyDebandOnlyFile failed")
 	}
 
@@ -504,12 +505,12 @@ func TestRealMKVTagger_DebandOnOff_NoEmptyBlock(t *testing.T) {
 		t.Fatalf("untagged fixture has tags:\n%s", tags)
 	}
 
-	if !debandApplied(statsOnly, true, tagger, &fakeFileTimer{}) || !debandApplied(statsOnly, false, tagger, &fakeFileTimer{}) {
+	if !debandApplied(t, statsOnly, true, tagger, &fakeFileTimer{}) || !debandApplied(t, statsOnly, false, tagger, &fakeFileTimer{}) {
 		t.Fatal("applyDebandOnlyFile on a stats-only file failed")
 	}
 	assertNameCounts(t, extractRealTags(t, statsOnly), map[string]int{"DEBAND": 0, "_STATISTICS_TAGS": 1})
 
-	if !debandApplied(untagged, false, tagger, &fakeFileTimer{}) {
+	if !debandApplied(t, untagged, false, tagger, &fakeFileTimer{}) {
 		t.Fatal("applyDebandOnlyFile on an untagged file failed")
 	}
 }

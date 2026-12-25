@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 )
@@ -14,7 +15,7 @@ import (
 //
 // TMDB details are fetched only when the rating must be looked up, or pushed:
 // Plex's title lookup needs TMDB's title and release year, not the filename's.
-func processRatingOnly(filePath string, tmdb TMDBMovieClient, tagger MKVTagger, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache) FileResult {
+func processRatingOnly(ctx context.Context, filePath string, tmdb TMDBMovieClient, tagger MKVTagger, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache) FileResult {
 	basename := filepath.Base(filePath)
 	year := extractYear(basename)
 	title := titleFromFilename(basename, year)
@@ -23,7 +24,7 @@ func processRatingOnly(filePath string, tmdb TMDBMovieClient, tagger MKVTagger, 
 		return ResultSkipped
 	}
 
-	tmdbID, details, result, ok := lookupMovie(filePath, title, year, tmdb, rr, cache)
+	tmdbID, details, result, ok := lookupMovie(ctx, filePath, title, year, tmdb, rr, cache)
 	if !ok {
 		return result
 	}
@@ -31,7 +32,7 @@ func processRatingOnly(filePath string, tmdb TMDBMovieClient, tagger MKVTagger, 
 	// when TMDB has no release date.
 	fetchDetails := func() error {
 		if details == nil {
-			d, err := tmdb.GetMovieDetails(tmdbID)
+			d, err := tmdb.GetMovieDetails(ctx, tmdbID)
 			if err != nil {
 				return err
 			}
@@ -50,7 +51,7 @@ func processRatingOnly(filePath string, tmdb TMDBMovieClient, tagger MKVTagger, 
 			return ResultError
 		}
 	}
-	rating := rr.ResolveMovieRating(tmdbID, title, year)
+	rating := rr.ResolveMovieRating(ctx, tmdbID, title, year)
 	if rating == RatingNone {
 		fmt.Printf("[SKIP]    %s (no NZ rating)\n", basename)
 		return ResultSkipped
@@ -59,7 +60,7 @@ func processRatingOnly(filePath string, tmdb TMDBMovieClient, tagger MKVTagger, 
 	var failed []string
 	var tagged, tagsFailed bool
 	if tagger != nil && (rr.overwrite || !cache.IsApplied(filePath, rating)) {
-		failed, tagged = rewriteTags(filePath, tagger, timer, func(xml string) (string, error) {
+		failed, tagged = rewriteTags(ctx, filePath, tagger, timer, func(xml string) (string, error) {
 			return updateRatingInXML(xml, rating)
 		})
 		if tagged {
@@ -76,7 +77,7 @@ func processRatingOnly(filePath string, tmdb TMDBMovieClient, tagger MKVTagger, 
 			failed = append(failed, "TMDB details")
 		} else {
 			var pushFailed string
-			pushed, pushFailed = pushPlexRating(rr.plex, cache, tmdbID, title, year, rating)
+			pushed, pushFailed = pushPlexRating(ctx, rr.plex, cache, tmdbID, title, year, rating)
 			if pushFailed != "" {
 				failed = append(failed, pushFailed)
 			}
@@ -121,12 +122,12 @@ func plexRatingDue(plex PlexMovieClient, cache *MovieRatingCache, tmdbID string,
 // pushPlexRating sets rating on the movie in Plex and records it. It reports
 // whether it pushed, or names the step that failed. A movie Plex doesn't have
 // is a warning, and nothing is recorded, so the next --ratings-only run retries.
-func pushPlexRating(plex PlexMovieClient, cache *MovieRatingCache, tmdbID, title, year string, rating NZRating) (pushed bool, failed string) {
-	rk, failed := lookupPlexMovie(plex, tmdbID, title, year, "rating not pushed", "--ratings-only")
+func pushPlexRating(ctx context.Context, plex PlexMovieClient, cache *MovieRatingCache, tmdbID, title, year string, rating NZRating) (pushed bool, failed string) {
+	rk, failed := lookupPlexMovie(ctx, plex, tmdbID, title, year, "rating not pushed", "--ratings-only")
 	if rk == "" {
 		return false, failed
 	}
-	if err := plex.SetContentRating(rk, rating); err != nil {
+	if err := plex.SetContentRating(ctx, rk, rating); err != nil {
 		fmt.Printf("  [!] Plex rating update failed: %v\n", err)
 		return false, "Plex rating"
 	}

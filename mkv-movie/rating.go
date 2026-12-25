@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 )
 
@@ -89,5 +90,5 @@ type RatingSource interface {
 	// key is the movie's TMDB ID.
 	// Returns (RatingNone, nil) when the source has no data.
 	// Returns (RatingNone, err) on network or parse failure.
-	FetchRating(key, title string) (NZRating, error)
+	FetchRating(ctx context.Context, key, title string) (NZRating, error)
 }

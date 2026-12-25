@@ -41,7 +41,7 @@ func TestDownloadPoster(t *testing.T) {
 			defer srv.Close()
 			dir := setTempDir(t)
 
-			path, err := downloadPoster(srv.URL + "/poster.jpg")
+			path, err := downloadPoster(t.Context(), srv.URL+"/poster.jpg")
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v; want %q", err, tc.wantErr)
@@ -94,7 +94,7 @@ func TestProcessFile_PosterDownloadFails_WarnsAndKeepsCover(t *testing.T) {
 			applier := &fakeApplier{}
 
 			out := captureStdout(t, func() {
-				processFile(path, tmdb, applier, &fakeFileTimer{}, nil, makeCache(t), nil)
+				processFile(t.Context(), path, tmdb, applier, &fakeFileTimer{}, nil, makeCache(t), nil)
 			})
 			if !strings.Contains(out, "Poster download failed; cover unchanged: "+tc.wantWarn) {
 				t.Errorf("missing poster warning:\n%s", out)

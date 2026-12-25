@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,14 +17,14 @@ type countingTMDB struct {
 	searches, fetches int
 }
 
-func (c *countingTMDB) SearchAndFetch(title, year string) (string, MovieDetails, error) {
+func (c *countingTMDB) SearchAndFetch(ctx context.Context, title, year string) (string, MovieDetails, error) {
 	c.searches++
-	return c.fakeTMDBMovieClient.SearchAndFetch(title, year)
+	return c.fakeTMDBMovieClient.SearchAndFetch(ctx, title, year)
 }
 
-func (c *countingTMDB) GetMovieDetails(id string) (MovieDetails, error) {
+func (c *countingTMDB) GetMovieDetails(ctx context.Context, id string) (MovieDetails, error) {
 	c.fetches++
-	return c.fakeTMDBMovieClient.GetMovieDetails(id)
+	return c.fakeTMDBMovieClient.GetMovieDetails(ctx, id)
 }
 
 // existingTags is a tagged file's mkvextract output: a full metadata run's
@@ -57,7 +58,7 @@ func ratingsOnlyRun(t *testing.T, dir string, tmdb TMDBMovieClient, tagger MKVTa
 	t.Helper()
 	var stats Stats
 	out := captureStdout(t, func() {
-		stats = walkRatingsOnly(dir, tmdb, tagger, timer, rr, cache)
+		stats = walkRatingsOnly(t.Context(), dir, tmdb, tagger, timer, rr, cache)
 	})
 	return stats, out
 }
@@ -126,7 +127,7 @@ func TestRatingsOnly_AfterFullRun_SkipsTags(t *testing.T) {
 	tmdb := &fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}
 	rr := newMovieRatingResolver(nil, cache, false, false, nil, answerPrompter())
 	captureStdout(t, func() {
-		walkAndProcess(dir, tmdb, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil, time.Time{})
+		walkAndProcess(t.Context(), dir, tmdb, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil, time.Time{})
 	})
 
 	tagger := &fakeMKVTagger{available: true, extractedXML: existingTags}
@@ -471,7 +472,7 @@ func TestProcessFile_RecordsAppliedRating(t *testing.T) {
 			cache.MarkApplied(path, RatingR13)
 			rr := newMovieRatingResolver(nil, cache, false, false, nil, answerPrompter())
 			captureStdout(t, func() {
-				walkAndProcess(dir, &fakeTMDBMovieClient{details: testDetails()}, tc.applier, &fakeFileTimer{}, rr, cache, nil, time.Time{})
+				walkAndProcess(t.Context(), dir, &fakeTMDBMovieClient{details: testDetails()}, tc.applier, &fakeFileTimer{}, rr, cache, nil, time.Time{})
 			})
 			if got := NZRating(cache.data.Applied[path]); got != tc.want {
 				t.Errorf("applied %q, want %q", got, tc.want)

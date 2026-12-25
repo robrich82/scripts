@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,28 +45,28 @@ type PlexMovieClient interface {
 	// FindMovieByTMDBID searches all "movie" library sections for an item whose
 	// Guid contains "tmdb://{tmdbID}". Returns the ratingKey on success, or
 	// ErrPlexMovieNotFound if no match exists.
-	FindMovieByTMDBID(tmdbID string) (string, error)
+	FindMovieByTMDBID(ctx context.Context, tmdbID string) (string, error)
 	// FindMovieByTitle searches all "movie" library sections for an item whose
 	// title matches title (see titleMatcher) and whose year is within one of
 	// year, when year is set.
 	// Returns ErrPlexMovieNotFound if no match exists.
-	FindMovieByTitle(title, year string) (string, error)
+	FindMovieByTitle(ctx context.Context, title, year string) (string, error)
 	// GetContentRating returns the current NZ content rating stored in Plex for
 	// the item identified by ratingKey, or RatingNone if unset or unrecognised.
-	GetContentRating(ratingKey string) (NZRating, error)
+	GetContentRating(ctx context.Context, ratingKey string) (NZRating, error)
 	// SetContentRating updates the contentRating field on a Plex movie item and
 	// locks it to prevent automatic overwriting.
-	SetContentRating(ratingKey string, rating NZRating) error
+	SetContentRating(ctx context.Context, ratingKey string, rating NZRating) error
 	// SetMovieStreams selects the audio stream matching the account's language
 	// (ISO 639-1, e.g. "ja") and the first non-forced English subtitle stream on
 	// the movie's first media Part. A single-account client uses langs.Default;
 	// multiPlexMovieClient gives each account its own language. Returns whether
 	// audio and/or subtitle were changed.
-	SetMovieStreams(ratingKey string, langs AudioLangs) (audioSet, subtitleSet bool, err error)
+	SetMovieStreams(ctx context.Context, ratingKey string, langs AudioLangs) (audioSet, subtitleSet bool, err error)
 	// RefreshLibraries triggers a metadata scan of all Plex movie library
 	// sections so that newly processed files are picked up without manual
 	// intervention.
-	RefreshLibraries() error
+	RefreshLibraries(ctx context.Context) error
 }
 
 // httpPlexMovieClient is the production PlexMovieClient that communicates with
@@ -127,16 +128,16 @@ func newHTTPPlexMovieClient(baseURL, token string) *httpPlexMovieClient {
 }
 
 // plexGet is plexRequest with GET.
-func (c *httpPlexMovieClient) plexGet(path string) (*http.Response, error) {
-	return c.plexRequest(http.MethodGet, path)
+func (c *httpPlexMovieClient) plexGet(ctx context.Context, path string) (*http.Response, error) {
+	return c.plexRequest(ctx, http.MethodGet, path)
 }
 
 // plexRequest sends method to path (relative to baseURL) with an
 // Accept: application/json header. The Plex token goes in a header, not the
 // URL, so transport errors (which print the URL) can't leak it.
-func (c *httpPlexMovieClient) plexRequest(method, path string) (*http.Response, error) {
+func (c *httpPlexMovieClient) plexRequest(ctx context.Context, method, path string) (*http.Response, error) {
 	u := c.baseURL + path
-	req, err := http.NewRequest(method, u, nil)
+	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -173,12 +174,12 @@ func isPlexNotFound(err error) bool {
 }
 
 // FindMovieByTMDBID implements PlexMovieClient.
-func (c *httpPlexMovieClient) FindMovieByTMDBID(tmdbID string) (string, error) {
+func (c *httpPlexMovieClient) FindMovieByTMDBID(ctx context.Context, tmdbID string) (string, error) {
 	if key, ok := c.movieKeyCache[tmdbID]; ok {
 		return key, nil
 	}
 	wantGUID := "tmdb://" + tmdbID
-	key, err := c.findMovie(func(item plexMovieItem) bool {
+	key, err := c.findMovie(ctx, func(item plexMovieItem) bool {
 		return plexMovieItemHasTMDBID(item.Guid, item.GuidLower, wantGUID, tmdbID)
 	})
 	if err == nil {
@@ -191,8 +192,8 @@ func (c *httpPlexMovieClient) FindMovieByTMDBID(tmdbID string) (string, error) {
 // ErrPlexMovieNotFound. It searches the section listings fetched earlier in
 // this run, then fresh listings, as Plex may have added the movie since; a
 // cached match in any section wins over a copy newly added to another.
-func (c *httpPlexMovieClient) findMovie(match func(plexMovieItem) bool) (string, error) {
-	sections, err := c.movieSectionKeys()
+func (c *httpPlexMovieClient) findMovie(ctx context.Context, match func(plexMovieItem) bool) (string, error) {
+	sections, err := c.movieSectionKeys(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -202,7 +203,7 @@ func (c *httpPlexMovieClient) findMovie(match func(plexMovieItem) bool) (string,
 			if fresh && fetched[section] {
 				continue
 			}
-			items, wasFetched, err := c.sectionListing(section, fresh)
+			items, wasFetched, err := c.sectionListing(ctx, section, fresh)
 			if err != nil {
 				return "", err
 			}
@@ -218,8 +219,8 @@ func (c *httpPlexMovieClient) findMovie(match func(plexMovieItem) bool) (string,
 }
 
 // movieSectionKeys returns the keys of Plex's movie library sections.
-func (c *httpPlexMovieClient) movieSectionKeys() ([]string, error) {
-	resp, err := c.plexGet("/library/sections")
+func (c *httpPlexMovieClient) movieSectionKeys(ctx context.Context) ([]string, error) {
+	resp, err := c.plexGet(ctx, "/library/sections")
 	if err != nil {
 		return nil, fmt.Errorf("plex: list sections: %w", err)
 	}
@@ -249,11 +250,11 @@ func (c *httpPlexMovieClient) movieSectionKeys() ([]string, error) {
 // earlier in this run, unless fresh or there is none. fetched reports a
 // request. Without includeGuids=1, Plex lists a modern-agent movie with only
 // its plex:// guid, so a TMDB ID would never match.
-func (c *httpPlexMovieClient) sectionListing(sectionKey string, fresh bool) (items []plexMovieItem, fetched bool, err error) {
+func (c *httpPlexMovieClient) sectionListing(ctx context.Context, sectionKey string, fresh bool) (items []plexMovieItem, fetched bool, err error) {
 	if items, ok := c.sectionItems[sectionKey]; ok && !fresh {
 		return items, false, nil
 	}
-	resp, err := c.plexGet("/library/sections/" + sectionKey + "/all?type=1&includeGuids=1")
+	resp, err := c.plexGet(ctx, "/library/sections/"+sectionKey+"/all?type=1&includeGuids=1")
 	if err != nil {
 		return nil, false, fmt.Errorf("plex: list section %s: %w", sectionKey, err)
 	}
@@ -304,7 +305,7 @@ func plexMovieGuidMatchesTMDBID(s, tmdbID string) bool {
 // FindMovieByTitle implements PlexMovieClient. A title with no ASCII letters
 // or digits (e.g. 千と千尋の神隠し) normalises to "", like every other such
 // title, so it must match exactly, ignoring case.
-func (c *httpPlexMovieClient) FindMovieByTitle(title, year string) (string, error) {
+func (c *httpPlexMovieClient) FindMovieByTitle(ctx context.Context, title, year string) (string, error) {
 	matches := titleMatcher(title)
 	if matches == nil {
 		return "", ErrPlexMovieNotFound
@@ -313,7 +314,7 @@ func (c *httpPlexMovieClient) FindMovieByTitle(title, year string) (string, erro
 	if year != "" {
 		wantYear, _ = strconv.Atoi(year)
 	}
-	return c.findMovie(func(item plexMovieItem) bool {
+	return c.findMovie(ctx, func(item plexMovieItem) bool {
 		return matches(item.Title) && (wantYear == 0 || abs(item.Year-wantYear) <= 1)
 	})
 }
@@ -354,8 +355,8 @@ func normalizePlexTitle(s string) string {
 // It returns the NZ content rating currently stored in Plex for ratingKey,
 // stripping the "nz/" prefix before parsing. Returns RatingNone when unset
 // or not a recognised NZ rating.
-func (c *httpPlexMovieClient) GetContentRating(ratingKey string) (NZRating, error) {
-	resp, err := c.plexGet("/library/metadata/" + ratingKey)
+func (c *httpPlexMovieClient) GetContentRating(ctx context.Context, ratingKey string) (NZRating, error) {
+	resp, err := c.plexGet(ctx, "/library/metadata/"+ratingKey)
 	if err != nil {
 		return RatingNone, fmt.Errorf("plex: get metadata %s: %w", ratingKey, err)
 	}
@@ -383,13 +384,13 @@ func (c *httpPlexMovieClient) GetContentRating(ratingKey string) (NZRating, erro
 // sections, triggering a metadata refresh so Plex picks up any new or changed
 // files without requiring a manual library scan. It sends POST, the method
 // the API defines; GET works today but is undocumented.
-func (c *httpPlexMovieClient) RefreshLibraries() error {
-	sections, err := c.movieSectionKeys()
+func (c *httpPlexMovieClient) RefreshLibraries(ctx context.Context) error {
+	sections, err := c.movieSectionKeys(ctx)
 	if err != nil {
 		return err
 	}
 	for _, section := range sections {
-		refreshResp, err := c.plexRequest(http.MethodPost, "/library/sections/"+section+"/refresh")
+		refreshResp, err := c.plexRequest(ctx, http.MethodPost, "/library/sections/"+section+"/refresh")
 		if err != nil {
 			return fmt.Errorf("plex: refresh section %s: %w", section, err)
 		}
@@ -403,9 +404,9 @@ func (c *httpPlexMovieClient) RefreshLibraries() error {
 // selects the first non-forced English subtitle stream. Only calls the Plex API
 // when the desired stream is not already selected. This client speaks for a
 // single account, so it uses langs.Default and ignores per-alt overrides.
-func (c *httpPlexMovieClient) SetMovieStreams(ratingKey string, langs AudioLangs) (audioSet, subtitleSet bool, err error) {
+func (c *httpPlexMovieClient) SetMovieStreams(ctx context.Context, ratingKey string, langs AudioLangs) (audioSet, subtitleSet bool, err error) {
 	audioLangTag := langs.Default
-	resp, err := c.plexGet("/library/metadata/" + ratingKey)
+	resp, err := c.plexGet(ctx, "/library/metadata/"+ratingKey)
 	if err != nil {
 		return false, false, fmt.Errorf("plex: get streams %s: %w", ratingKey, err)
 	}
@@ -459,7 +460,7 @@ func (c *httpPlexMovieClient) SetMovieStreams(ratingKey string, langs AudioLangs
 		if audioID == 0 {
 			return false, false, fmt.Errorf("%w: %s, key %s", ErrPlexNoAudioStream, audioLangTag, ratingKey)
 		}
-		if err := c.plexSetStream(part.ID, "audioStreamID", audioID); err != nil {
+		if err := c.plexSetStream(ctx, part.ID, "audioStreamID", audioID); err != nil {
 			return false, false, fmt.Errorf("plex: set audio stream: %w", err)
 		}
 		audioSet = true
@@ -481,7 +482,7 @@ func (c *httpPlexMovieClient) SetMovieStreams(ratingKey string, langs AudioLangs
 		}
 	}
 	if !subtitleOK && subtitleID != 0 {
-		if err := c.plexSetStream(part.ID, "subtitleStreamID", subtitleID); err != nil {
+		if err := c.plexSetStream(ctx, part.ID, "subtitleStreamID", subtitleID); err != nil {
 			return audioSet, false, fmt.Errorf("plex: set subtitle stream: %w", err)
 		}
 		subtitleSet = true
@@ -510,10 +511,10 @@ func streamLangMatches(languageTag, languageCode, want string) bool {
 	return iso6392ToTag[languageCode] == want
 }
 
-func (c *httpPlexMovieClient) plexSetStream(partID int, param string, streamID int) error {
+func (c *httpPlexMovieClient) plexSetStream(ctx context.Context, partID int, param string, streamID int) error {
 	u := fmt.Sprintf("%s/library/parts/%d?%s=%d",
 		c.baseURL, partID, param, streamID)
-	req, err := http.NewRequest(http.MethodPut, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, nil)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -536,7 +537,7 @@ func (c *httpPlexMovieClient) plexSetStream(partID int, param string, streamID i
 // set and record streams per account and report any per-account failures.
 type multiAccountReporter interface {
 	appliedSignature(langs AudioLangs) string
-	setStreamsPending(ratingKey string, langs AudioLangs, applied string) (audioSet, subtitleSet bool, record string, err error)
+	setStreamsPending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (audioSet, subtitleSet bool, record string, err error)
 	altErrSuffix() string
 }
 
@@ -662,26 +663,26 @@ func newMultiPlexMovieClient(primary PlexMovieClient, alts ...namedPlexMovieClie
 	return &multiPlexMovieClient{primary: primary, alts: alts}
 }
 
-func (m *multiPlexMovieClient) FindMovieByTMDBID(tmdbID string) (string, error) {
-	return m.primary.FindMovieByTMDBID(tmdbID)
+func (m *multiPlexMovieClient) FindMovieByTMDBID(ctx context.Context, tmdbID string) (string, error) {
+	return m.primary.FindMovieByTMDBID(ctx, tmdbID)
 }
 
-func (m *multiPlexMovieClient) FindMovieByTitle(title, year string) (string, error) {
-	return m.primary.FindMovieByTitle(title, year)
+func (m *multiPlexMovieClient) FindMovieByTitle(ctx context.Context, title, year string) (string, error) {
+	return m.primary.FindMovieByTitle(ctx, title, year)
 }
 
-func (m *multiPlexMovieClient) GetContentRating(ratingKey string) (NZRating, error) {
-	return m.primary.GetContentRating(ratingKey)
+func (m *multiPlexMovieClient) GetContentRating(ctx context.Context, ratingKey string) (NZRating, error) {
+	return m.primary.GetContentRating(ctx, ratingKey)
 }
 
-func (m *multiPlexMovieClient) SetContentRating(ratingKey string, rating NZRating) error {
-	return m.primary.SetContentRating(ratingKey, rating)
+func (m *multiPlexMovieClient) SetContentRating(ctx context.Context, ratingKey string, rating NZRating) error {
+	return m.primary.SetContentRating(ctx, ratingKey, rating)
 }
 
 // SetMovieStreams sets every account's streams: setStreamsPending with nothing
 // applied yet.
-func (m *multiPlexMovieClient) SetMovieStreams(ratingKey string, langs AudioLangs) (audioSet, subtitleSet bool, err error) {
-	audioSet, subtitleSet, _, err = m.setStreamsPending(ratingKey, langs, "")
+func (m *multiPlexMovieClient) SetMovieStreams(ctx context.Context, ratingKey string, langs AudioLangs) (audioSet, subtitleSet bool, err error) {
+	audioSet, subtitleSet, _, err = m.setStreamsPending(ctx, ratingKey, langs, "")
 	return
 }
 
@@ -698,12 +699,12 @@ func (m *multiPlexMovieClient) SetMovieStreams(ratingKey string, langs AudioLang
 // "hidden:<lang>", so it isn't retried until its language changes; when no
 // account has reached the movie in this call, the primary is asked first
 // whether Plex still has it. The flags report a change on any account.
-func (m *multiPlexMovieClient) setStreamsPending(ratingKey string, langs AudioLangs, applied string) (audioSet, subtitleSet bool, record string, err error) {
+func (m *multiPlexMovieClient) setStreamsPending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (audioSet, subtitleSet bool, record string, err error) {
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
 	movieSeen := false // whether an account reached ratingKey in this call
 	if lang, ok := done[""]; !ok || lang != langs.Default {
-		if audioSet, subtitleSet, err = m.primary.SetMovieStreams(ratingKey, langs); err != nil {
+		if audioSet, subtitleSet, err = m.primary.SetMovieStreams(ctx, ratingKey, langs); err != nil {
 			return false, false, "", err
 		}
 		done[""] = langs.Default
@@ -714,12 +715,12 @@ func (m *multiPlexMovieClient) setStreamsPending(ratingKey string, langs AudioLa
 		if got, ok := done[a.name]; ok && tagCovers(got, lang) {
 			continue
 		}
-		altAudio, altSubtitle, altErr := a.client.SetMovieStreams(ratingKey, AudioLangs{Default: lang})
+		altAudio, altSubtitle, altErr := a.client.SetMovieStreams(ctx, ratingKey, AudioLangs{Default: lang})
 		m.altErrs[i] = altErr
 		if isPlexNotFound(altErr) && !movieSeen {
 			// The listing ratingKey came from is as old as the run, and a scan
 			// since may have replaced the movie: ask the primary.
-			_, cerr := m.primary.GetContentRating(ratingKey)
+			_, cerr := m.primary.GetContentRating(ctx, ratingKey)
 			switch {
 			case cerr == nil:
 				movieSeen = true
@@ -810,15 +811,18 @@ func parseLangSignature(sig string) map[string]string {
 	}
 	return done
 }
-func (m *multiPlexMovieClient) RefreshLibraries() error { return m.primary.RefreshLibraries() }
+
+func (m *multiPlexMovieClient) RefreshLibraries(ctx context.Context) error {
+	return m.primary.RefreshLibraries(ctx)
+}
 
 // SetContentRating implements PlexMovieClient.
-func (c *httpPlexMovieClient) SetContentRating(ratingKey string, rating NZRating) error {
+func (c *httpPlexMovieClient) SetContentRating(ctx context.Context, ratingKey string, rating NZRating) error {
 	plexRating := "nz/" + string(rating)
 	path := fmt.Sprintf("/library/metadata/%s?type=1&id=%s&contentRating.value=%s&contentRating.locked=1",
 		ratingKey, ratingKey, url.QueryEscape(plexRating))
 
-	req, err := http.NewRequest(http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}

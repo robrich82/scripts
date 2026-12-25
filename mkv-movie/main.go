@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 )
 
 func main() {
+	ctx := context.Background()
 	overwriteRatings := flag.Bool("overwrite-ratings", false, "Re-fetch all ratings, ignoring cached values.")
 	overwriteStreams := flag.Bool("overwrite-streams", false, "Re-select Plex audio/subtitle streams even if already applied for a movie.")
 	cutoffDateStr := flag.String("cutoff-date", "", "Only process files modified on or after this date (YYYY-MM-DD). Defaults to today.")
@@ -48,7 +50,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: give each title its own --clear-history, quoted if it has spaces or a year, e.g. --clear-history \"Heat (1995)\" --clear-history Alien.\n", flag.Arg(0))
 			os.Exit(1)
 		}
-		runClearHistory(clearHistoryMovies, *historyAccount)
+		runClearHistory(ctx, clearHistoryMovies, *historyAccount)
 		return
 	}
 
@@ -115,7 +117,7 @@ func main() {
 	if *debandOnlyMode {
 		tagger := newRealMKVTagger()
 		fmt.Printf("Updating DEBAND tags in %s...\n", dir)
-		stats := runDebandOnly(dir, manualData, tagger, timer)
+		stats := runDebandOnly(ctx, dir, manualData, tagger, timer)
 		fmt.Printf("\nDone. Updated: %d  Failed: %d\n", stats.Updated, stats.Errors)
 		return
 	}
@@ -153,13 +155,13 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("Setting Plex streams for every cached movie...")
-		stats := walkLanguageOnly(tmdb, plex, cache, manualData, *overwriteStreams)
+		stats := walkLanguageOnly(ctx, tmdb, plex, cache, manualData, *overwriteStreams)
 		fmt.Printf("\nDone. Updated: %d  Skipped: %d  Errors: %d\n", stats.Updated, stats.Skipped, stats.Errors)
 		return
 	}
 
 	if plex != nil {
-		if err := plex.RefreshLibraries(); err != nil {
+		if err := plex.RefreshLibraries(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Plex library refresh failed: %v\n", err)
 		} else {
 			fmt.Println("Plex libraries refreshed.")
@@ -178,7 +180,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Warning: mkvpropedit or mkvextract not found in PATH. Tags will not be written (Plex ratings are still pushed).")
 		}
 		fmt.Printf("Updating NZ ratings in %s (all files)...\n", dir)
-		stats := walkRatingsOnly(dir, tmdb, tagger, timer, rr, cache)
+		stats := walkRatingsOnly(ctx, dir, tmdb, tagger, timer, rr, cache)
 		fmt.Printf("\nDone. Updated: %d  Skipped: %d  Errors: %d\n", stats.Updated, stats.Skipped, stats.Errors)
 		return
 	}
@@ -197,7 +199,7 @@ func main() {
 		fmt.Printf("--- Cutoff date: %s ---\n", cutoff.Format("2006-01-02"))
 	}
 	fmt.Printf("Scanning %s...\n", dir)
-	stats := walkAndProcess(dir, tmdb, applier, timer, rr, cache, manualData, cutoff)
+	stats := walkAndProcess(ctx, dir, tmdb, applier, timer, rr, cache, manualData, cutoff)
 
 	fmt.Printf("\nDone. Updated: %d  Skipped: %d  Skipped (old): %d  Errors: %d\n",
 		stats.Updated, stats.Skipped, stats.SkippedOld, stats.Errors)

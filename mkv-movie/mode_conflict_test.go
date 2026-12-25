@@ -83,7 +83,7 @@ func TestMain_ConflictingModes_Exit(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestRunMainHelper$", "--"}, tc.args...)...)
+			cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestRunMainHelper$", "--"}, tc.args...)...)
 			cmd.Dir = t.TempDir()
 			cmd.Env = append(os.Environ(), "MKV_MOVIE_RUN_MAIN=1", "TMDB_API_KEY=unused", "PLEX_URL=", "PLEX_TOKEN=",
 				"APPDATA="+cfgHome, "XDG_CONFIG_HOME="+cfgHome, "HOME="+cfgHome)

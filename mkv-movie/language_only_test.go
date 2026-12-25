@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -21,11 +22,11 @@ type moviesTMDB struct {
 	fetches int
 }
 
-func (m *moviesTMDB) SearchAndFetch(_, _ string) (string, MovieDetails, error) {
+func (m *moviesTMDB) SearchAndFetch(_ context.Context, _, _ string) (string, MovieDetails, error) {
 	return "", MovieDetails{}, errors.New("--language-only must not search TMDB")
 }
 
-func (m *moviesTMDB) GetMovieDetails(id string) (MovieDetails, error) {
+func (m *moviesTMDB) GetMovieDetails(_ context.Context, id string) (MovieDetails, error) {
 	m.fetches++
 	if err := m.errs[id]; err != nil {
 		return MovieDetails{}, err
@@ -43,7 +44,7 @@ type langPlex struct {
 	lastLangs AudioLangs
 }
 
-func (p *langPlex) SetMovieStreams(_ string, langs AudioLangs) (bool, bool, error) {
+func (p *langPlex) SetMovieStreams(_ context.Context, _ string, langs AudioLangs) (bool, bool, error) {
 	p.langs = append(p.langs, langs.Default)
 	p.lastLangs = langs
 	if p.streamErr != nil {
@@ -72,7 +73,7 @@ func languageOnlyRun(t *testing.T, tmdb TMDBMovieClient, plex PlexMovieClient, c
 	t.Helper()
 	var stats Stats
 	out := captureStdout(t, func() {
-		stats = walkLanguageOnly(tmdb, plex, cache, manualData, overwrite)
+		stats = walkLanguageOnly(t.Context(), tmdb, plex, cache, manualData, overwrite)
 	})
 	return stats, out
 }
@@ -444,7 +445,7 @@ func TestHTTPPlexMovieClient_ReusesSectionListing(t *testing.T) {
 	c := newHTTPPlexMovieClient(srv.URL, "tok")
 
 	for id, want := range map[string]string{"129": "77", "354912": "78"} {
-		if rk, err := c.FindMovieByTMDBID(id); err != nil || rk != want {
+		if rk, err := c.FindMovieByTMDBID(t.Context(), id); err != nil || rk != want {
 			t.Errorf("FindMovieByTMDBID(%s) = %q, %v; want %s", id, rk, err, want)
 		}
 	}
@@ -452,7 +453,7 @@ func TestHTTPPlexMovieClient_ReusesSectionListing(t *testing.T) {
 		t.Errorf("section listed %d times for two movies; want 1", listings)
 	}
 
-	if _, err := c.FindMovieByTMDBID("999"); !errors.Is(err, ErrPlexMovieNotFound) {
+	if _, err := c.FindMovieByTMDBID(t.Context(), "999"); !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Errorf("missing movie: err %v; want ErrPlexMovieNotFound", err)
 	}
 	if listings != 2 {
@@ -508,14 +509,14 @@ func TestHTTPPlexMovieClient_MissListsEachSectionOnce(t *testing.T) {
 	})
 	c := newHTTPPlexMovieClient(srv.URL, "tok")
 
-	if rk, err := c.FindMovieByTMDBID("129"); err != nil || rk != "77" {
+	if rk, err := c.FindMovieByTMDBID(t.Context(), "129"); err != nil || rk != "77" {
 		t.Fatalf("FindMovieByTMDBID(129) = %q, %v; want 77", rk, err)
 	}
 	if got := listed(); got["1"] != 1 || got["2"] != 0 {
 		t.Fatalf("after a hit in section 1: listings %v; want section 1 once, section 2 never", got)
 	}
 
-	if _, err := c.FindMovieByTMDBID("999"); !errors.Is(err, ErrPlexMovieNotFound) {
+	if _, err := c.FindMovieByTMDBID(t.Context(), "999"); !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Fatalf("missing movie: err %v; want ErrPlexMovieNotFound", err)
 	}
 	if got := listed(); got["1"] != 2 || got["2"] != 1 {
@@ -534,10 +535,10 @@ func TestHTTPPlexMovieClient_FreshPassFindsAddedMovie(t *testing.T) {
 	})
 	c := newHTTPPlexMovieClient(srv.URL, "tok")
 
-	if _, err := c.FindMovieByTMDBID("129"); err != nil {
+	if _, err := c.FindMovieByTMDBID(t.Context(), "129"); err != nil {
 		t.Fatal(err)
 	}
-	if rk, err := c.FindMovieByTMDBID("354912"); err != nil || rk != "78" {
+	if rk, err := c.FindMovieByTMDBID(t.Context(), "354912"); err != nil || rk != "78" {
 		t.Errorf("FindMovieByTMDBID(354912) = %q, %v; want 78 from the fresh listing", rk, err)
 	}
 }
@@ -550,10 +551,10 @@ func TestHTTPPlexMovieClient_FreshPassListingError(t *testing.T) {
 	})
 	c := newHTTPPlexMovieClient(srv.URL, "tok")
 
-	if _, err := c.FindMovieByTMDBID("129"); err != nil {
+	if _, err := c.FindMovieByTMDBID(t.Context(), "129"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := c.FindMovieByTMDBID("999")
+	_, err := c.FindMovieByTMDBID(t.Context(), "999")
 	if err == nil || errors.Is(err, ErrPlexMovieNotFound) || !strings.Contains(err.Error(), "list section 1") {
 		t.Errorf("err %v; want the section 1 listing error", err)
 	}
@@ -576,16 +577,16 @@ func TestHTTPPlexMovieClient_TitleLookupReusesListing(t *testing.T) {
 	})
 	c := newHTTPPlexMovieClient(srv.URL, "tok")
 
-	if _, err := c.FindMovieByTMDBID("129"); !errors.Is(err, ErrPlexMovieNotFound) {
+	if _, err := c.FindMovieByTMDBID(t.Context(), "129"); !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Fatalf("FindMovieByTMDBID(129): err %v; want ErrPlexMovieNotFound", err)
 	}
 	if got := listed(); got["1"] != 1 || got["2"] != 1 {
 		t.Fatalf("after the GUID miss: listings %v; want each section once", got)
 	}
-	if rk, err := c.FindMovieByTitle("Spirited Away", "2001"); err != nil || rk != "77" {
+	if rk, err := c.FindMovieByTitle(t.Context(), "Spirited Away", "2001"); err != nil || rk != "77" {
 		t.Errorf("FindMovieByTitle(Spirited Away) = %q, %v; want 77", rk, err)
 	}
-	if rk, err := c.FindMovieByTitle("your name", ""); err != nil || rk != "88" {
+	if rk, err := c.FindMovieByTitle(t.Context(), "your name", ""); err != nil || rk != "88" {
 		t.Errorf("FindMovieByTitle(your name) = %q, %v; want 88", rk, err)
 	}
 	if got := listed(); got["1"] != 1 || got["2"] != 1 {
@@ -608,7 +609,7 @@ func TestHTTPPlexMovieClient_TitleLookupYearTolerance(t *testing.T) {
 		{"1985", "10"},
 		{"", "10"}, // no year: the first title match
 	} {
-		if rk, err := c.FindMovieByTitle("Dune", tc.year); err != nil || rk != tc.want {
+		if rk, err := c.FindMovieByTitle(t.Context(), "Dune", tc.year); err != nil || rk != tc.want {
 			t.Errorf("FindMovieByTitle(Dune, %q) = %q, %v; want %s", tc.year, rk, err, tc.want)
 		}
 	}
@@ -616,7 +617,7 @@ func TestHTTPPlexMovieClient_TitleLookupYearTolerance(t *testing.T) {
 		t.Errorf("after four title hits: listings %v; want each section once", got)
 	}
 	for _, year := range []string{"2023", "1986", "2000"} { // two years off is too far
-		if _, err := c.FindMovieByTitle("Dune", year); !errors.Is(err, ErrPlexMovieNotFound) {
+		if _, err := c.FindMovieByTitle(t.Context(), "Dune", year); !errors.Is(err, ErrPlexMovieNotFound) {
 			t.Errorf("FindMovieByTitle(Dune, %s): err %v; want ErrPlexMovieNotFound", year, err)
 		}
 	}
@@ -634,10 +635,10 @@ func TestHTTPPlexMovieClient_TitleLookupFreshPassFindsAddedMovie(t *testing.T) {
 	})
 	c := newHTTPPlexMovieClient(srv.URL, "tok")
 
-	if _, err := c.FindMovieByTMDBID("129"); err != nil {
+	if _, err := c.FindMovieByTMDBID(t.Context(), "129"); err != nil {
 		t.Fatal(err)
 	}
-	if rk, err := c.FindMovieByTitle("Your Name", "2016"); err != nil || rk != "78" {
+	if rk, err := c.FindMovieByTitle(t.Context(), "Your Name", "2016"); err != nil || rk != "78" {
 		t.Errorf("FindMovieByTitle(Your Name) = %q, %v; want 78 from the fresh listing", rk, err)
 	}
 }
@@ -649,7 +650,7 @@ func TestHTTPPlexMovieClient_TitleLookupListingError(t *testing.T) {
 		"2": {moviesJSON(movieJSON("88", "Your Name.", 2016, "tmdb://372058"))},
 	})
 
-	_, err := newHTTPPlexMovieClient(srv.URL, "tok").FindMovieByTitle("Your Name", "2016")
+	_, err := newHTTPPlexMovieClient(srv.URL, "tok").FindMovieByTitle(t.Context(), "Your Name", "2016")
 	if err == nil || errors.Is(err, ErrPlexMovieNotFound) || !strings.Contains(err.Error(), "list section 1") {
 		t.Errorf("err %v; want the section 1 listing error", err)
 	}
@@ -668,7 +669,7 @@ func TestHTTPPlexMovieClient_TitleLookupSkipsShowSections(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := newHTTPPlexMovieClient(srv.URL, "tok").FindMovieByTitle("Spirited Away", "2001"); !errors.Is(err, ErrPlexMovieNotFound) {
+	if _, err := newHTTPPlexMovieClient(srv.URL, "tok").FindMovieByTitle(t.Context(), "Spirited Away", "2001"); !errors.Is(err, ErrPlexMovieNotFound) {
 		t.Errorf("err %v; want ErrPlexMovieNotFound", err)
 	}
 }
@@ -680,7 +681,7 @@ func TestHTTPPlexMovieClient_RefreshLibraries_SectionsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := newHTTPPlexMovieClient(srv.URL, "tok").RefreshLibraries()
+	err := newHTTPPlexMovieClient(srv.URL, "tok").RefreshLibraries(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "list sections") {
 		t.Errorf("err %v; want the section list error", err)
 	}

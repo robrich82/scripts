@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,7 +61,7 @@ func (t *tmdbMovieSource) Name() string { return "TMDB" }
 // year is embedded in the title string by the caller as "title:YEAR"; we split it out.
 // Actually the caller passes title and year separately via the key parameter convention:
 // key = TMDB numeric ID when already known; title = movie title for search.
-func (t *tmdbMovieSource) FetchRating(key, title string) (NZRating, error) {
+func (t *tmdbMovieSource) FetchRating(ctx context.Context, key, title string) (NZRating, error) {
 	if t.apiKey == "" {
 		return RatingNone, nil
 	}
@@ -76,7 +77,7 @@ func (t *tmdbMovieSource) FetchRating(key, title string) (NZRating, error) {
 			year = after
 		}
 		var err error
-		tmdbID, err = t.searchMovie(title, year)
+		tmdbID, err = t.searchMovie(ctx, title, year)
 		if err != nil {
 			return RatingNone, fmt.Errorf("TMDB search %q: %w", title, err)
 		}
@@ -85,14 +86,18 @@ func (t *tmdbMovieSource) FetchRating(key, title string) (NZRating, error) {
 		}
 	}
 
-	return t.nzCertification(tmdbID)
+	return t.nzCertification(ctx, tmdbID)
 }
 
 // getTMDB performs a GET and rejects non-2xx responses. TMDB answers errors
 // (invalid api_key, rate-limit) with a JSON body that would otherwise decode
 // into an empty struct — indistinguishable from a genuine "no data" result.
-func (t *tmdbMovieSource) getTMDB(u string) (*http.Response, error) {
-	resp, err := t.httpClient.Get(u)
+func (t *tmdbMovieSource) getTMDB(ctx context.Context, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, redactAPIKey(err)
+	}
+	resp, err := t.httpClient.Do(req)
 	if err != nil {
 		return nil, redactAPIKey(err)
 	}
@@ -106,18 +111,18 @@ func (t *tmdbMovieSource) getTMDB(u string) (*http.Response, error) {
 
 // SearchMovieID searches TMDB for title+year and returns the numeric TMDB ID
 // of the best match, or "" if nothing found. Exported for testing.
-func (t *tmdbMovieSource) SearchMovieID(title, year string) (string, error) {
-	return t.searchMovie(title, year)
+func (t *tmdbMovieSource) SearchMovieID(ctx context.Context, title, year string) (string, error) {
+	return t.searchMovie(ctx, title, year)
 }
 
-func (t *tmdbMovieSource) searchMovie(title, year string) (string, error) {
+func (t *tmdbMovieSource) searchMovie(ctx context.Context, title, year string) (string, error) {
 	u := fmt.Sprintf("%s/search/movie?api_key=%s&query=%s&language=en-US&include_adult=true",
 		tmdbAPIBase, url.QueryEscape(t.apiKey), url.QueryEscape(title))
 	if year != "" {
 		u += "&year=" + url.QueryEscape(year)
 	}
 
-	resp, err := t.getTMDB(u)
+	resp, err := t.getTMDB(ctx, u)
 	if err != nil {
 		return "", err
 	}
@@ -143,11 +148,11 @@ func (t *tmdbMovieSource) searchMovie(title, year string) (string, error) {
 }
 
 // nzCertification fetches the NZ release certification for a TMDB movie ID.
-func (t *tmdbMovieSource) nzCertification(tmdbID string) (NZRating, error) {
+func (t *tmdbMovieSource) nzCertification(ctx context.Context, tmdbID string) (NZRating, error) {
 	u := fmt.Sprintf("%s/movie/%s/release_dates?api_key=%s",
 		tmdbAPIBase, tmdbID, url.QueryEscape(t.apiKey))
 
-	resp, err := t.getTMDB(u)
+	resp, err := t.getTMDB(ctx, u)
 	if err != nil {
 		return RatingNone, err
 	}
@@ -195,11 +200,11 @@ func (t *tmdbMovieSource) nzCertification(tmdbID string) (NZRating, error) {
 }
 
 // GetMovieDetails fetches title, overview, release_date, and poster_path from TMDB.
-func (t *tmdbMovieSource) GetMovieDetails(tmdbID string) (MovieDetails, error) {
+func (t *tmdbMovieSource) GetMovieDetails(ctx context.Context, tmdbID string) (MovieDetails, error) {
 	u := fmt.Sprintf("%s/movie/%s?api_key=%s&language=en-US",
 		tmdbAPIBase, tmdbID, url.QueryEscape(t.apiKey))
 
-	resp, err := t.getTMDB(u)
+	resp, err := t.getTMDB(ctx, u)
 	if err != nil {
 		return MovieDetails{}, err
 	}
@@ -227,18 +232,18 @@ func (t *tmdbMovieSource) GetMovieDetails(tmdbID string) (MovieDetails, error) {
 
 // SearchAndFetch searches TMDB for title+year, then fetches full movie details.
 // Returns ("", MovieDetails{}, nil) if no match is found.
-func (t *tmdbMovieSource) SearchAndFetch(title, year string) (string, MovieDetails, error) {
+func (t *tmdbMovieSource) SearchAndFetch(ctx context.Context, title, year string) (string, MovieDetails, error) {
 	if t.apiKey == "" {
 		return "", MovieDetails{}, nil
 	}
-	tmdbID, err := t.searchMovie(title, year)
+	tmdbID, err := t.searchMovie(ctx, title, year)
 	if err != nil {
 		return "", MovieDetails{}, fmt.Errorf("search %q: %w", title, err)
 	}
 	if tmdbID == "" {
 		return "", MovieDetails{}, nil
 	}
-	details, err := t.GetMovieDetails(tmdbID)
+	details, err := t.GetMovieDetails(ctx, tmdbID)
 	if err != nil {
 		return tmdbID, MovieDetails{}, err
 	}

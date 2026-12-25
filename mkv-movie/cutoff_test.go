@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 // pathApplier records the file each Apply call tags.
 type pathApplier struct{ paths []string }
 
-func (a *pathApplier) Apply(filePath, _, _, _, _ string) error {
+func (a *pathApplier) Apply(_ context.Context, filePath, _, _, _, _ string) error {
 	a.paths = append(a.paths, filePath)
 	return nil
 }
@@ -62,7 +63,7 @@ func TestWalkAndProcess_CutoffWindowDecidesWhatIsRetagged(t *testing.T) {
 	applier := &pathApplier{}
 	var stats Stats
 	captureStdout(t, func() {
-		stats = walkAndProcess(dir, tmdb, applier, &win32FileTimer{}, nil, cache, nil, cutoff)
+		stats = walkAndProcess(t.Context(), dir, tmdb, applier, &win32FileTimer{}, nil, cache, nil, cutoff)
 	})
 	if len(applier.paths) != 1 || applier.paths[0] != recent {
 		t.Errorf("tagged %v; want only %s", applier.paths, recent)
@@ -80,7 +81,7 @@ func TestWalkAndProcess_CutoffWindowDecidesWhatIsRetagged(t *testing.T) {
 
 	applier = &pathApplier{}
 	captureStdout(t, func() {
-		stats = walkAndProcess(dir, tmdb, applier, &win32FileTimer{}, nil, cache, nil, cutoff)
+		stats = walkAndProcess(t.Context(), dir, tmdb, applier, &win32FileTimer{}, nil, cache, nil, cutoff)
 	})
 	if len(applier.paths) != 0 || stats.SkippedOld != 2 {
 		t.Errorf("second run tagged %v, stats %+v; want nothing in the window", applier.paths, stats)
@@ -110,8 +111,8 @@ func TestProcessFile_RetagDoesNotRepushToPlex(t *testing.T) {
 			applier := &fakeApplier{}
 
 			captureStdout(t, func() {
-				processFile(path, tmdb, applier, &fakeFileTimer{}, rr, cache, nil)
-				processFile(path, tmdb, applier, &fakeFileTimer{}, rr, cache, nil)
+				processFile(t.Context(), path, tmdb, applier, &fakeFileTimer{}, rr, cache, nil)
+				processFile(t.Context(), path, tmdb, applier, &fakeFileTimer{}, rr, cache, nil)
 			})
 			if len(applier.calls) != 2 {
 				t.Errorf("Apply calls = %d; want the file retagged both times", len(applier.calls))

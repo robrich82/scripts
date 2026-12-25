@@ -58,7 +58,7 @@ func TestResolveMovieRating_SourceRatingIsConfirmed(t *testing.T) {
 		src := &fakeRatingSource{name: "Src", rating: RatingG}
 		rr := newMovieRatingResolver([]RatingSource{src}, cache, false, false, nil, p.ask)
 
-		got := rr.ResolveMovieRating("12345", "Coco", "2017")
+		got := rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017")
 
 		if got != tc.want {
 			t.Errorf("answer %q: got %q, want %q", tc.answer, got, tc.want)
@@ -83,7 +83,7 @@ func TestResolveMovieRating_PlexDefaultPrefersTMDBGUID(t *testing.T) {
 	cache := makeCache(t)
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, answerPrompter(""))
 
-	if got := rr.ResolveMovieRating("12345", "Coco", "2017"); got != RatingR16 {
+	if got := rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017"); got != RatingR16 {
 		t.Errorf("got %q, want R16 from the GUID match", got)
 	}
 	if cached, _ := cache.Get("12345"); cached != RatingR16 {
@@ -107,7 +107,7 @@ func TestProcessFile_PlexTitleFallbackUsesReleaseYear(t *testing.T) {
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, answerPrompter(""))
 
 	captureStdout(t, func() {
-		processFile(path, &fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil)
+		processFile(t.Context(), path, &fakeTMDBMovieClient{tmdbID: "12345", details: testDetails()}, &fakeApplier{}, &fakeFileTimer{}, rr, cache, nil)
 	})
 
 	// Both the prompt default and the rating push look the movie up.
@@ -126,7 +126,7 @@ func TestResolveMovieRating_SourceRatingSkipsPlexLookup(t *testing.T) {
 	plex := &fakePlexMovieClient{findTMDBErr: errors.New("plex: 500")}
 	rr := newMovieRatingResolver([]RatingSource{&fakeRatingSource{name: "Src", rating: RatingG}}, makeCache(t), false, false, plex, answerPrompter(""))
 
-	out := captureStdout(t, func() { rr.ResolveMovieRating("12345", "Coco", "2017") })
+	out := captureStdout(t, func() { rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 	if strings.Contains(out, "Plex") {
 		t.Errorf("Plex was consulted:\n%s", out)
@@ -138,7 +138,7 @@ func TestResolveMovieRating_PlexFoundWithoutRating(t *testing.T) {
 	plex := &fakePlexMovieClient{tmdbRatingKey: "10", contentRating: RatingNone}
 	rr := newMovieRatingResolver(nil, makeCache(t), false, false, plex, answerPrompter(""))
 
-	out := captureStdout(t, func() { rr.ResolveMovieRating("12345", "Coco", "2017") })
+	out := captureStdout(t, func() { rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 	if !strings.Contains(out, `[i] Plex: "Coco" found but no NZ content rating is set`) {
 		t.Errorf("missing notice:\n%s", out)
@@ -160,7 +160,7 @@ func TestResolveMovieRating_RepromptNamesWhatBlankDoes(t *testing.T) {
 		p := &recordingPrompter{answers: []string{"PG-13", ""}}
 		rr := newMovieRatingResolver(tc.sources, makeCache(t), false, false, tc.plex, p.ask)
 
-		captureStdout(t, func() { rr.ResolveMovieRating("12345", "Coco", "2017") })
+		captureStdout(t, func() { rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 		if len(p.prompts) != 2 || !strings.HasSuffix(p.prompts[1], tc.want) {
 			t.Errorf("%s: prompts %q; want the re-prompt to end %q", tc.name, p.prompts, tc.want)
@@ -177,7 +177,7 @@ func TestResolveMovieRating_PlexGUIDErrorGivesNoDefault(t *testing.T) {
 	rr := newMovieRatingResolver(nil, cache, false, false, plex, p.ask)
 
 	var got NZRating
-	out := captureStdout(t, func() { got = rr.ResolveMovieRating("12345", "Coco", "2017") })
+	out := captureStdout(t, func() { got = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 	if got != RatingNone {
 		t.Errorf("got %q; want no rating (blank answer, no default)", got)
@@ -206,7 +206,7 @@ func TestResolveMovieRating_OverwriteKeepsCachedWhenNoSourceHasOne(t *testing.T)
 	rr := newMovieRatingResolver([]RatingSource{src}, cache, true, false, nil, p.ask)
 
 	var got NZRating
-	out := captureStdout(t, func() { got = rr.ResolveMovieRating("12345", "Coco", "2017") })
+	out := captureStdout(t, func() { got = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 	if got != RatingM {
 		t.Errorf("got %q, want the cached M", got)
@@ -226,7 +226,7 @@ func TestResolveMovieRating_OverwriteKeepsCachedWhenSourcesFail(t *testing.T) {
 	src := &fakeRatingSource{name: "Src", err: errors.New("timeout")}
 	rr := newMovieRatingResolver([]RatingSource{src}, cache, true, false, nil, answerPrompter())
 
-	out := captureStdout(t, func() { rr.ResolveMovieRating("12345", "Coco", "2017") })
+	out := captureStdout(t, func() { rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 	if !strings.Contains(out, `[i] No rating source answered for "Coco"; keeping cached M`) {
 		t.Errorf("missing sources-failed notice:\n%s", out)
@@ -250,7 +250,7 @@ func TestResolveMovieRating_OverwriteConfirmsOnlyAChangedRating(t *testing.T) {
 		rr := newMovieRatingResolver([]RatingSource{src}, cache, true, false, nil, p.ask)
 
 		var got NZRating
-		out := captureStdout(t, func() { got = rr.ResolveMovieRating("12345", "Coco", "2017") })
+		out := captureStdout(t, func() { got = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 		if got != tc.source {
 			t.Errorf("source %s: got %q", tc.source, got)
@@ -294,8 +294,8 @@ func TestResolveMovieRating_SessionDedupAfterBlankAnswer(t *testing.T) {
 
 		var r1, r2 NZRating
 		captureStdout(t, func() {
-			r1 = rr.ResolveMovieRating("12345", "Coco", "2017")
-			r2 = rr.ResolveMovieRating("12345", "Coco", "2017")
+			r1 = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017")
+			r2 = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017")
 		})
 
 		if r1 != tc.want || r2 != tc.want {
@@ -314,7 +314,7 @@ func TestResolveMovieRating_PlexRatingFetchErrorGivesNoDefault(t *testing.T) {
 	rr := newMovieRatingResolver(nil, makeCache(t), false, false, plex, p.ask)
 
 	var got NZRating
-	out := captureStdout(t, func() { got = rr.ResolveMovieRating("12345", "Coco", "2017") })
+	out := captureStdout(t, func() { got = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 	if got != RatingNone {
 		t.Errorf("got %q; want no rating (blank answer, no default)", got)
@@ -336,7 +336,7 @@ func TestResolveMovieRating_PlexEmptyRatingKeyIsNotFound(t *testing.T) {
 		rr := newMovieRatingResolver(nil, makeCache(t), false, false, plex, answerPrompter(""))
 
 		var got NZRating
-		captureStdout(t, func() { got = rr.ResolveMovieRating("12345", "Coco", "2017") })
+		captureStdout(t, func() { got = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 		if got != RatingR16 {
 			t.Errorf("got %q, want R16 from the title match", got)
@@ -350,7 +350,7 @@ func TestResolveMovieRating_PlexEmptyRatingKeyIsNotFound(t *testing.T) {
 		rr := newMovieRatingResolver(nil, makeCache(t), false, false, plex, answerPrompter(""))
 
 		var got NZRating
-		out := captureStdout(t, func() { got = rr.ResolveMovieRating("12345", "Coco", "2017") })
+		out := captureStdout(t, func() { got = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 		if got != RatingNone {
 			t.Errorf("got %q; want no rating", got)
@@ -369,7 +369,7 @@ func TestResolveMovieRating_TypedCodeIsEchoed(t *testing.T) {
 	rr := newMovieRatingResolver(nil, cache, false, false, &fakePlexMovieClient{tmdbRatingKey: "10", contentRating: RatingM}, p.ask)
 
 	var got NZRating
-	out := captureStdout(t, func() { got = rr.ResolveMovieRating("12345", "Coco", "2017") })
+	out := captureStdout(t, func() { got = rr.ResolveMovieRating(t.Context(), "12345", "Coco", "2017") })
 
 	if got != RatingR16 {
 		t.Errorf("got %q; want R16", got)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,9 +20,9 @@ import (
 type TMDBMovieClient interface {
 	// SearchAndFetch searches for title+year and returns the TMDB ID and full
 	// details. Returns ("", MovieDetails{}, nil) when no match is found.
-	SearchAndFetch(title, year string) (tmdbID string, details MovieDetails, err error)
+	SearchAndFetch(ctx context.Context, title, year string) (tmdbID string, details MovieDetails, err error)
 	// GetMovieDetails fetches full details for a known TMDB ID.
-	GetMovieDetails(tmdbID string) (MovieDetails, error)
+	GetMovieDetails(ctx context.Context, tmdbID string) (MovieDetails, error)
 }
 
 // MKVApplier applies metadata to an MKV file via mkvpropedit in a single call,
@@ -31,12 +32,14 @@ type MKVApplier interface {
 	// Pass empty strings to skip individual fields.
 	// posterPath causes existing jpeg/png attachments to be deleted and
 	// posterPath to be attached in their place.
-	Apply(filePath, title, dateStr, tagsPath, posterPath string) error
+	// ctx covers reading the existing tags, never the edit itself: an edit in
+	// place must not be killed part-way.
+	Apply(ctx context.Context, filePath, title, dateStr, tagsPath, posterPath string) error
 }
 
 type realMKVApplier struct {
 	path        string
-	extractTags func(filePath string) (string, error)
+	extractTags func(ctx context.Context, filePath string) (string, error)
 }
 
 // newRealMKVApplier needs mkvextract as well as mkvpropedit: writing tags
@@ -51,12 +54,12 @@ func newRealMKVApplier() (*realMKVApplier, error) {
 
 // mergedTagsFile writes the tags at tagsPath, merged into filePath's existing
 // tags, to a new temp file and returns its path.
-func (a *realMKVApplier) mergedTagsFile(filePath, tagsPath string) (string, error) {
+func (a *realMKVApplier) mergedTagsFile(ctx context.Context, filePath, tagsPath string) (string, error) {
 	fresh, err := os.ReadFile(tagsPath)
 	if err != nil {
 		return "", err
 	}
-	existing, err := a.extractTags(filePath)
+	existing, err := a.extractTags(ctx, filePath)
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +70,7 @@ func (a *realMKVApplier) mergedTagsFile(filePath, tagsPath string) (string, erro
 	return writeTempTagFile(merged)
 }
 
-func (a *realMKVApplier) Apply(filePath, title, dateStr, tagsPath, posterPath string) error {
+func (a *realMKVApplier) Apply(ctx context.Context, filePath, title, dateStr, tagsPath, posterPath string) error {
 	args := []string{filePath}
 
 	if title != "" || dateStr != "" {
@@ -84,7 +87,7 @@ func (a *realMKVApplier) Apply(filePath, title, dateStr, tagsPath, posterPath st
 		}
 	}
 	if tagsPath != "" {
-		merged, err := a.mergedTagsFile(filePath, tagsPath)
+		merged, err := a.mergedTagsFile(ctx, filePath, tagsPath)
 		if err != nil {
 			return fmt.Errorf("tags: %w", err)
 		}
@@ -103,7 +106,7 @@ func (a *realMKVApplier) Apply(filePath, title, dateStr, tagsPath, posterPath st
 		return nil // nothing to do
 	}
 
-	cmd := exec.Command(a.path, args...)
+	cmd := exec.CommandContext(context.Background(), a.path, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		// Exit code 1 = warnings only (e.g. no attachment found to delete).
@@ -184,7 +187,7 @@ func newMovieRatingResolver(
 // source data the user is prompted, with Plex's rating as the default.
 // --overwrite-ratings skips the cache, but keeps the cached rating when no
 // source has one.
-func (r *MovieRatingResolver) ResolveMovieRating(tmdbID, title, year string) NZRating {
+func (r *MovieRatingResolver) ResolveMovieRating(ctx context.Context, tmdbID, title, year string) NZRating {
 	if r.cache == nil {
 		return RatingNone
 	}
@@ -201,7 +204,7 @@ func (r *MovieRatingResolver) ResolveMovieRating(tmdbID, title, year string) NZR
 	var suggested NZRating
 	sourceFailed := false
 	for _, src := range r.sources {
-		rating, err := src.FetchRating(tmdbID, title)
+		rating, err := src.FetchRating(ctx, tmdbID, title)
 		if err != nil {
 			fmt.Printf("  [!] %s rating error: %v\n", src.Name(), err)
 			sourceFailed = true
@@ -228,7 +231,7 @@ func (r *MovieRatingResolver) ResolveMovieRating(tmdbID, title, year string) NZR
 
 	var plexDefault NZRating
 	if suggested == RatingNone {
-		plexDefault = r.plexRatingDefault(tmdbID, title, year)
+		plexDefault = r.plexRatingDefault(ctx, tmdbID, title, year)
 	}
 
 	var header, blankDoes string
@@ -261,11 +264,11 @@ func (r *MovieRatingResolver) ResolveMovieRating(tmdbID, title, year string) NZR
 // and release year, which keeps a remake from picking up the other film's
 // rating. It falls back only when the GUID lookup found nothing; a failed
 // lookup is reported and gives no default.
-func (r *MovieRatingResolver) plexRatingDefault(tmdbID, title, year string) NZRating {
+func (r *MovieRatingResolver) plexRatingDefault(ctx context.Context, tmdbID, title, year string) NZRating {
 	if r.plex == nil {
 		return RatingNone
 	}
-	rk, err := findPlexMovie(r.plex, tmdbID, title, year)
+	rk, err := findPlexMovie(ctx, r.plex, tmdbID, title, year)
 	if errors.Is(err, ErrPlexMovieNotFound) {
 		fmt.Printf("  [i] Plex: %q not found (tried TMDB GUID, then title and year)\n", title)
 		return RatingNone
@@ -274,7 +277,7 @@ func (r *MovieRatingResolver) plexRatingDefault(tmdbID, title, year string) NZRa
 		fmt.Printf("  [!] Plex: lookup failed for %q: %v\n", title, err)
 		return RatingNone
 	}
-	rating, err := r.plex.GetContentRating(rk)
+	rating, err := r.plex.GetContentRating(ctx, rk)
 	if err != nil {
 		fmt.Printf("  [!] Plex: rating fetch failed for %q: %v\n", title, err)
 		return RatingNone
@@ -289,10 +292,10 @@ func (r *MovieRatingResolver) plexRatingDefault(tmdbID, title, year string) NZRa
 // by title and release year. With no year the title lookup is skipped, so a
 // remake can't match. Not found is ErrPlexMovieNotFound, whatever the client
 // returned.
-func findPlexMovie(plex PlexMovieClient, tmdbID, title, year string) (string, error) {
-	rk, err := plex.FindMovieByTMDBID(tmdbID)
+func findPlexMovie(ctx context.Context, plex PlexMovieClient, tmdbID, title, year string) (string, error) {
+	rk, err := plex.FindMovieByTMDBID(ctx, tmdbID)
 	if (errors.Is(err, ErrPlexMovieNotFound) || (err == nil && rk == "")) && year != "" {
-		rk, err = plex.FindMovieByTitle(title, year)
+		rk, err = plex.FindMovieByTitle(ctx, title, year)
 	}
 	if err == nil && rk == "" {
 		return "", ErrPlexMovieNotFound
@@ -303,8 +306,8 @@ func findPlexMovie(plex PlexMovieClient, tmdbID, title, year string) (string, er
 // lookupPlexMovie is findPlexMovie for the cache-driven modes: rk is "" when
 // the movie wasn't found, with why printed, ending "– <skipped>". A movie
 // Plex lacks is a warning naming rerunFlag; a failed lookup returns failed.
-func lookupPlexMovie(plex PlexMovieClient, tmdbID, title, year, skipped, rerunFlag string) (rk, failed string) {
-	rk, err := findPlexMovie(plex, tmdbID, title, year)
+func lookupPlexMovie(ctx context.Context, plex PlexMovieClient, tmdbID, title, year, skipped, rerunFlag string) (rk, failed string) {
+	rk, err := findPlexMovie(ctx, plex, tmdbID, title, year)
 	switch {
 	case errors.Is(err, ErrPlexMovieNotFound) && year == "":
 		fmt.Printf("  [!] Plex: %q not found by TMDB GUID, and with no release year it isn't searched by title – %s; rerun with %s once Plex has matched it\n", title, skipped, rerunFlag)
@@ -332,7 +335,7 @@ func (r *MovieRatingResolver) settled(tmdbID string) bool {
 // filePath. Details come back only from a search; they are nil for a cached
 // ID. When ok is false it has printed the file's result line, and result is
 // that outcome.
-func lookupMovie(filePath, title, year string, tmdb TMDBMovieClient, rr *MovieRatingResolver, cache *MovieRatingCache) (tmdbID string, details *MovieDetails, result FileResult, ok bool) {
+func lookupMovie(ctx context.Context, filePath, title, year string, tmdb TMDBMovieClient, rr *MovieRatingResolver, cache *MovieRatingCache) (tmdbID string, details *MovieDetails, result FileResult, ok bool) {
 	basename := filepath.Base(filePath)
 	cacheKey := title + ":" + year
 	tmdbID = cache.GetTMDBID(cacheKey)
@@ -341,7 +344,7 @@ func lookupMovie(filePath, title, year string, tmdb TMDBMovieClient, rr *MovieRa
 		return tmdbID, nil, 0, true
 	}
 
-	tmdbID, d, err := tmdb.SearchAndFetch(title, year)
+	tmdbID, d, err := tmdb.SearchAndFetch(ctx, title, year)
 	if err != nil {
 		fmt.Printf("[ERR]     %s: TMDB search: %v\n", basename, err)
 		return "", nil, ResultError, false
@@ -349,7 +352,7 @@ func lookupMovie(filePath, title, year string, tmdb TMDBMovieClient, rr *MovieRa
 	if tmdbID == "" {
 		// Automatic search failed - let the user supply the ID directly.
 		var found bool
-		tmdbID, d, found = rr.promptTMDBID(title, year, tmdb)
+		tmdbID, d, found = rr.promptTMDBID(ctx, title, year, tmdb)
 		if !found {
 			fmt.Printf("[SKIP]    %s (not found on TMDB)\n", basename)
 			return "", nil, ResultSkipped, false
@@ -368,7 +371,7 @@ func lookupMovie(filePath, title, year string, tmdb TMDBMovieClient, rr *MovieRa
 
 // processFile looks up the movie on TMDB by filename, fetches full metadata,
 // and applies it to the MKV file (title, date header, tags, poster, timestamps).
-func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache, manualData map[string]MovieManualEntry) FileResult {
+func processFile(ctx context.Context, filePath string, tmdb TMDBMovieClient, applier MKVApplier, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache, manualData map[string]MovieManualEntry) FileResult {
 	basename := filepath.Base(filePath)
 
 	// 1. Derive title and year from filename.
@@ -380,12 +383,12 @@ func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, time
 	}
 
 	// 2. Resolve TMDB ID — cached or searched.
-	tmdbID, fetched, result, ok := lookupMovie(filePath, title, year, tmdb, rr, cache)
+	tmdbID, fetched, result, ok := lookupMovie(ctx, filePath, title, year, tmdb, rr, cache)
 	if !ok {
 		return result
 	}
 	if fetched == nil {
-		d, err := tmdb.GetMovieDetails(tmdbID)
+		d, err := tmdb.GetMovieDetails(ctx, tmdbID)
 		if err != nil {
 			fmt.Printf("[ERR]     %s: TMDB details: %v\n", basename, err)
 			return ResultError
@@ -430,7 +433,7 @@ func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, time
 	// 5. Resolve the NZ rating: it goes into the tags and to Plex.
 	var rating NZRating
 	if rr != nil {
-		rating = rr.ResolveMovieRating(tmdbID, details.Title, releaseYear(details.ReleaseDate))
+		rating = rr.ResolveMovieRating(ctx, tmdbID, details.Title, releaseYear(details.ReleaseDate))
 	}
 
 	// 6. Build tags XML and download poster (only when MKVToolNix can write them).
@@ -450,7 +453,7 @@ func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, time
 			}
 		}
 		if url := details.PosterURL(); url != "" {
-			if posterPath, err = downloadPoster(url); err != nil {
+			if posterPath, err = downloadPoster(ctx, url); err != nil {
 				fmt.Printf("  [!] Poster download failed; cover unchanged: %v\n", err)
 				failed = append(failed, "poster")
 			}
@@ -460,7 +463,7 @@ func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, time
 	// 7. Apply metadata via mkvpropedit.
 	mkvRan := false
 	if applier != nil {
-		if err := applier.Apply(filePath, details.Title, details.ReleaseDate, tagsPath, posterPath); err != nil {
+		if err := applier.Apply(ctx, filePath, details.Title, details.ReleaseDate, tagsPath, posterPath); err != nil {
 			fmt.Printf("  [!] Writing tags failed: %v\n", err)
 		} else {
 			mkvRan = true
@@ -476,12 +479,12 @@ func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, time
 	if plexRatingNeedsUpdate(rating) || plexStreamsNeedSet() {
 		// Not found records nothing as pushed. The file is still backdated once
 		// tagged, so only a later --all (or older --cutoff-date) run pushes.
-		rk, lookupFailed := lookupPlexMovie(rr.plex, tmdbID, details.Title, releaseYear(details.ReleaseDate), "rating and streams not pushed", "--all")
+		rk, lookupFailed := lookupPlexMovie(ctx, rr.plex, tmdbID, details.Title, releaseYear(details.ReleaseDate), "rating and streams not pushed", "--all")
 		if lookupFailed != "" {
 			failed = append(failed, lookupFailed)
 		} else if rk != "" {
 			if plexRatingNeedsUpdate(rating) {
-				if err := rr.plex.SetContentRating(rk, rating); err != nil {
+				if err := rr.plex.SetContentRating(ctx, rk, rating); err != nil {
 					fmt.Printf("  [!] Plex rating update failed: %v\n", err)
 					failed = append(failed, "Plex rating")
 				} else {
@@ -491,7 +494,7 @@ func processFile(filePath string, tmdb TMDBMovieClient, applier MKVApplier, time
 			}
 			if plexStreamsNeedSet() {
 				var ok bool
-				if langSet, langAltSuffix, ok = pushPlexStreams(rr.plex, cache, rk, tmdbID, stem, langs, rr.overwriteStreams); !ok {
+				if langSet, langAltSuffix, ok = pushPlexStreams(ctx, rr.plex, cache, rk, tmdbID, stem, langs, rr.overwriteStreams); !ok {
 					failed = append(failed, "Plex streams")
 				}
 			}
@@ -580,7 +583,7 @@ func streamsDue(plex PlexMovieClient, cache *MovieRatingCache, tmdbID string, la
 // hidden from, which is recorded. ok is false, with nothing recorded, when the
 // primary failed or Plex no longer has rk; stem is the manual_data.json entry
 // the hint names when the file has no audio track in the language.
-func pushPlexStreams(plex PlexMovieClient, cache *MovieRatingCache, rk, tmdbID, stem string, langs AudioLangs, overwrite bool) (langSet, altSuffix string, ok bool) {
+func pushPlexStreams(ctx context.Context, plex PlexMovieClient, cache *MovieRatingCache, rk, tmdbID, stem string, langs AudioLangs, overwrite bool) (langSet, altSuffix string, ok bool) {
 	langSig := appliedLangSignature(plex, langs)
 	applied, _ := cache.GetStreamsApplied(tmdbID)
 	if overwrite {
@@ -592,12 +595,12 @@ func pushPlexStreams(plex PlexMovieClient, cache *MovieRatingCache, rk, tmdbID, 
 	multi, isMulti := plex.(multiAccountReporter)
 	switch {
 	case isMulti:
-		audioSet, subtitleSet, record, err = multi.setStreamsPending(rk, langs, applied)
+		audioSet, subtitleSet, record, err = multi.setStreamsPending(ctx, rk, langs, applied)
 	case parseLangSignature(applied)[""] == langs.Default:
 		// Only alt entries differ (their tokens were removed): the primary
 		// already has its streams, so it isn't set again.
 	default:
-		audioSet, subtitleSet, err = plex.SetMovieStreams(rk, langs)
+		audioSet, subtitleSet, err = plex.SetMovieStreams(ctx, rk, langs)
 	}
 	if err != nil {
 		fmt.Printf("  [!] Plex stream update failed (key=%s lang=%s): %v\n", rk, langSig, err)
@@ -698,9 +701,13 @@ func writeTempTagFile(xml string) (string, error) {
 
 // downloadPoster fetches a poster image to a temp file and returns its path.
 // A non-200 status, an empty body or a body that isn't an image is an error.
-func downloadPoster(posterURL string) (string, error) {
+func downloadPoster(ctx context.Context, posterURL string) (string, error) {
 	client := &http.Client{Timeout: httpTimeout}
-	resp, err := client.Get(posterURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, posterURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -786,17 +793,17 @@ func releaseYear(date string) string {
 }
 
 // walkAndProcess walks root for .mkv files and processes each one.
-func walkAndProcess(root string, tmdb TMDBMovieClient, applier MKVApplier, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache, manualData map[string]MovieManualEntry, cutoff time.Time) Stats {
+func walkAndProcess(ctx context.Context, root string, tmdb TMDBMovieClient, applier MKVApplier, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache, manualData map[string]MovieManualEntry, cutoff time.Time) Stats {
 	return walkMKVs(root, cache, cutoff, func(path string) FileResult {
-		return processFile(path, tmdb, applier, timer, rr, cache, manualData)
+		return processFile(ctx, path, tmdb, applier, timer, rr, cache, manualData)
 	})
 }
 
 // walkRatingsOnly walks root for .mkv files, whatever their age, and processes
 // each one with processRatingOnly. rr must not be nil.
-func walkRatingsOnly(root string, tmdb TMDBMovieClient, tagger MKVTagger, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache) Stats {
+func walkRatingsOnly(ctx context.Context, root string, tmdb TMDBMovieClient, tagger MKVTagger, timer FileTimer, rr *MovieRatingResolver, cache *MovieRatingCache) Stats {
 	return walkMKVs(root, cache, time.Time{}, func(path string) FileResult {
-		return processRatingOnly(path, tmdb, tagger, timer, rr, cache)
+		return processRatingOnly(ctx, path, tmdb, tagger, timer, rr, cache)
 	})
 }
 
@@ -880,12 +887,12 @@ var beforeFinalSave = func() { time.Sleep(time.Second) }
 // applyDebandOnlyFile updates only the DEBAND MKV tag for filePath, preserving
 // all other existing tags and restoring the original file timestamps afterward.
 // ok and failed are as for rewriteTags.
-func applyDebandOnlyFile(filePath string, deband bool, tagger MKVTagger, timer FileTimer) (failed []string, ok bool) {
+func applyDebandOnlyFile(ctx context.Context, filePath string, deband bool, tagger MKVTagger, timer FileTimer) (failed []string, ok bool) {
 	if !tagger.Available() {
 		fmt.Println("  [!] mkvpropedit or mkvextract not found in PATH")
 		return nil, false
 	}
-	return rewriteTags(filePath, tagger, timer, func(xml string) (string, error) {
+	return rewriteTags(ctx, filePath, tagger, timer, func(xml string) (string, error) {
 		return updateDebandInXML(xml, deband)
 	})
 }
@@ -894,14 +901,14 @@ func applyDebandOnlyFile(filePath string, deband bool, tagger MKVTagger, timer F
 // and restores the file's modified time, which it also sets as the creation
 // time. ok is false when the tags weren't written; failed names the timestamps
 // ("mtime", "ctime") that couldn't be restored. Errors are printed.
-func rewriteTags(filePath string, tagger MKVTagger, timer FileTimer, update func(string) (string, error)) (failed []string, ok bool) {
+func rewriteTags(ctx context.Context, filePath string, tagger MKVTagger, timer FileTimer, update func(string) (string, error)) (failed []string, ok bool) {
 	origStat, err := os.Stat(filePath)
 	if err != nil {
 		fmt.Printf("  [!] Cannot read timestamps to restore, not tagging: %v\n", err)
 		return nil, false
 	}
 
-	currentXML, err := tagger.ExtractTags(filePath)
+	currentXML, err := tagger.ExtractTags(ctx, filePath)
 	if err != nil {
 		fmt.Printf("  [!] Failed to extract tags: %v\n", err)
 		return nil, false
@@ -939,7 +946,7 @@ func rewriteTags(filePath string, tagger MKVTagger, timer FileTimer, update func
 // runDebandOnly scans dir and updates only the DEBAND MKV tag for files that
 // have an explicit deband entry in manualData. All other tags and timestamps
 // are preserved. Files not in manualData are skipped entirely.
-func runDebandOnly(dir string, manualData map[string]MovieManualEntry, tagger MKVTagger, timer FileTimer) Stats {
+func runDebandOnly(ctx context.Context, dir string, manualData map[string]MovieManualEntry, tagger MKVTagger, timer FileTimer) Stats {
 	var stats Stats
 	// The callback never returns an error, so neither does WalkDir.
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -959,7 +966,7 @@ func runDebandOnly(dir string, manualData map[string]MovieManualEntry, tagger MK
 			return nil
 		}
 		deband := *entry.Deband
-		failed, ok := applyDebandOnlyFile(path, deband, tagger, timer)
+		failed, ok := applyDebandOnlyFile(ctx, path, deband, tagger, timer)
 		switch {
 		case !ok:
 			fmt.Printf("  [X] Deband update failed: %s\n", d.Name())
@@ -1015,7 +1022,7 @@ func parseTMDBID(s string) string {
 // promptTMDBID asks the user for a TMDB ID after an automatic search failed,
 // re-prompting until the entered ID resolves to real details. Returns ok=false
 // if the user leaves the prompt blank (or stdin is closed), meaning "skip".
-func (r *MovieRatingResolver) promptTMDBID(title, year string, tmdb TMDBMovieClient) (string, MovieDetails, bool) {
+func (r *MovieRatingResolver) promptTMDBID(ctx context.Context, title, year string, tmdb TMDBMovieClient) (string, MovieDetails, bool) {
 	if r == nil || r.prompter == nil {
 		return "", MovieDetails{}, false
 	}
@@ -1039,7 +1046,7 @@ func (r *MovieRatingResolver) promptTMDBID(title, year string, tmdb TMDBMovieCli
 			promptMsg = fmt.Sprintf("  %q is not a TMDB ID or movie URL. Enter one, or blank to skip: ", ans)
 			continue
 		}
-		details, err := tmdb.GetMovieDetails(id)
+		details, err := tmdb.GetMovieDetails(ctx, id)
 		if err != nil {
 			promptMsg = fmt.Sprintf("  TMDB ID %s: %v\n  Enter another ID, or blank to skip: ", id, err)
 			continue
