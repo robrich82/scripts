@@ -726,7 +726,9 @@ episode metadata and the audio-language preference (including the TMDB lookup
 of the show's original language), a failed show metadata refresh, and a failed
 library re-scan after extras were tagged.
 
-In a normal, `--ratings-only` or `--deband-only` run, Ctrl+C stops before the next file, and at a prompt without acting on the answer. A file whose rating isn't settled yet is left too. Except with `--deband-only`, it then updates Plex for the show in progress if the run finished any of its files, and it always prints the summary headed `INTERRUPTED` with the files `Not reached`, and exits 130 (1 if a cache couldn't be saved). A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge` or `mkvextract` in progress and abandons the web request; a file it stops before its tags are written isn't tagged and counts as not reached, and a Plex update it stops isn't retried by later runs. `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. A normal run with a cutoff puts the files it didn't reach on the retry list, so the next one tags them even once they are older than the cutoff, and the summary says they are queued. Files the scan hadn't listed yet aren't queued. Declining a new show at its TMDB prompt (`n` or `s`, or Enter when there are no results) takes the files an interrupt queued for it off the list and says how many; skipping it after a failed search keeps them. Answering `n` to `--prompt-each` for a show already matched keeps them, so later `--prompt-each` runs ask again until a run tags them. The other modes quit on Ctrl+C at once.
+In a normal, `--ratings-only` or `--deband-only` run, Ctrl+C stops before the next file, and at a prompt without acting on the answer. A file whose rating isn't settled yet is left too. Except with `--deband-only`, it then updates Plex for the show in progress if the run finished any of its files, and it always prints the summary headed `INTERRUPTED` with the files `Not reached`, and exits 130 (1 if a cache couldn't be saved). A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge` or `mkvextract` in progress and abandons the web request; a file it stops before its tags are written isn't tagged and counts as not reached, and a Plex update it stops isn't retried by later runs. `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. A normal run with a cutoff puts the files it didn't reach on the retry list, so the next one tags them even once they are older than the cutoff, and the summary says they are queued. Files the scan hadn't listed yet aren't queued. Declining a new show at its TMDB prompt (`n` or `s`, or Enter when there are no results) takes the files an interrupt queued for it off the list and says how many; skipping it after a failed search or with `--ratings-only` keeps them. Answering `n` to `--prompt-each` for a show already matched keeps them, so later `--prompt-each` runs ask again until a run tags them.
+
+`--missing`, `--title-check`, `--language-only`, `--set-rating` and `--clear-history` stop on Ctrl+C the same way and exit 130: before the next show, file or request, and at a prompt without acting on the answer. `--missing` counts the show in progress as `Not reached` too; `--title-check` still sets the title of a file it has just renamed; and `--language-only` finishes the show in progress. `--clean` and `--reset-rating` just quit.
 
 When a cache can't be saved, the run says what was lost, ends with `Cache saves failed: N` and exits 1. So do `--missing`, `--title-check` and `--language-only`.
 
@@ -779,9 +781,17 @@ is rewritten. `failed` lists the server entries whose delete failed or wasn't
 tried. After 3 failures in a row on the server or on plex.tv, the rest there
 aren't tried; a plex.tv 2xx reply that is empty, isn't just the JSON asked
 for, has no data, or for a removal isn't true, isn't a failure here, but one
-cut off is (the history read afterwards can still show the removal took). A
-run that leaves anything behind, finds more matching plex.tv items, or can't
-check plex.tv's deletes or rewrite the file, exits 1.
+cut off is (the history read afterwards can still show the removal took).
+Unless Ctrl+C stopped it, a run that leaves anything behind, finds more
+matching plex.tv items, or can't check plex.tv's deletes or rewrite the file,
+exits 1.
+
+Ctrl+C before you confirm deletes nothing. After that it lets the delete in
+progress finish and tries no more: `failed` and `failedPlexTV` list what was
+left, plex.tv's deletes stay unchecked if they weren't checked yet, and the run
+exits 130, or 1 if the file couldn't be rewritten. A second Ctrl+C also
+abandons the delete in progress, which may still go through; it's listed as not
+deleted, and the output names it.
 
 plex.tv keeps its own copy of the token owner's history: episodes, and the
 seasons and shows marked watched. It's listed and cleared with the server's

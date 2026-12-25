@@ -53,7 +53,7 @@ func TestWalks_UnreadableRootWarns(t *testing.T) {
 			tc.Run(t.Context())
 		},
 		"showFoldersWithMKV": func(t *testing.T) { //nolint:thelper // reports its own assertion line
-			if got := showFoldersWithMKV(root); len(got) != 0 {
+			if got := showFoldersWithMKV(t.Context(), root); len(got) != 0 {
 				t.Errorf("showFoldersWithMKV = %v, want none", got)
 			}
 		},

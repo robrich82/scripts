@@ -29,7 +29,6 @@ func main() {
 	flag.Var(&clearHistoryShows, "clear-history", `Delete a show's Plex watch history, and on plex.tv too when the account is the token owner's, given as "Title" or "Title (Year)"; repeat for more shows. Lists the entries and asks first, then exits.`)
 	historyAccount := flag.String("account", "", "With --clear-history, the Plex server account whose history to clear, by name. Defaults to the PLEX_TOKEN owner.")
 	flag.Parse()
-	ctx := context.Background()
 
 	if names := conflictingModes([]oneShotMode{
 		{"--clean", *cleanFlag},
@@ -55,16 +54,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if len(clearHistoryShows) > 0 {
-		// flag stops at the first stray argument, which would drop a later --account.
-		if flag.NArg() > 0 {
-			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: give each title its own --clear-history, quoted if it has spaces or a year, e.g. --clear-history \"Bluey (2018)\" --clear-history Fargo.\n", flag.Arg(0))
-			os.Exit(1)
-		}
-		runClearHistory(ctx, clearHistoryShows, *historyAccount)
-		return
-	}
-
 	if *cleanFlag {
 		runClean(*allIDsFlag)
 		return
@@ -80,13 +69,27 @@ func main() {
 		return
 	}
 
+	// The modes above ask nothing and use no network, so Ctrl+C just ends them.
+	ctx := interruptContext()
+
+	if len(clearHistoryShows) > 0 {
+		// flag stops at the first stray argument, which would drop a later --account.
+		if flag.NArg() > 0 {
+			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: give each title its own --clear-history, quoted if it has spaces or a year, e.g. --clear-history \"Bluey (2018)\" --clear-history Fargo.\n", flag.Arg(0))
+			os.Exit(1)
+		}
+		runClearHistory(ctx, clearHistoryShows, *historyAccount)
+		return
+	}
+
 	if *setRating != "" {
 		mediaDir, err := os.Getwd()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error getting working directory: %v\n", err)
 			os.Exit(1)
 		}
-		runSetRating(*setRating, mediaDir, newPrompter(ctx, os.Stdin, os.Stdout))
+		runSetRating(ctx, *setRating, mediaDir, newPrompter(ctx, os.Stdin, os.Stdout))
+		exitIfUnfinished(ctx, 0)
 		return
 	}
 
@@ -127,12 +130,10 @@ func main() {
 		}
 		cfg := Config{MediaDir: mediaDir}
 		processor := NewProcessor(cfg, nil, debandManualData, nil, mkv, nil, timer, debandRetryList, nil, nil, nil, debandTitleCache)
-		ctx = interruptContext()
 		fmt.Printf("Updating DEBAND tags in %s...\n", mediaDir)
 		stats := processor.RunDebandOnly(ctx)
 		fmt.Printf("\n%s Updated: %d  Failed: %d%s\n", outcome(ctx), stats.Success, stats.Failed, notReached(ctx, stats))
-		exitIfSavesLost(stats.LostSaves)
-		exitIfInterrupted(ctx)
+		exitIfUnfinished(ctx, stats.LostSaves)
 		return
 	}
 
@@ -189,7 +190,10 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
-		exitIfSavesLost(checker.LostSaves)
+		if ctx.Err() != nil {
+			fmt.Printf("\n%s%s\n", outcome(ctx), notReached(ctx, Stats{NotReached: checker.NotReached}))
+		}
+		exitIfUnfinished(ctx, checker.LostSaves)
 		return
 	}
 
@@ -214,8 +218,9 @@ func main() {
 		processor := NewProcessor(cfg, cache, langManualData, tmdb, nil, nil, nil, nil, ratingCache, nil, plexClient, nil)
 		fmt.Println("Setting the Plex audio language for every cached show...")
 		stats := processor.RunLanguageOnly(ctx)
-		fmt.Printf("\nDone. Updated: %d  Skipped: %d  Errors: %d\n", stats.Updated, stats.Skipped, stats.Errors)
-		exitIfSavesLost(stats.LostSaves)
+		fmt.Printf("\n%s Updated: %d  Skipped: %d  Errors: %d%s\n",
+			outcome(ctx), stats.Updated, stats.Skipped, stats.Errors, notReached(ctx, Stats{NotReached: stats.NotReached}))
+		exitIfUnfinished(ctx, stats.LostSaves)
 		return
 	}
 
@@ -234,7 +239,10 @@ func main() {
 		checker := NewTitleChecker(cfg, cache, titleManualData, tmdb, newPrompter(ctx, os.Stdin, os.Stdout), mkv, titleCache, timer, retryList)
 		fmt.Printf("Checking episode titles in %s...\n", mediaDir)
 		checker.Run(ctx)
-		exitIfSavesLost(checker.LostSaves)
+		if ctx.Err() != nil {
+			fmt.Printf("\n%s%s\n", outcome(ctx), notReached(ctx, Stats{NotReached: checker.NotReached}))
+		}
+		exitIfUnfinished(ctx, checker.LostSaves)
 		return
 	}
 
@@ -274,8 +282,7 @@ func main() {
 		plexClient = newMultiPlexClient(newHTTPPlexClient(plexURL, plexToken), altPlexClients(plexURL)...)
 	}
 
-	ctx = interruptContext()
-	if plexClient != nil {
+	if plexClient != nil && ctx.Err() == nil {
 		if err := plexClient.RefreshLibraries(ctx); killed(ctx, err) {
 			fmt.Println("[STOP] Plex: libraries not refreshed.")
 		} else if err != nil {
@@ -292,8 +299,7 @@ func main() {
 
 	fmt.Printf("\n%s Success: %d  Failed: %d  Skipped (old): %d  Plex errors: %d%s\n",
 		outcome(ctx), stats.Success, stats.Failed, stats.SkippedOld, stats.PlexErrors, notReached(ctx, stats))
-	exitIfSavesLost(stats.LostSaves)
-	exitIfInterrupted(ctx)
+	exitIfUnfinished(ctx, stats.LostSaves)
 }
 
 // outcome heads a run's summary.
@@ -304,9 +310,9 @@ func outcome(ctx context.Context) string {
 	return "Done."
 }
 
-// notReached ends an interrupted run's summary with the files it left, and
-// whether they are on the retry list: after a mistaken --cutoff-date, all of
-// those are tagged by the next run.
+// notReached ends an interrupted run's summary with the files or shows it left,
+// and whether they are on the retry list: after a mistaken --cutoff-date, all
+// of those are tagged by the next run.
 func notReached(ctx context.Context, stats Stats) string {
 	if ctx.Err() == nil {
 		return ""
@@ -318,9 +324,10 @@ func notReached(ctx context.Context, stats Stats) string {
 	return line
 }
 
-// exitIfInterrupted exits with 130, as a shell reports a Ctrl+C, once ctx is
-// cancelled.
-func exitIfInterrupted(ctx context.Context) {
+// exitIfUnfinished exits 1 when cache saves were lost, or else 130, as a shell
+// reports a Ctrl+C, once ctx is cancelled.
+func exitIfUnfinished(ctx context.Context, lostSaves int) {
+	exitIfSavesLost(lostSaves)
 	if ctx.Err() != nil {
 		os.Exit(130)
 	}

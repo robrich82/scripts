@@ -29,7 +29,7 @@ func TestShowFoldersWithMKV_SkipsLooseFilesAndNonMKV(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	got := showFoldersWithMKV(mediaDir)
+	got := showFoldersWithMKV(t.Context(), mediaDir)
 	want := []string{"Show A", "Show B"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -54,7 +54,7 @@ func TestPlanSetRating_ResolvesCachedShowsAndReportsUnknown(t *testing.T) {
 	ratingCache := emptyRatingCache(t)
 	ratingCache.SetShowRating("111", RatingPG)
 
-	plans, unknown := planSetRating(mediaDir, showCache, ratingCache)
+	plans, unknown := planSetRating(t.Context(), mediaDir, showCache, ratingCache)
 
 	if len(plans) != 2 {
 		t.Fatalf("got %d plans, want 2: %+v", len(plans), plans)
@@ -143,7 +143,7 @@ func TestRunSetRating_Confirm(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			runSetRating("R16", mediaDir, &scriptedPrompter{answers: []string{ans}})
+			runSetRating(t.Context(), "R16", mediaDir, &scriptedPrompter{answers: []string{ans}})
 
 			saved, err := LoadRatingCache(ratingPath)
 			if err != nil {

@@ -85,7 +85,10 @@ func bodyReader(resp *http.Response) (io.Reader, error) {
 	}
 	br := bufio.NewReader(resp.Body)
 	peek, err := br.Peek(2)
-	if err == nil && len(peek) == 2 && peek[0] == 0x1f && peek[1] == 0x8b {
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err // br reports it only once, so the caller's read wouldn't
+	}
+	if len(peek) == 2 && peek[0] == 0x1f && peek[1] == 0x8b {
 		return gzip.NewReader(br)
 	}
 	return br, nil
