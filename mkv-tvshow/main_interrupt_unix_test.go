@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -172,8 +173,38 @@ func TestMain_CtrlCAtPrompt(t *testing.T) {
 	}
 }
 
+// A real Ctrl+C while a normal run loads its caches: Plex isn't asked to
+// refresh its libraries.
+func TestMain_CtrlCWhileLoading(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	defer srv.Close()
+	cfgHome := t.TempDir()
+	cache := filepath.Join(cfgHome, "mkv-tvshow", "rating_cache.json")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Reading a FIFO waits until it is written to and closed.
+	if err := syscall.Mkfifo(cache, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"TMDB_API_KEY=x", "PLEX_URL=" + srv.URL, "PLEX_TOKEN=x", "PLEX_ALT_TOKEN=", "PLEX_ALT2_TOKEN="}
+	code, out := interruptMain(t, showLibrary(t, "A", "A - S01E01.mkv"), cfgHome, env, nil, func(string) bool {
+		f, err := os.OpenFile(cache, os.O_WRONLY|syscall.O_NONBLOCK, 0) // fails until it's being read
+		if err != nil {
+			return false
+		}
+		time.AfterFunc(500*time.Millisecond, func() { _, _ = f.WriteString("{}"); _ = f.Close() })
+		return true
+	})
+	if code != 130 || requests.Load() != 0 || !strings.Contains(out, "INTERRUPTED.") {
+		t.Errorf("exit code %d after %d Plex requests; want 130 after none:\n%s", code, requests.Load(), out)
+	}
+}
+
 // A real Ctrl+C in each one-shot mode that prompts or uses the network ends it
-// with what it left and exit code 130, and changes nothing it asked about.
+// with what it left and exit code 130, or 1 when a cache save was lost, and
+// changes nothing it asked about.
 func TestMain_ModesCtrlC(t *testing.T) {
 	// asked signals the first request, whose answer waits for the Ctrl+C.
 	asked := func(status int, body string) (url string, ready func(string) bool) {
@@ -200,6 +231,7 @@ func TestMain_ModesCtrlC(t *testing.T) {
 	}
 	plexURL, plexAsked := asked(http.StatusOK, `{"MediaContainer": {"Account": [{"id": 1, "name": "Owner"}]}}`)
 	langURL, langAsked := asked(http.StatusOK, "{}")
+	lostURL, lostAsked := asked(http.StatusOK, "{}")
 	// TMDB's address is fixed, so its requests go to a proxy that refuses them.
 	proxyURL, tmdbAsked := asked(http.StatusBadGateway, "")
 
@@ -209,12 +241,15 @@ func TestMain_ModesCtrlC(t *testing.T) {
 		env   []string
 		ready func(string) bool
 		want  string
+		lost  string // a cache that can't be saved from the Ctrl+C on
 	}{
-		{"set-rating", []string{"--set-rating", "R16"}, nil, prompted("[y/N]: "), "INTERRUPTED. No rating was set."},
-		{"title-check", []string{"--title-check"}, nil, prompted("Rename? [y/n]: "), "INTERRUPTED.  Not reached: 1\n"},
-		{"missing", []string{"--missing"}, []string{"HTTPS_PROXY=" + proxyURL}, tmdbAsked, "INTERRUPTED.  Not reached: 1\n"},
-		{"language-only", []string{"--language-only"}, []string{"PLEX_URL=" + langURL}, langAsked, "INTERRUPTED. Updated: 1  Skipped: 0  Errors: 0  Not reached: 1\n"},
-		{"clear-history", []string{"--clear-history", "A"}, []string{"PLEX_URL=" + plexURL}, plexAsked, "INTERRUPTED. Nothing was deleted."},
+		{"set-rating", []string{"--set-rating", "R16"}, nil, prompted("[y/N]: "), "INTERRUPTED. No rating was set.", ""},
+		{"title-check", []string{"--title-check"}, nil, prompted("Rename? [y/n]: "), "INTERRUPTED.  Not reached: 1\n", ""},
+		{"title-check save lost", []string{"--title-check"}, nil, prompted("Rename? [y/n]: "), "INTERRUPTED.  Not reached: 1\n", "title_cache.json"},
+		{"missing", []string{"--missing"}, []string{"HTTPS_PROXY=" + proxyURL}, tmdbAsked, "INTERRUPTED.  Not reached: 1\n", ""},
+		{"language-only", []string{"--language-only"}, []string{"PLEX_URL=" + langURL}, langAsked, "INTERRUPTED. Updated: 1  Skipped: 0  Errors: 0  Not reached: 1\n", ""},
+		{"language-only save lost", []string{"--language-only"}, []string{"PLEX_URL=" + lostURL}, lostAsked, "INTERRUPTED. Updated: 1  Skipped: 0  Errors: 0  Not reached: 1\n", "rating_cache.json"},
+		{"clear-history", []string{"--clear-history", "A"}, []string{"PLEX_URL=" + plexURL}, plexAsked, "INTERRUPTED. Nothing was deleted.", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := showLibrary(t, "A", "A - S01E01 - Old.mkv")
@@ -229,10 +264,31 @@ func TestMain_ModesCtrlC(t *testing.T) {
 			writeTestFile(t, filepath.Join(cfg, "manual_data.json"),
 				`{"A": {"language": "ja", "title_overrides": {"S01E01": "New"}}, "B": {"language": "ja"}}`, 0o644)
 			writeTestFile(t, filepath.Join(cfg, "rating_cache.json"), `{"plex_keys": {"1": "10", "2": "20"}}`, 0o644)
+			if tc.lost == "title_cache.json" { // S01E00 gets its title set, so there is one to save
+				writeTestFile(t, filepath.Join(dir, "A", "A - S01E00 - New.mkv"), "", 0o644)
+				writeTestFile(t, filepath.Join(cfg, "manual_data.json"), `{"A": {"title_overrides": {"S01E00": "New", "S01E01": "New"}}}`, 0o644)
+				bin := t.TempDir()
+				writeTestFile(t, filepath.Join(bin, "mkvpropedit"), "#!/bin/sh\nexit 0\n", 0o755)
+				tc.env = append(tc.env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+			ready, wantCode := tc.ready, 130
+			if tc.lost != "" {
+				wantCode = 1
+				ready = func(out string) bool {
+					if !tc.ready(out) {
+						return false
+					}
+					path := filepath.Join(cfg, tc.lost) // loaded by now, and a save can't replace a directory
+					if err := errors.Join(os.RemoveAll(path), os.Mkdir(path, 0o755)); err != nil {
+						t.Fatal(err)
+					}
+					return true
+				}
+			}
 			env := append([]string{"TMDB_API_KEY=x", "PLEX_URL=", "PLEX_TOKEN=x", "PLEX_ALT_TOKEN=", "PLEX_ALT2_TOKEN="}, tc.env...)
-			code, out := interruptMain(t, dir, cfgHome, env, tc.args, tc.ready)
-			if code != 130 || !strings.Contains(out, tc.want) {
-				t.Errorf("exit code %d; want 130 and %q:\n%s", code, tc.want, out)
+			code, out := interruptMain(t, dir, cfgHome, env, tc.args, ready)
+			if code != wantCode || !strings.Contains(out, tc.want) {
+				t.Errorf("exit code %d; want %d and %q:\n%s", code, wantCode, tc.want, out)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "A", "A - S01E01 - Old.mkv")); err != nil {
 				t.Error(err)

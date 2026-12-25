@@ -22,11 +22,15 @@ type setRatingPlan struct {
 
 // showFoldersWithMKV returns the top-level show folder names under mediaDir
 // that contain at least one .mkv file, using the same layout convention as
-// Run (files directly under mediaDir have no show folder and are ignored).
-func showFoldersWithMKV(mediaDir string) []string {
+// Run (files directly under mediaDir have no show folder and are ignored). It
+// stops early once ctx is cancelled.
+func showFoldersWithMKV(ctx context.Context, mediaDir string) []string {
 	seen := make(map[string]bool)
 	// The callback never returns an error, so neither does WalkDir.
 	_ = filepath.WalkDir(mediaDir, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return filepath.SkipAll
+		}
 		if err != nil {
 			fmt.Printf("[!] Skipping unreadable %s: %v\n", path, err)
 			return nil
@@ -60,8 +64,8 @@ func showFoldersWithMKV(mediaDir string) []string {
 // planSetRating resolves every show folder under mediaDir against showCache.
 // It returns the shows that can be updated and the folder names that have no
 // cached TMDB ID (never processed, so there is nothing to key a rating on).
-func planSetRating(mediaDir string, showCache *ShowCache, ratingCache *RatingCache) (plans []setRatingPlan, unknown []string) {
-	for _, folder := range showFoldersWithMKV(mediaDir) {
+func planSetRating(ctx context.Context, mediaDir string, showCache *ShowCache, ratingCache *RatingCache) (plans []setRatingPlan, unknown []string) {
+	for _, folder := range showFoldersWithMKV(ctx, mediaDir) {
 		// Current entries are keyed by absolute path; legacy ones by base name.
 		id, ok := showCache.Get(filepath.Join(mediaDir, folder))
 		if !ok {
@@ -117,7 +121,11 @@ func runSetRating(ctx context.Context, ratingStr, mediaDir string, prompter Prom
 		exitOnCacheLoadError(filepath.Join(cfgDir, "rating_cache.json"), err)
 	}
 
-	plans, unknown := planSetRating(mediaDir, showCache, ratingCache)
+	plans, unknown := planSetRating(ctx, mediaDir, showCache, ratingCache)
+	if ctx.Err() != nil {
+		fmt.Printf("\n%s No rating was set.\n", outcome(ctx))
+		return
+	}
 	if len(plans) == 0 {
 		fmt.Fprintf(os.Stderr, "No cached shows found under %s\n", mediaDir)
 		if len(unknown) > 0 {
@@ -154,7 +162,7 @@ func runSetRating(ctx context.Context, ratingStr, mediaDir string, prompter Prom
 		os.Exit(1)
 	}
 
-	fmt.Printf("Done. %d show(s) set to %s, %d episode override(s) cleared, %d file(s) reset.\n",
-		len(plans), rating, episodesCleared, filesReset)
+	fmt.Printf("%s %d show(s) set to %s, %d episode override(s) cleared, %d file(s) reset.\n",
+		outcome(ctx), len(plans), rating, episodesCleared, filesReset)
 	fmt.Println("Run 'mkv-tvshow --ratings-only --all' to write the tags and push to Plex.")
 }

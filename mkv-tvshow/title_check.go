@@ -177,18 +177,20 @@ func (tc *TitleChecker) Run(ctx context.Context) {
 				case err == nil:
 					seasonCache[cKey] = sr
 				case killed(ctx, err):
-				case !errors.Is(err, errTMDBNotFound):
-					fmt.Printf("  [!] TMDB season lookup failed, not checking %s: %v\n", file, err)
+					tc.leave(showFolder, path)
+					continue
+				default:
+					if !errors.Is(err, errTMDBNotFound) {
+						fmt.Printf("  [!] TMDB season lookup failed, not checking %s: %v\n", file, err)
+					}
+					continue
 				}
 			}
 			if ctx.Err() != nil {
 				tc.leave(showFolder, path)
 				continue
 			}
-			sr, ok := seasonCache[cKey]
-			if !ok {
-				continue
-			}
+			sr := seasonCache[cKey]
 
 			// All local episode numbers this file covers.
 			localEpNums := tc.episodeNumbers(stem, eNum)

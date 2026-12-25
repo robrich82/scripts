@@ -89,7 +89,7 @@ func main() {
 			os.Exit(1)
 		}
 		runSetRating(ctx, *setRating, mediaDir, newPrompter(ctx, os.Stdin, os.Stdout))
-		exitIfInterrupted(ctx)
+		exitIfUnfinished(ctx, 0)
 		return
 	}
 
@@ -133,8 +133,7 @@ func main() {
 		fmt.Printf("Updating DEBAND tags in %s...\n", mediaDir)
 		stats := processor.RunDebandOnly(ctx)
 		fmt.Printf("\n%s Updated: %d  Failed: %d%s\n", outcome(ctx), stats.Success, stats.Failed, notReached(ctx, stats))
-		exitIfSavesLost(stats.LostSaves)
-		exitIfInterrupted(ctx)
+		exitIfUnfinished(ctx, stats.LostSaves)
 		return
 	}
 
@@ -194,8 +193,7 @@ func main() {
 		if ctx.Err() != nil {
 			fmt.Printf("\n%s%s\n", outcome(ctx), notReached(ctx, Stats{NotReached: checker.NotReached}))
 		}
-		exitIfSavesLost(checker.LostSaves)
-		exitIfInterrupted(ctx)
+		exitIfUnfinished(ctx, checker.LostSaves)
 		return
 	}
 
@@ -222,8 +220,7 @@ func main() {
 		stats := processor.RunLanguageOnly(ctx)
 		fmt.Printf("\n%s Updated: %d  Skipped: %d  Errors: %d%s\n",
 			outcome(ctx), stats.Updated, stats.Skipped, stats.Errors, notReached(ctx, Stats{NotReached: stats.NotReached}))
-		exitIfSavesLost(stats.LostSaves)
-		exitIfInterrupted(ctx)
+		exitIfUnfinished(ctx, stats.LostSaves)
 		return
 	}
 
@@ -245,8 +242,7 @@ func main() {
 		if ctx.Err() != nil {
 			fmt.Printf("\n%s%s\n", outcome(ctx), notReached(ctx, Stats{NotReached: checker.NotReached}))
 		}
-		exitIfSavesLost(checker.LostSaves)
-		exitIfInterrupted(ctx)
+		exitIfUnfinished(ctx, checker.LostSaves)
 		return
 	}
 
@@ -286,7 +282,7 @@ func main() {
 		plexClient = newMultiPlexClient(newHTTPPlexClient(plexURL, plexToken), altPlexClients(plexURL)...)
 	}
 
-	if plexClient != nil {
+	if plexClient != nil && ctx.Err() == nil {
 		if err := plexClient.RefreshLibraries(ctx); killed(ctx, err) {
 			fmt.Println("[STOP] Plex: libraries not refreshed.")
 		} else if err != nil {
@@ -303,8 +299,7 @@ func main() {
 
 	fmt.Printf("\n%s Success: %d  Failed: %d  Skipped (old): %d  Plex errors: %d%s\n",
 		outcome(ctx), stats.Success, stats.Failed, stats.SkippedOld, stats.PlexErrors, notReached(ctx, stats))
-	exitIfSavesLost(stats.LostSaves)
-	exitIfInterrupted(ctx)
+	exitIfUnfinished(ctx, stats.LostSaves)
 }
 
 // outcome heads a run's summary.
@@ -315,9 +310,9 @@ func outcome(ctx context.Context) string {
 	return "Done."
 }
 
-// notReached ends an interrupted run's summary with the files or shows it left, and
-// whether they are on the retry list: after a mistaken --cutoff-date, all of
-// those are tagged by the next run.
+// notReached ends an interrupted run's summary with the files or shows it left,
+// and whether they are on the retry list: after a mistaken --cutoff-date, all
+// of those are tagged by the next run.
 func notReached(ctx context.Context, stats Stats) string {
 	if ctx.Err() == nil {
 		return ""
@@ -329,9 +324,10 @@ func notReached(ctx context.Context, stats Stats) string {
 	return line
 }
 
-// exitIfInterrupted exits with 130, as a shell reports a Ctrl+C, once ctx is
-// cancelled.
-func exitIfInterrupted(ctx context.Context) {
+// exitIfUnfinished exits 1 when cache saves were lost, or else 130, as a shell
+// reports a Ctrl+C, once ctx is cancelled.
+func exitIfUnfinished(ctx context.Context, lostSaves int) {
+	exitIfSavesLost(lostSaves)
 	if ctx.Err() != nil {
 		os.Exit(130)
 	}

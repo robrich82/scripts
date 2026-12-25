@@ -138,8 +138,8 @@ type historyRecord struct {
 	// FailedPlexTV lists the plex.tv ids not deleted: those the last read
 	// after the deletes still lists, those whose removal failed with an error
 	// or wasn't tried, and those it didn't reply true for that the last read
-	// can't show went. When PlexTVUnchecked is set, it's by the replies alone: every
-	// id not replied true for.
+	// can't show went. When PlexTVUnchecked is set, it's by the replies alone:
+	// every id not replied true for.
 	Failed       []string `json:"failed,omitempty"`
 	FailedPlexTV []string `json:"failedPlexTV,omitempty"`
 }
@@ -216,9 +216,10 @@ func planClear(ctx context.Context, targets []historyTarget, account string, d c
 // clearHistory deletes an account's server watch history for the target
 // shows, and the PLEX_TOKEN owner's plex.tv history when that account is
 // theirs, after listing the matches and asking. account is a server account
-// name; "" means the PLEX_TOKEN owner. An interrupt before the first delete
-// returns errInterrupted, with nothing deleted. After it, no further delete is
-// started, and the record and the summary say what was left.
+// name; "" means the PLEX_TOKEN owner. An interrupt up to the confirmation
+// deletes nothing and returns errInterrupted, unless a read had already failed.
+// After that no further delete is started, and the record and the summary say
+// what was left.
 func clearHistory(ctx context.Context, args []string, account string, d clearHistoryDeps) error {
 	targets, err := parseHistoryTargets(args)
 	if err != nil {
@@ -798,10 +799,22 @@ func runClearHistory(ctx context.Context, args []string, account string) {
 	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 	}
-	if _, stale := errors.AsType[staleRecordError](err); !stale {
-		exitIfInterrupted(ctx)
+	if code := clearHistoryExitCode(ctx, err); code != 0 {
+		os.Exit(code)
 	}
-	if err != nil {
-		os.Exit(1)
+}
+
+// clearHistoryExitCode is 1 when the record couldn't be updated, else 130 after
+// a Ctrl+C, else 1 on any other error.
+func clearHistoryExitCode(ctx context.Context, err error) int {
+	_, stale := errors.AsType[staleRecordError](err)
+	switch {
+	case stale:
+		return 1
+	case ctx.Err() != nil:
+		return 130
+	case err != nil:
+		return 1
 	}
+	return 0
 }

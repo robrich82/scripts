@@ -781,9 +781,10 @@ is rewritten. `failed` lists the server entries whose delete failed or wasn't
 tried. After 3 failures in a row on the server or on plex.tv, the rest there
 aren't tried; a plex.tv 2xx reply that is empty, isn't just the JSON asked
 for, has no data, or for a removal isn't true, isn't a failure here, but one
-cut off is (the history read afterwards can still show the removal took). A
-run that leaves anything behind, finds more matching plex.tv items, or can't
-check plex.tv's deletes or rewrite the file, exits 1.
+cut off is (the history read afterwards can still show the removal took).
+Unless Ctrl+C stopped it, a run that leaves anything behind, finds more
+matching plex.tv items, or can't check plex.tv's deletes or rewrite the file,
+exits 1.
 
 Ctrl+C before you confirm deletes nothing. After that it lets the delete in
 progress finish and tries no more: `failed` and `failedPlexTV` list what was

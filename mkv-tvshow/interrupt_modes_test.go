@@ -36,6 +36,7 @@ func intTitleCheck(t *testing.T, in *interrupter, prompt Prompter, manual map[st
 	mkv = &fakeMKVRunner{avail: true, titles: map[string]string{}}
 	tc = NewTitleChecker(Config{MediaDir: dir}, cacheWith(t, map[string]string{"A": "1", "B": "2"}), manual,
 		intTMDB{tmdb, in}, prompt, intMKV{mkv, in}, newNullTitleCache(t), noopTimer{}, emptyRetryList(t))
+	tc.retryList.Add(filepath.Join(dir, "A", "A - S01E01 - Old.mkv"))
 	return tc, mkv, dir, captureOutput(t, func() { tc.Run(in.ctx) })
 }
 
@@ -73,10 +74,34 @@ func TestTitleCheck_Interrupt(t *testing.T) {
 			if strings.Contains(out, "lookup failed") || strings.Contains(out, "Can't read") {
 				t.Errorf("the interrupt is reported as a failure:\n%s", out)
 			}
+			oldPath, newPath := filepath.Join(dir, "A", "A - S01E01 - Old.mkv"), filepath.Join(dir, "A", "A - S01E01 - New One.mkv")
+			if retry := onDiskRetry(t, checker.retryList); tc.renamed > 0 && (retry.Has(oldPath) || !retry.Has(newPath)) {
+				t.Error("the saved retry list doesn't follow the rename")
+			}
+			titles, err := LoadTitleCache(checker.titleCache.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, saved := titles.Get(newPath); saved != (tc.titled > 0) {
+				t.Errorf("full title saved = %v with %d titled", saved, tc.titled)
+			}
 			if got, want := strings.Contains(out, "[STOP] A - S01E01 - New One.mkv: interrupted; MKV title not set"), tc.at == "read title" && tc.kills; got != want {
 				t.Errorf("output says the title wasn't set = %v; want %v:\n%s", got, want, out)
 			}
 		})
+	}
+}
+
+// A lookup that fails by itself as the Ctrl+C lands is reported, and its file
+// isn't also counted as not reached.
+func TestTitleCheck_FailureDuringInterrupt(t *testing.T) {
+	in := newInterrupter(t, "season", false)
+	dir := showLibrary(t, "A", "A - S01E01 - Old.mkv", "A - S01E02 - Old.mkv")
+	checker := NewTitleChecker(Config{MediaDir: dir}, cacheWith(t, map[string]string{"A": "1"}), nil,
+		intTMDB{&fakeTMDB{seasonErr: errors.New("HTTP 500")}, in}, intPrompter{in, "y"}, nil, newNullTitleCache(t), noopTimer{}, nil)
+	out := captureOutput(t, func() { checker.Run(in.ctx) })
+	if checker.NotReached != 1 || strings.Count(out, "lookup failed, not checking A - S01E01") != 1 {
+		t.Errorf("%d not reached; want 1, and the failure reported:\n%s", checker.NotReached, out)
 	}
 }
 
@@ -242,6 +267,21 @@ func TestRunLanguageOnly_Interrupt(t *testing.T) {
 				t.Errorf("A's language recorded = %v with %d updated", ok, stats.Updated)
 			}
 		})
+	}
+}
+
+// A lost save is still counted after a Ctrl+C, so the run exits 1, not 130.
+func TestRunLanguageOnly_InterruptLostSave(t *testing.T) {
+	setBeforeFinalSave(t, func() {})
+	r := newInterruptRun(t, "language", false)
+	r.tmdb.showDetails = ShowDetails{OriginalLanguage: "ja"}
+	if err := os.Mkdir(r.rating.path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var stats LanguageOnlyStats
+	captureOutput(t, func() { stats = r.processor().RunLanguageOnly(r.in.ctx) })
+	if want := (LanguageOnlyStats{Updated: 1, NotReached: 1, LostSaves: 1}); stats != want {
+		t.Errorf("stats = %+v; want %+v", stats, want)
 	}
 }
 
@@ -471,6 +511,31 @@ func TestClearHistory_InterruptStaleRecord(t *testing.T) {
 	}
 }
 
+func TestClearHistoryExitCode(t *testing.T) {
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	left := errors.New("5 history entries were not deleted")
+	stale := errors.Join(left, staleRecordError{errors.New("record not updated")})
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want int
+	}{
+		{"done", t.Context(), nil, 0},
+		{"entries left", t.Context(), left, 1},
+		{"stale record", t.Context(), stale, 1},
+		{"interrupted", stopped, errInterrupted, 130},
+		{"interrupted, entries left", stopped, left, 130},
+		{"interrupted, all done", stopped, nil, 130},
+		{"interrupted, stale record", stopped, stale, 1},
+	} {
+		if got := clearHistoryExitCode(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%s: exit code %d; want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestSleepContext(t *testing.T) {
 	if err := sleepContext(t.Context(), time.Millisecond); err != nil {
 		t.Errorf("err = %v; want nil once the wait is over", err)
@@ -529,9 +594,22 @@ func TestRunSetRating_Interrupt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfgDir, "show_cache.json"), []byte(`{"Show A": "111"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	in := newInterrupter(t, "ask", false)
-	out := captureOutput(t, func() { runSetRating(in.ctx, "R16", mediaDir, intPrompter{in, "y"}) })
-	if _, err := os.Stat(ratingPath); !os.IsNotExist(err) || !strings.Contains(out, "INTERRUPTED. No rating was set.") {
-		t.Errorf("rating cache stat = %v; want none written:\n%s", err, out)
+	for _, at := range []string{"ask", "scan"} {
+		in := newInterrupter(t, at, false)
+		if at == "scan" {
+			in.stop()
+		}
+		out := captureOutput(t, func() { runSetRating(in.ctx, "R16", mediaDir, intPrompter{in, "y"}) })
+		if _, err := os.Stat(ratingPath); !os.IsNotExist(err) || !strings.Contains(out, "INTERRUPTED. No rating was set.") {
+			t.Errorf("%s: rating cache stat = %v; want none written:\n%s", at, err, out)
+		}
+		if asked := len(in.steps) > 0; asked != (at == "ask") || strings.Contains(out, "Setting NZ rating") != asked {
+			t.Errorf("%s: plan listed or asked about after the Ctrl+C:\n%s", at, out)
+		}
+	}
+	stopped := newInterrupter(t, "", false)
+	stopped.stop()
+	if got := showFoldersWithMKV(stopped.ctx, mediaDir); len(got) != 0 {
+		t.Errorf("the scan went on to %q after the Ctrl+C", got)
 	}
 }
