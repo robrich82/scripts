@@ -164,7 +164,7 @@ func TestApplyDebandOnlyFile_TaggerNotAvailable_ReturnsFalse(t *testing.T) {
 	tagger := &fakeMKVTagger{available: false}
 	timer := &fakeFileTimer{}
 	path := makeTempMKVNamed(t, "Movie.2020.mkv")
-	if _, ok := applyDebandOnlyFile(t.Context(), path, true, tagger, timer); ok {
+	if _, ok, _ := applyDebandOnlyFile(t.Context(), path, true, tagger, timer); ok {
 		t.Error("expected false when tagger not available")
 	}
 }
@@ -173,7 +173,7 @@ func TestApplyDebandOnlyFile_ExtractError_ReturnsFalse(t *testing.T) {
 	tagger := &fakeMKVTagger{available: true, extractErr: os.ErrNotExist}
 	timer := &fakeFileTimer{}
 	path := makeTempMKVNamed(t, "Movie.2020.mkv")
-	if _, ok := applyDebandOnlyFile(t.Context(), path, true, tagger, timer); ok {
+	if _, ok, _ := applyDebandOnlyFile(t.Context(), path, true, tagger, timer); ok {
 		t.Error("expected false when extract fails")
 	}
 }
@@ -189,7 +189,7 @@ func TestApplyDebandOnlyFile_Success_CallsApplyAndRestoresTimestamp(t *testing.T
 	tagger := &fakeMKVTagger{available: true, extractedXML: existingXML}
 	timer := &fakeFileTimer{}
 
-	if _, ok := applyDebandOnlyFile(t.Context(), path, true, tagger, timer); !ok {
+	if _, ok, _ := applyDebandOnlyFile(t.Context(), path, true, tagger, timer); !ok {
 		t.Fatal("expected true on success")
 	}
 	if len(tagger.appliedPaths) != 1 || tagger.appliedPaths[0] != path {
@@ -208,7 +208,7 @@ func TestApplyDebandOnlyFile_StatError_DoesNotTag(t *testing.T) {
 	tagger := &fakeMKVTagger{available: true, extractedXML: `<Tags><Tag><Targets></Targets></Tag></Tags>`}
 
 	var ok bool
-	out := captureStdout(t, func() { _, ok = applyDebandOnlyFile(t.Context(), path, true, tagger, &fakeFileTimer{}) })
+	out := captureStdout(t, func() { _, ok, _ = applyDebandOnlyFile(t.Context(), path, true, tagger, &fakeFileTimer{}) })
 	if ok {
 		t.Error("expected false when the file can't be stat'd")
 	}
@@ -223,7 +223,7 @@ func TestApplyDebandOnlyFile_StatError_DoesNotTag(t *testing.T) {
 // debandApplied reports whether applyDebandOnlyFile wrote the tags.
 func debandApplied(t *testing.T, path string, deband bool, tagger MKVTagger, timer FileTimer) bool {
 	t.Helper()
-	_, ok := applyDebandOnlyFile(t.Context(), path, deband, tagger, timer)
+	_, ok, _ := applyDebandOnlyFile(t.Context(), path, deband, tagger, timer)
 	return ok
 }
 
@@ -232,7 +232,7 @@ func TestApplyDebandOnlyFile_TimestampRestoreFails_NamesSteps(t *testing.T) {
 	tagger := &fakeMKVTagger{available: true, extractedXML: `<Tags><Tag><Targets></Targets></Tag></Tags>`}
 	timer := &fakeFileTimer{setTimesErr: os.ErrPermission, setCreationTimeErr: os.ErrPermission}
 
-	failed, ok := applyDebandOnlyFile(t.Context(), path, true, tagger, timer)
+	failed, ok, _ := applyDebandOnlyFile(t.Context(), path, true, tagger, timer)
 	if !ok {
 		t.Fatal("ok = false, want true: the tags were written")
 	}

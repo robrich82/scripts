@@ -137,7 +137,7 @@ func (c *httpPlexMovieClient) plexGet(ctx context.Context, path string) (*http.R
 // URL, so transport errors (which print the URL) can't leak it.
 func (c *httpPlexMovieClient) plexRequest(ctx context.Context, method, path string) (*http.Response, error) {
 	u := c.baseURL + path
-	req, err := http.NewRequestWithContext(ctx, method, u, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), method, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +514,7 @@ func streamLangMatches(languageTag, languageCode, want string) bool {
 func (c *httpPlexMovieClient) plexSetStream(ctx context.Context, partID int, param string, streamID int) error {
 	u := fmt.Sprintf("%s/library/parts/%d?%s=%d",
 		c.baseURL, partID, param, streamID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPut, u, nil)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -698,7 +698,8 @@ func (m *multiPlexMovieClient) SetMovieStreams(ctx context.Context, ratingKey st
 // as above a managed user's rating restriction) is recorded as
 // "hidden:<lang>", so it isn't retried until its language changes; when no
 // account has reached the movie in this call, the primary is asked first
-// whether Plex still has it. The flags report a change on any account.
+// whether Plex still has it. The flags report a change on any account. A kill
+// during an alt's turn ends it: err is then the kill's, with the record so far.
 func (m *multiPlexMovieClient) setStreamsPending(ctx context.Context, ratingKey string, langs AudioLangs, applied string) (audioSet, subtitleSet bool, record string, err error) {
 	m.altErrs = make([]error, len(m.alts))
 	done := parseLangSignature(applied)
@@ -738,6 +739,11 @@ func (m *multiPlexMovieClient) setStreamsPending(ctx context.Context, ratingKey 
 			m.altErrs[i] = errHiddenFromAccount
 			done[a.name] = hiddenTagPrefix + lang
 			continue
+		}
+		if killed(ctx, altErr) {
+			m.altErrs[i] = nil
+			delete(done, a.name)
+			return audioSet, subtitleSet, m.formatSignature(done), altErr
 		}
 		if altErr != nil {
 			delete(done, a.name)
@@ -822,7 +828,7 @@ func (c *httpPlexMovieClient) SetContentRating(ctx context.Context, ratingKey st
 	path := fmt.Sprintf("/library/metadata/%s?type=1&id=%s&contentRating.value=%s&contentRating.locked=1",
 		ratingKey, ratingKey, url.QueryEscape(plexRating))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(killContext(ctx), http.MethodPut, c.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("plex: build put request: %w", err)
 	}

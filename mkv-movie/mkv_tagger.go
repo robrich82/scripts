@@ -51,8 +51,10 @@ func (r *realMKVTagger) ExtractTags(ctx context.Context, filePath string) (strin
 	f.Close()
 	defer os.Remove(name)
 
-	out, err := exec.CommandContext(ctx, r.mkvextract, filePath, "tags", name).CombinedOutput()
-	if err != nil {
+	out, err := command(ctx, r.mkvextract, filePath, "tags", name).CombinedOutput()
+	// A killed mkvextract can exit 1 (Windows), so the kill is checked first:
+	// its tags may be cut short, and writing them back would drop the rest.
+	if err = commandErr(ctx, err); err != nil {
 		// Exit code 1 means warnings only.
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() > 1 {
@@ -83,7 +85,8 @@ func (r *realMKVTagger) ApplyTags(filePath, tagsPath string) error {
 	if r.mkvpropedit == "" {
 		return fmt.Errorf("mkvpropedit not found in PATH")
 	}
-	cmd := exec.CommandContext(context.Background(), r.mkvpropedit, filePath, "--tags", "all:"+tagsPath)
+	// Never killed, but isolated so the terminal's Ctrl+C doesn't reach it.
+	cmd := command(context.Background(), r.mkvpropedit, filePath, "--tags", "all:"+tagsPath)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {

@@ -178,7 +178,7 @@ func TestApplyDebandOnlyFile_EmptiedBlock_WritesEmptyTagsDoc(t *testing.T) {
 		available:    true,
 		extractedXML: `<Tags><Tag><Targets /><Simple><Name>DEBAND</Name><String>true</String></Simple></Tag></Tags>`,
 	}
-	if _, ok := applyDebandOnlyFile(t.Context(), makeTempMKVNamed(t, "Movie.2020.mkv"), false, tagger, &fakeFileTimer{}); !ok {
+	if _, ok, _ := applyDebandOnlyFile(t.Context(), makeTempMKVNamed(t, "Movie.2020.mkv"), false, tagger, &fakeFileTimer{}); !ok {
 		t.Fatal("applyDebandOnlyFile failed")
 	}
 	if tagger.writtenXML != emptyTagsDoc {
