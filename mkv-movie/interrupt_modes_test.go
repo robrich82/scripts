@@ -305,12 +305,13 @@ func TestClearHistory_InterruptDuringSettle(t *testing.T) {
 	r := newCloudRun(t, "y")
 	r.in = newInterrupter(t, "", false)
 	r.tv.ignoreRemove = true
+	r.tv.failRemove = map[string]bool{"c2": true}
 	r.onSleep = r.in.stop
 	_ = r.run(t, "", "Heat (1995)")
 	assertContains(t, r.out.String(), "Couldn't check the plex.tv deletes: interrupted",
-		"INTERRUPTED. Deleted 2 of 2 server and 4 of 4 plex.tv history entries (plex.tv's by its replies, not checked).")
-	if recs := r.records(t); len(recs) != 1 || len(recs[0].FailedPlexTV) != 0 || recs[0].PlexTVUnchecked != "interrupted" {
-		t.Errorf("records %+v; want the 4 removals unchecked", recs)
+		"INTERRUPTED. Deleted 2 of 2 server and 3 of 4 plex.tv history entries (plex.tv's by its replies, not checked).")
+	if recs := r.records(t); len(recs) != 1 || !slices.Equal(recs[0].FailedPlexTV, []string{"c2"}) || recs[0].PlexTVUnchecked != "interrupted" {
+		t.Errorf("records %+v; want c2 left and the rest unchecked", recs)
 	}
 }
 
@@ -330,19 +331,27 @@ func TestClearHistory_RateLimitAfterInterrupt(t *testing.T) {
 // As the kill lands, a refused delete is a plain failure, but one whose reply
 // was cut off may have gone through.
 func TestDeleteEach_FailureDuringKill(t *testing.T) {
-	for want, err := range map[string]error{
-		"  failed: a: unexpected status 500\n":                              errors.New("unexpected status 500"),
-		"  interrupted: a: it may still have been deleted: reply cut off\n": &unconfirmedError{msg: "reply cut off", cut: true},
-		"  unconfirmed: a: not true\n":                                      &unconfirmedError{msg: "not true"},
+	cut := &unconfirmedError{msg: "reply cut off", cut: true}
+	for _, tc := range []struct {
+		err  error
+		kill bool
+		want string
+	}{
+		{errors.New("unexpected status 500"), true, "  failed: a: unexpected status 500\n"},
+		{cut, true, "  interrupted: a: it may still have been deleted: reply cut off\n"},
+		{cut, false, "  failed: a: reply cut off\n"}, // not by a kill
+		{&unconfirmedError{msg: "not true"}, true, "  unconfirmed: a: not true\n"},
 	} {
 		in := newInterrupter(t, "", false)
 		var out strings.Builder
 		res := deleteEach(in.ctx, &out, "plex.tv", []string{"a", "b"}, strings.Clone, strings.Clone, func(string) error {
 			in.stop()
-			in.kill()
-			return err
+			if tc.kill {
+				in.kill()
+			}
+			return tc.err
 		})
-		if want += "Interrupted; 1 entries on plex.tv weren't tried.\n"; out.String() != want {
+		if want := tc.want + "Interrupted; 1 entries on plex.tv weren't tried.\n"; out.String() != want {
 			t.Errorf("output %q; want %q", out.String(), want)
 		}
 		if !slices.Equal(res.failed, []string{"a", "b"}) || res.untried["a"] || !res.untried["b"] {
