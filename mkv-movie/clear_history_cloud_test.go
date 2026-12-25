@@ -1073,7 +1073,7 @@ func TestDeleteEach_UnconfirmedBreaksRun(t *testing.T) {
 	errs := []error{boom, boom, odd, boom, boom, nil}
 	var tried []string
 	ids := []string{"a", "b", "c", "d", "e", "f"}
-	res := deleteEach(io.Discard, "plex.tv", ids, func(s string) string { return s }, func(s string) string { return s },
+	res := deleteEach(t.Context(), io.Discard, "plex.tv", ids, func(s string) string { return s }, func(s string) string { return s },
 		func(id string) error { tried = append(tried, id); return errs[len(tried)-1] })
 	if !slices.Equal(tried, ids) || len(res.untried) != 0 || !res.unconfirmed["c"] {
 		t.Errorf("tried %v, untried %v, unconfirmed %v; want all tried and c unconfirmed", tried, res.untried, res.unconfirmed)
@@ -1087,7 +1087,7 @@ func TestDeleteEach_CutOffCountsTowardStop(t *testing.T) {
 	errs := []error{boom, boom, cut, nil, nil}
 	var tried []string
 	ids := []string{"a", "b", "c", "d", "e"}
-	res := deleteEach(io.Discard, "plex.tv", ids, func(s string) string { return s }, func(s string) string { return s },
+	res := deleteEach(t.Context(), io.Discard, "plex.tv", ids, func(s string) string { return s }, func(s string) string { return s },
 		func(id string) error { tried = append(tried, id); return errs[len(tried)-1] })
 	if !slices.Equal(tried, ids[:3]) || !res.untried["d"] || !res.untried["e"] || !res.unconfirmed["c"] {
 		t.Errorf("tried %v, untried %v, unconfirmed %v; want a–c tried, c unconfirmed, d and e untried", tried, res.untried, res.unconfirmed)

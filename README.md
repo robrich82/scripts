@@ -422,7 +422,9 @@ Output:
 Done. Updated: 8  Skipped: 3  Skipped (old): 412  Errors: 0
 ```
 
-In a normal, `--ratings-only` or `--deband-only` run, Ctrl+C stops before the next file, and at a prompt without acting on the answer. A file still at its TMDB and rating lookups is left too. The run then prints its summary headed `INTERRUPTED`, with the files `Not reached`, and exits 130. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvextract` in progress and abandons the web request; a file it stops before its tags are written isn't tagged and counts as not reached. `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. Files left aren't queued: once they are older than the cutoff, run with `--all` or an older `--cutoff-date`. A rating or stream choice the second Ctrl+C kept from Plex is sent by `--ratings-only` or `--language-only` (with `--overwrite-streams` again if the run used it). The other modes just quit.
+In a normal, `--ratings-only` or `--deband-only` run, Ctrl+C stops before the next file, and at a prompt without acting on the answer. A file still at its TMDB and rating lookups is left too. The run then prints its summary headed `INTERRUPTED`, with the files `Not reached`, and exits 130. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvextract` in progress and abandons the web request; a file it stops before its tags are written isn't tagged and counts as not reached. `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. Files left aren't queued: once they are older than the cutoff, run with `--all` or an older `--cutoff-date`. A rating or stream choice the second Ctrl+C kept from Plex is sent by `--ratings-only` or `--language-only` (with `--overwrite-streams` again if the run used it).
+
+`--language-only`, `--set-rating` and `--clear-history` stop on Ctrl+C the same way and exit 130: before the next movie or request, and at a prompt without acting on the answer. `--language-only` finishes the movie in progress and counts the movies it left as `Not reached`. `--clean` and `--reset-rating` just quit.
 
 When the cache can't be saved, the run says what was lost and exits 1, interrupted or not. So does `--language-only`.
 
@@ -478,9 +480,16 @@ server entries whose delete failed or wasn't tried. After 3 failures in a row on
 the server or on plex.tv, the rest there aren't tried; a plex.tv 2xx reply that
 is empty, isn't just the JSON asked for, has no data, or for a removal isn't
 true, isn't a failure there and starts the count again, but one cut off is a
-failure (the history read afterwards can still show the removal took). A run
-that leaves anything behind, finds more matching plex.tv plays, or can't check
-plex.tv's deletes or rewrite the file, exits 1.
+failure (the history read afterwards can still show the removal took). Unless
+Ctrl+C stopped it, a run that leaves anything behind, finds more matching
+plex.tv plays, or can't check plex.tv's deletes or rewrite the file, exits 1.
+
+Ctrl+C before you confirm deletes nothing. After that it lets the delete in
+progress finish and tries no more: `failed` and `failedPlexTV` list what was
+left, plex.tv's deletes stay unchecked if they weren't checked yet, and the run
+exits 130, or 1 if the file couldn't be rewritten. A second Ctrl+C also
+abandons the delete in progress, which may still go through; it's listed as not
+deleted, and the output names it.
 
 plex.tv keeps its own copy of the token owner's history. It's listed and
 cleared with the server's when the account has the token owner's plex.tv
@@ -497,7 +506,8 @@ removed plays. Each read must still list every play that wasn't to be removed
 or wasn't tried; if the first can't be read, or doesn't, the deletes are
 unchecked: `plexTVUnchecked` says why, and `failedPlexTV` lists the plays
 plex.tv didn't reply true for. If the second can't be read, or doesn't, the
-first stands. Otherwise `failedPlexTV` lists the plays the last read still
+first stands, unless Ctrl+C stopped it: the deletes are then unchecked too.
+Otherwise `failedPlexTV` lists the plays the last read still
 lists, those whose removal failed with an error or wasn't tried, and those
 plex.tv didn't reply true for when the last read lists nothing after them (in
 the first read) to show it was read that far; a later run clears them. A play

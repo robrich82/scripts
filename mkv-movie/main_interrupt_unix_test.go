@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -225,5 +226,120 @@ func TestMain_LanguageOnlyLostSave(t *testing.T) {
 	})
 	if code != 1 || !strings.Contains(out, "Done. Updated: ") || !strings.Contains(out, "are lost") {
 		t.Errorf("exit code %d; want 1 with the loss reported:\n%s", code, out)
+	}
+}
+
+// slowCache makes cfgHome's rating cache one that takes half a second to load.
+// loading reports whether that has begun.
+func slowCache(t *testing.T, cfgHome string) (loading func(string) bool) {
+	t.Helper()
+	cache := filepath.Join(cfgHome, "mkv-movie", "movie_rating_cache.json")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Reading a FIFO waits until it is written to and closed.
+	if err := syscall.Mkfifo(cache, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return func(string) bool {
+		f, err := os.OpenFile(cache, os.O_WRONLY|syscall.O_NONBLOCK, 0) // fails until it's being read
+		if err != nil {
+			return false
+		}
+		time.AfterFunc(500*time.Millisecond, func() { _, _ = f.WriteString("{}"); _ = f.Close() })
+		return true
+	}
+}
+
+// A real Ctrl+C ends --clean and --reset-rating at once.
+func TestMain_CtrlCEndsOfflineModes(t *testing.T) {
+	for _, args := range [][]string{{"--clean"}, {"--reset-rating", "A"}} {
+		t.Run(args[0], func(t *testing.T) {
+			cfgHome := t.TempDir()
+			if code, out := signalMain(t, syscall.SIGINT, t.TempDir(), cfgHome, nil, args, slowCache(t, cfgHome)); code != -1 {
+				t.Errorf("exit code %d; want the signal to end it:\n%s", code, out)
+			}
+		})
+	}
+}
+
+// A real Ctrl+C ends --clear-history's prompt, and its wait for plex.tv's rate
+// limit, without deleting anything.
+func TestMain_ClearHistoryCtrlC(t *testing.T) {
+	for name, at := range map[string]string{"prompt": "[y/N]: ", "rate limit": "plex.tv rate limit: waiting"} {
+		t.Run(name, func(t *testing.T) {
+			pms := &fakePMS{t: t, accounts: []plexAccount{{ID: 1, Name: "QuienNZ"}}, history: heatPlays(1)}
+			tv := newFakePlexTV(t)
+			if name == "rate limit" {
+				tv.historyRateLimits = 1 // the wait is longer than signalMain's
+			}
+			env := []string{"PLEX_URL=" + pms.serve().URL, "PLEX_TOKEN=" + secretToken, "MKV_MOVIE_TEST_PLEXTV=" + tv.serve().URL}
+			code, out := signalMain(t, syscall.SIGINT, t.TempDir(), t.TempDir(), env, []string{"--clear-history", "Heat"},
+				func(out string) bool { return strings.Contains(out, at) })
+			if code != 130 || !strings.Contains(out, "INTERRUPTED. Nothing was deleted.") || len(pms.deleted) != 0 {
+				t.Errorf("exit code %d, deleted %v; want 130 after none:\n%s", code, pms.deleted, out)
+			}
+		})
+	}
+}
+
+// A real Ctrl+C while a normal run loads its cache: Plex isn't asked to
+// refresh its libraries.
+func TestMain_CtrlCWhileLoading(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	defer srv.Close()
+	dir, cfgHome := t.TempDir(), t.TempDir()
+	writeMovieFile(t, dir, "A (2001).mkv")
+	env := []string{"PLEX_URL=" + srv.URL, "PLEX_TOKEN=x"}
+	code, out := signalMain(t, syscall.SIGINT, dir, cfgHome, env, []string{"--all"}, slowCache(t, cfgHome))
+	if code != 130 || requests.Load() != 0 || !strings.Contains(out, "INTERRUPTED.") {
+		t.Errorf("exit code %d after %d Plex requests; want 130 after none:\n%s", code, requests.Load(), out)
+	}
+}
+
+// A real Ctrl+C in each one-shot mode that prompts or uses the network ends it
+// with what it left and exit code 130, or 1 when the cache's save was lost.
+func TestMain_ModesCtrlC(t *testing.T) {
+	plexURL, plexAsked := slowServer(t, `{"MediaContainer": {"Account": [{"id": 1, "name": "Owner"}]}}`)
+	langURL, langAsked := slowServer(t, "{}")
+	lostURL, lostAsked := slowServer(t, "{}")
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		url   string // Plex's and TMDB's
+		ready func(string) bool
+		want  string
+		lost  bool
+	}{
+		{"set-rating", []string{"--set-rating", "R16"}, "", func(out string) bool { return strings.Contains(out, "[y/N]: ") }, "INTERRUPTED. No rating was set.", false},
+		{"language-only", []string{"--language-only"}, langURL, langAsked, "INTERRUPTED. Updated: 0  Skipped: 1  Errors: 0  Not reached: 1\n", false},
+		{"language-only, save lost", []string{"--language-only"}, lostURL, lostAsked, "INTERRUPTED. Updated: 0  Skipped: 1  Errors: 0  Not reached: 1\n", true},
+		{"clear-history", []string{"--clear-history", "A"}, plexURL, plexAsked, "INTERRUPTED. Nothing was deleted.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, cfgHome := t.TempDir(), t.TempDir()
+			writeMovieFile(t, dir, "A (2001).mkv")
+			cfg := filepath.Join(cfgHome, "mkv-movie")
+			writeTestFile(t, filepath.Join(cfg, "movie_rating_cache.json"),
+				`{"movies": {}, "tmdb_ids": {"A:2001": "1", "B:2001": "2"}, "files": {"/x/A (2001).mkv": "1", "/x/B (2001).mkv": "2"}}`, 0o644)
+			writeTestFile(t, filepath.Join(cfg, "manual_data.json"), `{"A (2001)": {"language": "ja"}, "B (2001)": {"language": "ja"}}`, 0o644)
+			ready, wantCode := tc.ready, 130
+			if tc.lost {
+				wantCode = 1
+				ready = func(out string) bool {
+					if !tc.ready(out) {
+						return false
+					}
+					loseCache(t, cfgHome)
+					return true
+				}
+			}
+			env := []string{"PLEX_URL=" + tc.url, "PLEX_TOKEN=x", "MKV_MOVIE_TEST_TMDB=" + tc.url}
+			code, out := signalMain(t, syscall.SIGINT, dir, cfgHome, env, tc.args, ready)
+			if code != wantCode || !strings.Contains(out, tc.want) {
+				t.Errorf("exit code %d; want %d and %q:\n%s", code, wantCode, tc.want, out)
+			}
+		})
 	}
 }

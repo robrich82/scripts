@@ -11,9 +11,6 @@ import (
 )
 
 func main() {
-	// Only --deband-only, --ratings-only and the main pass handle Ctrl+C
-	// (interruptContext); it ends the other modes at once.
-	ctx := context.Background()
 	overwriteRatings := flag.Bool("overwrite-ratings", false, "Re-fetch all ratings, ignoring cached values.")
 	overwriteStreams := flag.Bool("overwrite-streams", false, "Re-select Plex audio/subtitle streams even if already applied for a movie.")
 	cutoffDateStr := flag.String("cutoff-date", "", "Only process files modified on or after this date (YYYY-MM-DD). Defaults to today.")
@@ -46,16 +43,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if len(clearHistoryMovies) > 0 {
-		// flag stops at the first stray argument, which would drop a later --account.
-		if flag.NArg() > 0 {
-			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: give each title its own --clear-history, quoted if it has spaces or a year, e.g. --clear-history \"Heat (1995)\" --clear-history Alien.\n", flag.Arg(0))
-			os.Exit(1)
-		}
-		runClearHistory(ctx, clearHistoryMovies, *historyAccount)
-		return
-	}
-
 	if *cleanFlag {
 		runClean()
 		return
@@ -66,13 +53,27 @@ func main() {
 		return
 	}
 
+	// The modes above ask nothing and use no network, so Ctrl+C just ends them.
+	ctx := interruptContext()
+
+	if len(clearHistoryMovies) > 0 {
+		// flag stops at the first stray argument, which would drop a later --account.
+		if flag.NArg() > 0 {
+			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q: give each title its own --clear-history, quoted if it has spaces or a year, e.g. --clear-history \"Heat (1995)\" --clear-history Alien.\n", flag.Arg(0))
+			os.Exit(1)
+		}
+		runClearHistory(ctx, clearHistoryMovies, *historyAccount)
+		return
+	}
+
 	if *setRating != "" {
 		dir, err := os.Getwd()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error getting working directory: %v\n", err)
 			os.Exit(1)
 		}
-		runSetRating(*setRating, dir, stdinPrompter)
+		runSetRating(ctx, *setRating, dir, newPrompter(ctx, os.Stdin, os.Stdout).Ask)
+		exitIfUnfinished(ctx, Stats{})
 		return
 	}
 
@@ -117,7 +118,6 @@ func main() {
 
 	// --deband-only mode: update the DEBAND tag for configured files only.
 	if *debandOnlyMode {
-		ctx = interruptContext()
 		tagger := newRealMKVTagger()
 		fmt.Printf("Updating DEBAND tags in %s...\n", dir)
 		stats := runDebandOnly(ctx, dir, manualData, tagger, timer)
@@ -154,12 +154,12 @@ func main() {
 		}
 		fmt.Println("Setting Plex streams for every cached movie...")
 		stats := walkLanguageOnly(ctx, tmdb, plex, cache, manualData, *overwriteStreams)
-		fmt.Printf("\nDone. Updated: %d  Skipped: %d  Errors: %d\n", stats.Updated, stats.Skipped, stats.Errors)
+		fmt.Printf("\n%s Updated: %d  Skipped: %d  Errors: %d%s\n",
+			outcome(ctx), stats.Updated, stats.Skipped, stats.Errors, notReached(ctx, stats))
 		exitIfUnfinished(ctx, stats)
 		return
 	}
 
-	ctx = interruptContext()
 	sources := []RatingSource{
 		tmdb,
 		newClassificationSource(),
@@ -224,7 +224,8 @@ func outcome(ctx context.Context) string {
 	return "Done."
 }
 
-// notReached ends an interrupted run's summary with the files it left.
+// notReached ends an interrupted run's summary with the files, or for
+// --language-only the movies, it left.
 func notReached(ctx context.Context, stats Stats) string {
 	if ctx.Err() == nil {
 		return ""

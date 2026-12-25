@@ -20,6 +20,7 @@ type fakePMS struct {
 	history  []historyEntry
 	failKeys map[string]bool // DELETEs of these keys get a 500
 	onDelete func()          // runs before each DELETE is answered
+	hold     bool            // DELETEs are left unanswered until the client gives up
 	// Misbehaviours a real server might have.
 	ignoreAccount bool // return every account's history
 	omitTotal     bool // leave out totalSize
@@ -66,6 +67,10 @@ func (f *fakePMS) serve() *httptest.Server {
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, historyKeyPrefix):
 			if f.onDelete != nil {
 				f.onDelete()
+			}
+			if f.hold {
+				<-r.Context().Done()
+				return
 			}
 			if f.failKeys[r.URL.Path] {
 				w.WriteHeader(http.StatusInternalServerError)

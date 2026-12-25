@@ -1107,19 +1107,6 @@ func runDebandOnly(ctx context.Context, dir string, manualData map[string]MovieM
 	return stats
 }
 
-// stdinScanner is shared by every prompt: a scanner per prompt would read ahead
-// and drop the answers to later prompts when stdin is piped.
-var stdinScanner = bufio.NewScanner(os.Stdin)
-
-// stdinPrompter reads a line from stdin after printing prompt.
-func stdinPrompter(prompt string) (string, error) {
-	fmt.Print(prompt)
-	if stdinScanner.Scan() {
-		return stdinScanner.Text(), nil
-	}
-	return "", stdinScanner.Err()
-}
-
 // confirmed reports whether ans is a yes to a y/N prompt: "y" or "yes", in
 // any case. It lower-cases rather than using EqualFold, which takes "ſ" for "s".
 func confirmed(ans string) bool {

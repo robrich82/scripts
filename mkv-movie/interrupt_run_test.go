@@ -336,23 +336,31 @@ func TestRun_Interrupted(t *testing.T) {
 // that Plex had already refused is still an error.
 func TestRun_KilledPlexWithoutTools(t *testing.T) {
 	for _, tc := range []struct {
-		at      string
-		rateErr error
-		want    Stats
+		at         string
+		rateErr    error
+		streamsSet bool // by an earlier run
+		want       Stats
 	}{
-		{"find", nil, Stats{NotReached: 3}},
-		{"rate", nil, Stats{NotReached: 3}},
-		{"streams", nil, Stats{NotReached: 3}},
-		{"streams", errors.New("boom"), Stats{Errors: 1, NotReached: 2}},
+		{"find", nil, false, Stats{NotReached: 3}},
+		{"rate", nil, false, Stats{NotReached: 3}},
+		{"rate", nil, true, Stats{NotReached: 3}},
+		{"streams", nil, false, Stats{NotReached: 3}},
+		{"streams", errors.New("boom"), false, Stats{Errors: 1, NotReached: 2}},
 	} {
-		t.Run(fmt.Sprintf("%s %v", tc.at, tc.rateErr), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s %v streams set=%v", tc.at, tc.rateErr, tc.streamsSet), func(t *testing.T) {
 			r := newInterruptRun(t, tc.at, true)
+			if tc.streamsSet {
+				r.cache.SetStreamsApplied("Alpha", "ja")
+			}
 			r.plex = intPlex{&fakePlexMovieClient{tmdbRatingKey: "10", setRatingErr: tc.rateErr}, r.in, ""}
 			r.out = captureStdout(t, func() {
 				r.stats = walkAndProcess(r.in.ctx, r.dir, r.tmdb, nil, &fakeFileTimer{}, r.resolver(), r.cache, nil, time.Time{})
 			})
 			if r.stats != tc.want {
 				t.Errorf("stats = %+v; want %+v\n%s", r.stats, tc.want, r.out)
+			}
+			if got := strings.Contains(r.out, "[STOP]    Alpha (2001).mkv (interrupted; Plex update not finished)"); got != (tc.rateErr == nil) {
+				t.Errorf("file reported as stopped = %v:\n%s", got, r.out)
 			}
 		})
 	}

@@ -68,19 +68,22 @@ func TestDownloadPoster(t *testing.T) {
 	}
 }
 
-// A poster cut off early is an error, though what came looks like an image.
+// A poster cut off early, within the sniffed bytes or after them, is an error,
+// though what came looks like an image.
 func TestDownloadPoster_CutOff(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "1000")
-		_, _ = w.Write([]byte("\xff\xd8\xff\xe0\x00\x10JFIF\x00"))
-	}))
-	defer srv.Close()
-	dir := setTempDir(t)
-	if path, err := downloadPoster(t.Context(), srv.URL); err == nil {
-		t.Errorf("saved %q; want an error", path)
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Errorf("temp files left behind: %v", entries)
+	for _, more := range []int{0, 600} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte("\xff\xd8\xff\xe0\x00\x10JFIF\x00" + strings.Repeat("x", more)))
+		}))
+		defer srv.Close()
+		dir := setTempDir(t)
+		if path, err := downloadPoster(t.Context(), srv.URL); err == nil {
+			t.Errorf("%d more bytes: saved %q; want an error", more, path)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("%d more bytes: temp files left behind: %v", more, entries)
+		}
 	}
 }
 

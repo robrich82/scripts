@@ -37,17 +37,24 @@ func plexTVAccount(ctx context.Context, owner OwnerLookup, acct plexAccount) (us
 
 // readCloudHistory reads every item of user uuid's plex.tv watch history, in
 // plex.tv's order, each once. retry runs each page's request, waiting out
-// rate limits.
+// rate limits. Once ctx is cancelled no further page is read: err is then
+// errInterrupted.
 func readCloudHistory(ctx context.Context, c CloudHistoryClient, uuid string, retry func(func() error) error) ([]cloudEntry, error) {
 	var entries []cloudEntry
 	seenCursor, seenID := make(map[string]bool), make(map[string]bool)
 	after := ""
 	for {
+		if ctx.Err() != nil {
+			return nil, errInterrupted
+		}
 		var page cloudPage
 		err := retry(func() (err error) {
 			page, err = c.CloudHistoryPage(ctx, uuid, after)
 			return err
 		})
+		if err != nil && killContext(ctx).Err() != nil {
+			return nil, errInterrupted
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -144,10 +151,15 @@ func checkCloudRemoved(ctx context.Context, d clearHistoryDeps, retry func(func(
 	}
 	if n := pending(listed); n > 0 {
 		fmt.Fprintf(d.out, "plex.tv still lists %d play(s) it was asked to remove; checking again in %s.\n", n, settleWait)
-		d.sleep(settleWait)
-		if again, againListed, err := read(); err != nil {
+		_ = d.sleep(ctx, settleWait) // read reports an interrupt
+		again, againListed, err := read()
+		switch {
+		case errors.Is(err, errInterrupted): // the first read came too soon to say what took
+			fmt.Fprintf(d.out, "Couldn't check the plex.tv deletes: %v\n", err)
+			return cloudCheck{failed: res.failed, unchecked: err.Error()}
+		case err != nil:
 			fmt.Fprintf(d.out, "The second read of plex.tv can't be used (%v), so the first read stands.\n", err)
-		} else {
+		default:
 			after, listed = again, againListed
 		}
 	}

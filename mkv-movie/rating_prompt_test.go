@@ -1,31 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
-
-// Piped answers reach successive prompts, rather than the first prompt's
-// read-ahead swallowing them.
-func TestStdinPrompter_SuccessivePromptsReadSuccessiveLines(t *testing.T) {
-	old := stdinScanner
-	stdinScanner = bufio.NewScanner(strings.NewReader("M\nPG\n"))
-	t.Cleanup(func() { stdinScanner = old })
-
-	var a, b string
-	captureStdout(t, func() {
-		a, _ = stdinPrompter("1? ")
-		b, _ = stdinPrompter("2? ")
-	})
-
-	if a != "M" || b != "PG" {
-		t.Errorf("answers %q, %q; want M, PG", a, b)
-	}
-}
 
 // recordingPrompter answers each prompt in turn and records the prompts.
 type recordingPrompter struct {

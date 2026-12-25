@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"slices"
+	"time"
 )
 
 // interruptContext returns a context the first Ctrl+C cancels, so the run
@@ -41,6 +43,25 @@ func notify(c chan<- os.Signal, sigs ...os.Signal) {
 	sigs = slices.DeleteFunc(slices.Clone(sigs), signal.Ignored)
 	if len(sigs) > 0 { // Notify with no signals relays them all
 		signal.Notify(c, sigs...)
+	}
+}
+
+// errInterrupted is a step that ended early, or wasn't started, because of an
+// interrupt.
+var errInterrupted = errors.New("interrupted")
+
+// sleepContext waits for d, or returns errInterrupted once ctx is cancelled.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return errInterrupted
+	case <-timer.C:
+		if ctx.Err() != nil { // both were ready, and select picks either
+			return errInterrupted
+		}
+		return nil
 	}
 }
 
