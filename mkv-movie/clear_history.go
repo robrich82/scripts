@@ -106,7 +106,9 @@ type clearHistoryDeps struct {
 	recordDir string // where the record of deleted entries is written
 	out       io.Writer
 	now       func() time.Time
-	sleep     func(time.Duration) // waits out plex.tv's rate limit, and for it to show removals
+	// sleep waits out plex.tv's rate limit, and for it to show removals; it
+	// returns errInterrupted once ctx is cancelled.
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 // historyRecord is the file written before any entry is deleted: neither
@@ -126,11 +128,14 @@ type historyRecord struct {
 	// first standing.
 	PlexTVUnchecked string `json:"plexTVUnchecked,omitempty"`
 	// Complete is false until the run finishes and the record is rewritten,
-	// so a record left false is from an interrupted run (some of Server and
-	// PlexTV may remain) or one whose final rewrite failed.
+	// so a record left false is from a run that was ended at once (some of
+	// Server and PlexTV may remain) or one whose final rewrite failed. After a
+	// Ctrl+C the record is still rewritten, with what wasn't tried in Failed
+	// and FailedPlexTV.
 	Complete bool `json:"complete"`
 	// Failed lists the historyKeys of the server entries not deleted: those
-	// whose delete failed, and those not tried after a run of failures.
+	// whose delete failed, and those not tried after a run of failures or a
+	// Ctrl+C.
 	// FailedPlexTV lists the plex.tv ids not deleted: those the last read
 	// after the deletes still lists, those whose removal failed with an error
 	// or wasn't tried, and those it didn't reply true for that the last read
@@ -170,10 +175,15 @@ type clearPlan struct {
 }
 
 // planClear reads both histories and matches the targets in them. It changes
-// nothing.
+// nothing. Once ctx is cancelled it starts no further request.
 func planClear(ctx context.Context, targets []historyTarget, account string, d clearHistoryDeps, retry func(func() error) error) (clearPlan, error) {
 	// resolveHistoryAccount and plexTVAccount both need the owner: ask once.
-	owner := ownerFunc(sync.OnceValues(func() (plexTVUser, error) { return d.owner.User(ctx) }))
+	owner := ownerFunc(sync.OnceValues(func() (plexTVUser, error) {
+		if ctx.Err() != nil {
+			return plexTVUser{}, errInterrupted
+		}
+		return d.owner.User(ctx)
+	}))
 	acct, err := resolveHistoryAccount(ctx, d.server, owner, account)
 	if err != nil {
 		return clearPlan{}, err
@@ -207,14 +217,21 @@ func planClear(ctx context.Context, targets []historyTarget, account string, d c
 // clearHistory deletes an account's server watch history for the target
 // movies, and the PLEX_TOKEN owner's plex.tv history when that account is
 // theirs, after listing the matches and asking. account is a server account
-// name; "" means the PLEX_TOKEN owner.
+// name; "" means the PLEX_TOKEN owner. An interrupt up to the confirmation
+// deletes nothing and returns errInterrupted, unless a read had already failed.
+// After that no further delete is started, and the record and the summary say
+// what was left.
 func clearHistory(ctx context.Context, args []string, account string, d clearHistoryDeps) error {
 	targets, err := parseHistoryTargets(args)
 	if err != nil {
 		return err
 	}
-	retry := func(f func() error) error { return waitOutRateLimit(d.out, d.sleep, f) }
+	sleep := func(wait time.Duration) error { return d.sleep(ctx, wait) }
+	retry := func(f func() error) error { return waitOutRateLimit(d.out, sleep, f) }
 	p, err := planClear(ctx, targets, account, d, retry)
+	if ctx.Err() != nil && (err == nil || errors.Is(err, errInterrupted) || killContext(ctx).Err() != nil) {
+		return errInterrupted
+	}
 	if err != nil {
 		return fmt.Errorf("%w; nothing was deleted", err)
 	}
@@ -235,6 +252,12 @@ func clearHistory(ctx context.Context, args []string, account string, d clearHis
 		what = fmt.Sprintf("%d server and %d plex.tv history entries", len(server.matched), len(cloud.matched))
 	}
 	ans, err := d.prompt(fmt.Sprintf("\nDelete these %s for %s (account %d)? This can't be undone. [y/N]: ", what, acct.Name, acct.ID))
+	if ctx.Err() != nil {
+		return errInterrupted
+	}
+	if errors.Is(err, io.EOF) {
+		err = errors.New("stdin is closed")
+	}
 	if err != nil {
 		return fmt.Errorf("reading the answer: %w; nothing was deleted", err)
 	}
@@ -259,13 +282,13 @@ func clearHistory(ctx context.Context, args []string, account string, d clearHis
 	}
 	fmt.Fprintf(d.out, "Recorded the entries in %s\n", recordPath)
 
-	record.Failed = deleteEach(d.out, "the server", server.matched, func(e historyEntry) string { return e.HistoryKey },
+	record.Failed = deleteEach(ctx, d.out, "the server", server.matched, func(e historyEntry) string { return e.HistoryKey },
 		describeHistoryEntry, func(key string) error { return d.server.DeleteHistory(ctx, key) }).failed
 	removeCloud := func(id string) error { return retry(func() error { return d.cloud.RemoveActivity(ctx, id) }) }
-	removed := deleteEach(d.out, "plex.tv", cloud.matched, func(e cloudEntry) string { return e.ID }, cloud.describe, removeCloud)
+	removed := deleteEach(ctx, d.out, "plex.tv", cloud.matched, func(e cloudEntry) string { return e.ID }, cloud.describe, removeCloud)
 	record.FailedPlexTV = removed.failed
 	added := 0
-	if len(cloud.matched) > 0 {
+	if len(cloud.matched) > len(removed.untried) {
 		check := checkCloudRemoved(ctx, d, retry, p, targets, removed)
 		record.FailedPlexTV, record.PlexTVUnchecked, added = check.failed, check.unchecked, check.added
 	}
@@ -274,13 +297,16 @@ func clearHistory(ctx context.Context, args []string, account string, d clearHis
 	if record.PlexTVUnchecked != "" {
 		done += " (plex.tv's by its replies, not checked)"
 	}
+	if ctx.Err() != nil {
+		fmt.Fprintf(d.out, "\n%s ", outcome(ctx))
+	}
 	fmt.Fprintf(d.out, "Deleted %s.\n", done)
 
 	var problems []error
 	updateErr := updateHistoryRecord(recordPath, record)
 	if updateErr != nil {
-		problems = append(problems, fmt.Errorf("%s were deleted, but %s couldn't be updated to say so: %v\nIts \"complete\" stays false",
-			done, recordPath, withoutPaths(updateErr)))
+		problems = append(problems, staleRecordError{fmt.Errorf("%s were deleted, but %s couldn't be updated to say so: %v\nIts \"complete\" stays false",
+			done, recordPath, withoutPaths(updateErr))})
 	}
 	if failed := len(record.Failed) + len(record.FailedPlexTV); failed > 0 {
 		where := fmt.Sprintf("%s lists them under %s", recordPath, failedFields(record))
@@ -299,6 +325,9 @@ func clearHistory(ctx context.Context, args []string, account string, d clearHis
 	}
 	return errors.Join(problems...)
 }
+
+// staleRecordError is a record that couldn't be updated after the deletes.
+type staleRecordError struct{ error }
 
 // printNotDeleted names the entries of r.Failed and r.FailedPlexTV.
 func printNotDeleted(out io.Writer, r historyRecord, server []historyEntry, cloud cloudPlan) {
@@ -665,17 +694,37 @@ type deleteResult struct {
 // deleteEach deletes each entry by its id from where (the server or plex.tv).
 // It gives up after maxConsecutiveDeleteFailures failures in a row; an
 // unconfirmed reply isn't one, since plex.tv answered it, unless it was cut
-// off.
-func deleteEach[E any](out io.Writer, where string, entries []E, id func(E) string, describe func(E) string, del func(string) error) deleteResult {
+// off. Once ctx is cancelled it tries no more.
+func deleteEach[E any](ctx context.Context, out io.Writer, where string, entries []E, id func(E) string, describe func(E) string, del func(string) error) deleteResult {
 	res := deleteResult{untried: make(map[string]bool), unconfirmed: make(map[string]bool)}
+	leave := func(rest []E) {
+		for _, r := range rest {
+			res.failed = append(res.failed, id(r))
+			res.untried[id(r)] = true
+		}
+	}
 	consecutive := 0
 	for i, e := range entries {
-		err := del(id(e))
+		var err error
+		if ctx.Err() == nil {
+			err = del(id(e))
+		} else {
+			err = errInterrupted
+		}
+		if errors.Is(err, errInterrupted) { // not tried, or refused by a rate limit it was waiting out
+			fmt.Fprintf(out, "Interrupted; %d entries on %s weren't tried.\n", len(entries)-i, where)
+			leave(entries[i:])
+			break
+		}
 		if err == nil {
 			consecutive = 0
 			continue
 		}
 		res.failed = append(res.failed, id(e))
+		if killContext(ctx).Err() != nil {
+			fmt.Fprintf(out, "  interrupted: %s: it may still have been deleted: %v\n", describe(e), err)
+			continue
+		}
 		if u, ok := errors.AsType[*unconfirmedError](err); ok {
 			res.unconfirmed[id(e)] = true
 			if !u.cut {
@@ -691,10 +740,7 @@ func deleteEach[E any](out io.Writer, where string, entries []E, id func(E) stri
 			if len(rest) > 0 {
 				fmt.Fprintf(out, "Stopped after %d failures in a row on %s; %d entries there weren't tried.\n", consecutive, where, len(rest))
 			}
-			for _, r := range rest {
-				res.failed = append(res.failed, id(r))
-				res.untried[id(r)] = true
-			}
+			leave(rest)
 			break
 		}
 	}
@@ -702,8 +748,8 @@ func deleteEach[E any](out io.Writer, where string, entries []E, id func(E) stri
 }
 
 // waitOutRateLimit runs the plex.tv request f, and again after each rate
-// limit, up to maxRateLimitTries times.
-func waitOutRateLimit(out io.Writer, sleep func(time.Duration), f func() error) error {
+// limit, up to maxRateLimitTries times. An error from sleep ends it.
+func waitOutRateLimit(out io.Writer, sleep func(time.Duration) error, f func() error) error {
 	for try := 1; ; try++ {
 		err := f()
 		var limited *rateLimitError
@@ -719,7 +765,9 @@ func waitOutRateLimit(out io.Writer, sleep func(time.Duration), f func() error) 
 		}
 		wait = min(wait, maxRateLimitWait)
 		fmt.Fprintf(out, "plex.tv rate limit: waiting %s\n", wait.Round(time.Second))
-		sleep(wait)
+		if err := sleep(wait); err != nil {
+			return err
+		}
 	}
 }
 
@@ -806,7 +854,8 @@ func updateHistoryRecord(path string, record historyRecord) error {
 	return atomicWriteFile(path, data)
 }
 
-// runClearHistory is --clear-history: it exits 1 on any error.
+// runClearHistory is --clear-history: it exits 1 on any error, or 130 after a
+// Ctrl+C unless the record then couldn't be updated.
 func runClearHistory(ctx context.Context, args []string, account string) {
 	plexURL, plexToken := os.Getenv("PLEX_URL"), os.Getenv("PLEX_TOKEN")
 	if plexURL == "" || plexToken == "" {
@@ -823,27 +872,33 @@ func runClearHistory(ctx context.Context, args []string, account string) {
 		server:    newHTTPPlexMovieClient(plexURL, plexToken),
 		owner:     plexTV,
 		cloud:     plexTV,
-		prompt:    askStdin,
+		prompt:    newPrompter(ctx, os.Stdin, os.Stdout).Ask,
 		recordDir: cfgDir,
 		out:       os.Stdout,
 		now:       time.Now,
-		sleep:     time.Sleep,
+		sleep:     sleepContext,
 	})
-	if err != nil {
+	if errors.Is(err, errInterrupted) {
+		fmt.Printf("\n%s Nothing was deleted.\n", outcome(ctx))
+	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	}
+	if code := clearHistoryExitCode(ctx, err); code != 0 {
+		os.Exit(code)
 	}
 }
 
-// errStdinClosed is askStdin's error when stdin has no more lines.
-var errStdinClosed = errors.New("stdin is closed")
-
-// askStdin is stdinPrompter, except that a closed stdin is an error, not a
-// blank answer, so a run that can't ask fails rather than quietly aborting.
-func askStdin(prompt string) (string, error) {
-	fmt.Print(prompt)
-	if stdinScanner.Scan() {
-		return stdinScanner.Text(), nil
+// clearHistoryExitCode is 1 when the record couldn't be updated, else 130 after
+// a Ctrl+C, else 1 on any other error.
+func clearHistoryExitCode(ctx context.Context, err error) int {
+	_, stale := errors.AsType[staleRecordError](err)
+	switch {
+	case stale:
+		return 1
+	case ctx.Err() != nil:
+		return 130
+	case err != nil:
+		return 1
 	}
-	return "", cmp.Or(stdinScanner.Err(), errStdinClosed)
+	return 0
 }

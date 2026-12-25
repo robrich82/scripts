@@ -37,7 +37,7 @@ func TestPlanSetRating_ResolvesCachedMoviesAndReportsUnknown(t *testing.T) {
 	cache.SetTMDBID("Spirited Away:2001", "129")
 	cache.Set("354912", RatingPG)
 
-	plans, unknown := planSetRating(dir, cache)
+	plans, unknown := planSetRating(t.Context(), dir, cache)
 
 	if len(plans) != 2 {
 		t.Fatalf("got %d plans, want 2: %+v", len(plans), plans)
@@ -69,7 +69,7 @@ func TestPlanSetRating_DeduplicatesFilesSharingATMDBID(t *testing.T) {
 	cache := newTestMovieCache(t)
 	cache.SetTMDBID("Coco:2017", "354912")
 
-	plans, _ := planSetRating(dir, cache)
+	plans, _ := planSetRating(t.Context(), dir, cache)
 	if len(plans) != 1 {
 		t.Fatalf("got %d plans, want 1 (same TMDB ID): %+v", len(plans), plans)
 	}
@@ -138,7 +138,7 @@ func TestRunSetRating_Confirm(t *testing.T) {
 			dir := t.TempDir()
 			writeMovieFile(t, dir, "Coco (2017).mkv")
 
-			runSetRating("R16", dir, func(string) (string, error) { return ans, nil })
+			runSetRating(t.Context(), "R16", dir, func(string) (string, error) { return ans, nil })
 
 			saved, err := LoadMovieRatingCache(cachePath)
 			if err != nil {

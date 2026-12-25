@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,11 +22,15 @@ type setRatingPlan struct {
 // planSetRating walks dir for .mkv files and resolves each one to its cached
 // TMDB ID. It returns the movies that can be updated (deduplicated by ID, in
 // display order) and the filenames whose TMDB ID is not cached — those have
-// never been processed, so there is no key to store a rating under.
-func planSetRating(dir string, cache *MovieRatingCache) (plans []setRatingPlan, unknown []string) {
+// never been processed, so there is no key to store a rating under. The scan
+// stops early once ctx is cancelled.
+func planSetRating(ctx context.Context, dir string, cache *MovieRatingCache) (plans []setRatingPlan, unknown []string) {
 	byID := make(map[string]bool)
 	// The callback never returns an error, so neither does WalkDir.
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return filepath.SkipAll
+		}
 		if err != nil {
 			fmt.Printf("[!] Skipping unreadable %s: %v\n", path, err)
 			return nil
@@ -80,8 +85,9 @@ func applySetRating(cache *MovieRatingCache, plans []setRatingPlan, r NZRating) 
 
 // runSetRating applies one NZ rating to every movie under dir, replacing any
 // cached value, then exits. It makes no TMDB, Plex, or network calls — the
-// ratings are written and pushed on the next normal run.
-func runSetRating(ratingStr, dir string, prompter func(string) (string, error)) {
+// ratings are written and pushed on the next normal run. A Ctrl+C up to the
+// answer changes nothing.
+func runSetRating(ctx context.Context, ratingStr, dir string, prompter func(string) (string, error)) {
 	rating, ok := ParseNZRating(ratingStr)
 	if !ok {
 		fmt.Fprintf(os.Stderr, "Error: %q is not a valid NZ rating. Expected one of: %s\n", ratingStr, validRatings)
@@ -99,7 +105,11 @@ func runSetRating(ratingStr, dir string, prompter func(string) (string, error)) 
 		exitOnCacheLoadError(err)
 	}
 
-	plans, unknown := planSetRating(dir, cache)
+	plans, unknown := planSetRating(ctx, dir, cache)
+	if ctx.Err() != nil {
+		fmt.Printf("\n%s No rating was set.\n", outcome(ctx))
+		return
+	}
 	if len(plans) == 0 {
 		fmt.Fprintf(os.Stderr, "No cached movies found under %s\n", dir)
 		if len(unknown) > 0 {
@@ -121,6 +131,10 @@ func runSetRating(ratingStr, dir string, prompter func(string) (string, error)) 
 	}
 
 	ans, _ := prompter(fmt.Sprintf("\nApply %s to these %d movie(s)? [y/N]: ", rating, len(plans)))
+	if ctx.Err() != nil {
+		fmt.Printf("\n%s No rating was set.\n", outcome(ctx))
+		return
+	}
 	if !confirmed(ans) {
 		fmt.Println("Aborted; no changes made.")
 		return
@@ -132,6 +146,6 @@ func runSetRating(ratingStr, dir string, prompter func(string) (string, error)) 
 		os.Exit(1)
 	}
 
-	fmt.Printf("Done. %d movie(s) (%d file(s)) set to %s.\n", len(plans), filesReset, rating)
+	fmt.Printf("%s %d movie(s) (%d file(s)) set to %s.\n", outcome(ctx), len(plans), filesReset, rating)
 	fmt.Println("Run 'mkv-movie --ratings-only' in this folder to write the tags and push to Plex.")
 }

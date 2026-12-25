@@ -42,7 +42,8 @@ type clearHistoryRun struct {
 	recordDir string
 	out       bytes.Buffer
 	slept     []time.Duration
-	onSleep   func() // runs after each wait is recorded
+	onSleep   func()       // runs after each wait is recorded
+	in        *interrupter // nil: the run is never interrupted
 }
 
 // newClearHistoryRun has an owner "QuienNZ" (id 1) and "Stephanie" (id 5),
@@ -77,19 +78,30 @@ func newClearHistoryRun(t *testing.T, answers ...string) *clearHistoryRun {
 func (r *clearHistoryRun) run(t *testing.T, account string, movies ...string) error {
 	t.Helper()
 	plexTV := r.tv.client()
-	return clearHistory(t.Context(), movies, account, clearHistoryDeps{
+	ctx, ask := t.Context(), r.prompter.ask
+	if r.in != nil {
+		ctx = r.in.ctx
+		if r.in.at == "ask" {
+			ask = func(string) (string, error) { _ = r.in.step("ask"); return "y", nil }
+		}
+	}
+	return clearHistory(ctx, movies, account, clearHistoryDeps{
 		server:    newHTTPPlexMovieClient(r.pms.serve().URL, secretToken),
 		owner:     plexTV,
 		cloud:     plexTV,
-		prompt:    r.prompter.ask,
+		prompt:    ask,
 		recordDir: r.recordDir,
 		out:       &r.out,
 		now:       func() time.Time { return recordTime },
-		sleep: func(d time.Duration) {
+		sleep: func(ctx context.Context, d time.Duration) error {
 			r.slept = append(r.slept, d)
 			if r.onSleep != nil {
 				r.onSleep()
 			}
+			if ctx.Err() != nil {
+				return errInterrupted
+			}
+			return nil
 		},
 	})
 }

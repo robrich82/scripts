@@ -327,7 +327,7 @@ func TestReadCloudHistory_RetriesEachPage(t *testing.T) {
 	f.history = []cloudEntry{cloudPlay("a", "A", 0, ""), cloudPlay("b", "B", 0, "")}
 	var slept []time.Duration
 	retry := func(fn func() error) error {
-		return waitOutRateLimit(&strings.Builder{}, func(d time.Duration) { slept = append(slept, d) }, fn)
+		return waitOutRateLimit(&strings.Builder{}, func(d time.Duration) error { slept = append(slept, d); return nil }, fn)
 	}
 	got, err := readCloudHistory(t.Context(), f.client(), "u-1", retry)
 	if err != nil {
@@ -470,7 +470,7 @@ func TestRemoveActivity_RateLimited(t *testing.T) {
 // so the error doesn't read like a single refusal.
 func TestWaitOutRateLimit_GivesUp(t *testing.T) {
 	tries := 0
-	err := waitOutRateLimit(io.Discard, func(time.Duration) {}, func() error { tries++; return &rateLimitError{After: time.Second} })
+	err := waitOutRateLimit(io.Discard, func(time.Duration) error { return nil }, func() error { tries++; return &rateLimitError{After: time.Second} })
 	var limited *rateLimitError
 	if tries != maxRateLimitTries || !errors.As(err, &limited) || !strings.Contains(err.Error(), fmt.Sprintf("gave up after %d tries", maxRateLimitTries)) {
 		t.Errorf("%d tries, err = %v; want %d and a gave-up rate limit", tries, err, maxRateLimitTries)

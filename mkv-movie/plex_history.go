@@ -70,11 +70,15 @@ func (c *httpPlexMovieClient) Accounts(ctx context.Context) ([]plexAccount, erro
 
 // WatchHistory implements HistoryClient, a page at a time. It stops at an
 // empty page, or once the offset reaches totalSize if the server sent that:
-// a page can be short of the size asked for with more to come.
+// a page can be short of the size asked for with more to come. Once ctx is
+// cancelled it asks for no further page and returns errInterrupted.
 func (c *httpPlexMovieClient) WatchHistory(ctx context.Context, accountID int) ([]historyEntry, error) {
 	var all []historyEntry
 	seen := make(map[string]bool)
 	for start := 0; ; {
+		if ctx.Err() != nil {
+			return nil, errInterrupted
+		}
 		path := fmt.Sprintf("/status/sessions/history/all?accountID=%d&sort=viewedAt:desc&X-Plex-Container-Start=%d&X-Plex-Container-Size=%d",
 			accountID, start, historyPageSize)
 		page, total, err := c.historyPage(ctx, path)
