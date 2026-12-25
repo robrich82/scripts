@@ -34,6 +34,7 @@ type fakePlexTV struct {
 	historyStatus     int          // with historyErr, the HTTP status; 0 is 200
 	historyRateLimits int          // GetWatchHistoryHub calls refused with RATE_LIMITED before the rest
 	pagesRead         []int        // the start of each page served
+	onPage            func()       // runs before each page is answered
 	retryAfter        float64      // seconds, in RATE_LIMITED refusals
 
 	removed       []string
@@ -154,6 +155,9 @@ func (f *fakePlexTV) graphQL(w http.ResponseWriter, r *http.Request) {
 			f.t.Error("the history was read past 1000 pages")
 			gqlErr(http.StatusInternalServerError, "too many pages", "", 0)
 			return
+		}
+		if f.onPage != nil {
+			f.onPage()
 		}
 		size := int(req.Variables["first"].(float64))
 		if f.pageSize > 0 {

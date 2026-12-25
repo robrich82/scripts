@@ -98,6 +98,9 @@ func (r *clearHistoryRun) run(t *testing.T, account string, movies ...string) er
 			if r.onSleep != nil {
 				r.onSleep()
 			}
+			if r.in != nil && r.in.ctx.Err() != nil && ctx.Err() == nil {
+				t.Error("the wait's ctx isn't the run's, so a Ctrl+C wouldn't end it")
+			}
 			if ctx.Err() != nil {
 				return errInterrupted
 			}

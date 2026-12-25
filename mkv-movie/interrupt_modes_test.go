@@ -137,6 +137,7 @@ func TestClearHistory_InterruptBeforeDeletes(t *testing.T) {
 		"start":      func(r *clearHistoryRun) { r.in.stop() },
 		"prompt":     func(r *clearHistoryRun) { r.in.at = "ask" },
 		"rate limit": func(r *clearHistoryRun) { r.tv.historyRateLimits = 1; r.onSleep = r.in.stop },
+		"last read":  func(r *clearHistoryRun) { r.tv.onPage = r.in.stop },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newCloudRun(t, "y")
@@ -146,6 +147,9 @@ func TestClearHistory_InterruptBeforeDeletes(t *testing.T) {
 				t.Errorf("err = %v; want errInterrupted", err)
 			}
 			r.assertUntouched(t)
+			if name != "prompt" && strings.Contains(r.out.String(), "Heat") {
+				t.Errorf("listed the matches after the Ctrl+C:\n%s", r.out.String())
+			}
 			if name == "start" && len(r.pms.pageStarts)+r.tv.userHits+r.tv.graphHits != 0 {
 				t.Errorf("read %d history pages, %d owners and %d plex.tv pages after the Ctrl+C; want none", len(r.pms.pageStarts), r.tv.userHits, r.tv.graphHits)
 			}
