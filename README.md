@@ -343,7 +343,9 @@ boundary). Use `"."` to match every file in the library.
 **`overrides[].ietf`** (optional) — overrides the IETF/BCP-47 tag written for one or
 more ISO 639-2 language codes within the matched path. Useful for regional English
 variants (e.g. `"eng": "en-GB"` for a British show). Manual `ietf` overrides always take
-precedence over TMDB-derived values.
+precedence over TMDB-derived values. Keys are ISO 639-2/B codes; other forms such as
+`"en"` or `"deu"` are converted. One that isn't a language code, or whose tag conflicts
+with another key for the same language, is ignored with a warning.
 
 **`overrides[].origin_lang`** (optional) — overrides the TMDB-reported original language
 for a specific subdirectory. Use this when TMDB has the wrong original language for a
