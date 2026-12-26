@@ -5,7 +5,10 @@ import (
 	"sort"
 )
 
-func cmdClean(_ []string) error {
+func cmdClean(args []string) error {
+	if err := atMostArgs(args, 0); err != nil {
+		return err
+	}
 	cfg, err := LoadConfig()
 	if err != nil {
 		return err
