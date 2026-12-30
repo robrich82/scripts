@@ -28,6 +28,7 @@ func TestNormalizeLanguage(t *testing.T) {
 		{"kr", "kor"},
 		{"jp", "jpn"},
 		{"japn", "jpn"},
+		{"fro", "fre"},
 		{"ro", "rum"}, // not Russian
 		{"rum", "rum"},
 		{"jav", "jav"}, // Javanese, not Japanese
