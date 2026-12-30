@@ -69,8 +69,18 @@ func (p *Processor) Lyrics() LyricsOutcome {
 // with, as after its song was renamed, and offers to rename it to a song that has no
 // lyrics yet. It takes no cutoff: renaming a song doesn't change its
 // modification date. Once ctx is cancelled it starts no more files.
-func (p *Processor) renameLyrics(ctx context.Context, dir string, dirFiles []string) {
-	files := slices.Clone(dirFiles)
+func (p *Processor) renameLyrics(ctx context.Context, dir string) {
+	entries, err := os.ReadDir(dir) // afresh: videos may just have been renamed
+	if err != nil {
+		fmt.Printf("[WARN] Skipping lyrics in unreadable %s: %v\n", dir, err)
+		return
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			files = append(files, e.Name())
+		}
+	}
 	for i, f := range files {
 		if ctx.Err() != nil {
 			return
@@ -121,7 +131,7 @@ const lyricsTitleCutoff = 0.5
 // matchLyrics returns the name, without extension, of the song in dirFiles
 // that lyricsFile most likely belongs to, among those with no lyrics yet. As
 // for videos, a song with the same track number wins unless every song has
-// that number; otherwise the closest title does.
+// that number (a lone song still wins); otherwise the closest title does.
 func matchLyrics(lyricsFile string, dirFiles []string) (string, bool) {
 	var songs, free []string
 	for _, f := range dirFiles {
@@ -166,7 +176,12 @@ func closestTitle(title string, songs []string, cutoff float64) (string, bool) {
 	best, bestRatio := "", -1.0
 	for _, song := range songs {
 		_, songTitle := splitTrack(song)
-		if r := sequenceRatio(strings.ToLower(title), strings.ToLower(songTitle)); r > bestRatio {
+		a, b := strings.ToLower(title), strings.ToLower(songTitle)
+		// An artist both names start with says nothing about the title.
+		if artist, rest, ok := strings.Cut(a, " - "); ok && strings.HasPrefix(b, artist+" - ") {
+			a, b = rest, strings.TrimPrefix(b, artist+" - ")
+		}
+		if r := sequenceRatio(a, b); r > bestRatio {
 			best, bestRatio = song, r
 		}
 	}

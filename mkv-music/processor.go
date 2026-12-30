@@ -995,7 +995,9 @@ scan:
 				unmatchedVideos = append(unmatchedVideos, filepath.Join(dir, f))
 			}
 		}
-		p.renameLyrics(ctx, dir, files)
+		if slices.ContainsFunc(files, isLyrics) {
+			p.renameLyrics(ctx, dir)
+		}
 	}
 	p.refreshPlexArtists(ctx)
 	return stats, skippedVideos, unmatchedVideos

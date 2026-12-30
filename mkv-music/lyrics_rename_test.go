@@ -153,6 +153,10 @@ func TestMatchLyrics(t *testing.T) {
 		{"unrelated instrumental", "01 - Hello World.lrc", []string{"01 - Hello.flac", "01 - Hello.lrc", "07 - Interlude.flac"}, ""},
 		{"song with lyrics in other case", "01 - Old.lrc", []string{"01 - \u0394\u03a1\u039f\u039c\u039f\u03a3.flac", "01 - \u03b4\u03c1\u03bf\u03bc\u03bf\u03c2.lrc"}, ""},
 		{"title in other case", "05 - DOWN.lrc", []string{"01 - Amber.flac", "02 - down.flac"}, "02 - down"},
+		{"only free song, retitled", "02 - Old.lrc", []string{"01 - A.flac", "01 - A.lrc", "02 - New.flac"}, "02 - New"},
+		{"two songs with the number", "01 - Amber.lrc", []string{"01 - Alpha.flac", "01 - Amber (Live).flac", "02 - X.flac"}, "01 - Amber (Live)"},
+		{"only the artist in common", "Metallica - Enter Sandman.lrc", []string{"Metallica - Orion.flac"}, ""},
+		{"same artist, retitled", "Metallica - Orion.lrc", []string{"Metallica - Blackened.flac", "Metallica - Orion (Live).flac"}, "Metallica - Orion (Live)"},
 		{"number before title", "01 - Beta.lrc", []string{"01 - Alpha.flac", "02 - Beta.flac"}, "01 - Alpha"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,6 +166,16 @@ func TestMatchLyrics(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The video loop runs first, and may free the lyrics' name.
+func TestRenameLyrics_AfterVideoRename(t *testing.T) {
+	root := artistDirs(t, "A/01 - New.flac", "A/02 - B.flac", "A/01 - Old.mp4", "A/01 - Old.lrc")
+	p, asked, out := renameRun(t, root, time.Time{}, "r", "r")
+	if asked != 2 || p.Lyrics().Renamed != 1 {
+		t.Errorf("asked %d, outcome = %+v:\n%s", asked, p.Lyrics(), out)
+	}
+	assertLyrics(t, root, "A/01 - New.lrc")
 }
 
 // Lyrics named after a video, or a song in a format mkv-music doesn't handle,
