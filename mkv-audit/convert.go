@@ -31,7 +31,7 @@ type MKVConverter interface {
 
 // convertExts are the video containers the walk converts to MKV. .wmv is
 // listed so it gets a warning: mkvmerge can't read it.
-var convertExts = []string{".avi", ".flv", ".m2ts", ".m4v", ".mov", ".mp4", ".mpeg", ".mpg", ".ts", ".webm", ".wmv"}
+var convertExts = []string{".avi", ".flv", ".m2ts", ".m4v", ".mov", ".mp4", ".mpeg", ".mpg", ".ts", ".tts", ".webm", ".wmv"}
 
 // isConvertible reports whether path has one of convertExts.
 func isConvertible(path string) bool {

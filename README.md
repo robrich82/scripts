@@ -166,7 +166,7 @@ Normalizes MKV/MKA track metadata in bulk:
 - `flag-hearing-impaired` on SDH/CC tracks; `flag-commentary` on commentary tracks
 - `flag-original` on tracks whose language matches the content's original language (requires TMDB)
 - Track ordering by codec quality (e.g. TrueHD before AC3)
-- **Container conversion**: other video files (`.mp4`, `.m4v`, `.avi`, `.mpg`/`.mpeg`, `.mov`, `.ts`, `.m2ts`, `.webm`, `.flv`) are remuxed to `<name>.mkv`, which keeps the original's modification and creation times. The original is deleted once the MKV has every source track. A file is skipped with a warning when `<name>.mkv` already exists or `mkvmerge` can't read it (e.g. `.wmv`)
+- **Container conversion**: other video files (`.mp4`, `.m4v`, `.avi`, `.mpg`/`.mpeg`, `.mov`, `.ts`, `.tts`, `.m2ts`, `.webm`, `.flv`) are remuxed to `<name>.mkv`, which keeps the original's modification and creation times. The original is deleted once the MKV has every source track. A file is skipped with a warning when `<name>.mkv` already exists or `mkvmerge` can't read it (e.g. `.wmv`)
 - **Track trimming** (with prompt): removes audio tracks not in the original or English language, removes non-English subtitles, and reorders tracks so that the best-quality track for each language is physically first (for Plex compatibility)
 
 ### Usage

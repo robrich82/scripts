@@ -103,6 +103,21 @@ func TestRunAll_ConvertsOtherContainers(t *testing.T) {
 	}
 }
 
+// .tts is an MPEG transport stream, like .ts and .m2ts.
+func TestRunAll_ConvertsTTS(t *testing.T) {
+	dir := t.TempDir()
+	makeMKVFile(t, dir, "clip-video.tts")
+	conv, ident := &fakeConverter{}, &recordingIdentifier{}
+
+	captureStdout(t, func() {
+		_, _ = RunAll(t.Context(), dir, t.TempDir(), nil, ident, &fakeEditor{}, &fakePrompter{}, nil, nil, conv, time.Time{})
+	})
+
+	if got, want := ident.names(), []string{"clip-video.mkv"}; !slices.Equal(got, want) {
+		t.Errorf("scanned %v, want %v", got, want)
+	}
+}
+
 func TestRunAll_NilConverterIgnoresOtherContainers(t *testing.T) {
 	dir := t.TempDir()
 	makeMKVFile(t, dir, "a.mp4")
