@@ -914,7 +914,7 @@ func (p *Processor) processVideo(ctx context.Context, videoDir, videoFile string
 }
 
 // noAnswer reports a prompt that got no answer, such as at the end of input,
-// and skips the video.
+// and skips the file.
 func noAnswer(err error) string {
 	fmt.Printf("    [SKIP] No answer (%v); kept original name.\n", err)
 	return "skipped"

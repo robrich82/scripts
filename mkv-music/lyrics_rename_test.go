@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,8 +52,10 @@ func TestRenameLyrics_FollowsRenamedSong(t *testing.T) {
 		files []string
 		want  string
 	}{
-		{"retitled: track number", []string{"01 - New.flac", "02 - Other.flac", "01 - Old.lrc"}, "A/X/01 - New.lrc"},
-		{"renumbered: title", []string{"01 - First.flac", "01 - First.lrc", "03 - Moved Song.flac", "02 - Moved Song.lrc"}, "A/X/03 - Moved Song.lrc"},
+		{"retitled: track number", []string{"01 - Other.flac", "02 - New.flac", "02 - Old.lrc"}, "A/X/02 - New.lrc"},
+		{"renumbered: title", []string{"01 - First.flac", "01 - First.lrc", "02 - Intro.flac", "03 - Moved Song.flac", "05 - Moved Song.lrc"}, "A/X/03 - Moved Song.lrc"},
+		{"no track numbers", []string{"Another.flac", "Moved Song (Live).flac", "Moved Song.lrc"}, "A/X/Moved Song (Live).lrc"},
+		{"upper-case extensions", []string{"01 - Other.FLAC", "02 - New.FLAC", "02 - Old.LRC"}, "A/X/02 - New.LRC"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var names []string
@@ -107,15 +110,68 @@ func TestRenameLyrics_MatchedAsksNothing(t *testing.T) {
 	}
 }
 
-func TestRenameLyrics_SkipKeepsName(t *testing.T) {
+func TestRenameLyrics_OnlyRRenames(t *testing.T) {
+	for answer, renames := range map[string]bool{"s": false, "": false, "x": false, " R ": true} {
+		t.Run(answer, func(t *testing.T) {
+			root := artistDirs(t, "A/01 - New.flac", "A/01 - Old.lrc")
+			p, _, _ := renameRun(t, root, time.Time{}, answer)
+			if renames {
+				assertLyrics(t, root, "A/01 - New.lrc")
+				return
+			}
+			assertLyrics(t, root, "A/01 - Old.lrc")
+			if l := p.Lyrics(); !slices.Equal(l.NotRenamed, []string{filepath.Join(root, "A", "01 - Old.lrc")}) {
+				t.Errorf("outcome = %+v", l)
+			}
+			if len(p.touchedArtists) != 0 {
+				t.Errorf("touched %v after a skip", p.touchedArtists)
+			}
+		})
+	}
+}
+
+func TestRenameLyrics_EndOfInputSkips(t *testing.T) {
 	root := artistDirs(t, "A/01 - New.flac", "A/01 - Old.lrc")
-	p, _, _ := renameRun(t, root, time.Time{}, "s")
+	p := NewProcessor(root, "", newPrompter(t.Context(), strings.NewReader(""), io.Discard))
+	captureStdout(t, func() { p.Run(t.Context()) })
 	assertLyrics(t, root, "A/01 - Old.lrc")
-	if l := p.Lyrics(); !slices.Equal(l.NotRenamed, []string{filepath.Join(root, "A", "01 - Old.lrc")}) {
+	if l := p.Lyrics(); len(l.NotRenamed) != 1 {
 		t.Errorf("outcome = %+v", l)
 	}
-	if len(p.touchedArtists) != 0 {
-		t.Errorf("touched %v after a skip", p.touchedArtists)
+}
+
+func TestMatchLyrics(t *testing.T) {
+	for _, tc := range []struct {
+		name, lyrics string
+		files        []string
+		want         string
+	}{
+		{"number every song shares", "311 - Zyxw.lrc", []string{"311 - Down.flac", "311 - Down.lrc", "311 - Amber.flac"}, ""},
+		{"shared number, same title", "01 - Amber.lrc", []string{"01 - Down.flac", "01 - Amber (Live).flac"}, "01 - Amber (Live)"},
+		{"lone song, retitled", "01 - Old.lrc", []string{"01 - New.flac"}, "01 - New"},
+		{"lone song in two formats", "01 - Old.lrc", []string{"01 - New.flac", "01 - New.dsf"}, "01 - New"},
+		{"unrelated instrumental", "01 - Hello World.lrc", []string{"01 - Hello.flac", "01 - Hello.lrc", "07 - Interlude.flac"}, ""},
+		{"song with lyrics in other case", "01 - Old.lrc", []string{"01 - \u0394\u03a1\u039f\u039c\u039f\u03a3.flac", "01 - \u03b4\u03c1\u03bf\u03bc\u03bf\u03c2.lrc"}, ""},
+		{"title in other case", "05 - DOWN.lrc", []string{"01 - Amber.flac", "02 - down.flac"}, "02 - down"},
+		{"number before title", "01 - Beta.lrc", []string{"01 - Alpha.flac", "02 - Beta.flac"}, "01 - Alpha"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := matchLyrics(tc.lyrics, append(tc.files, tc.lyrics))
+			if got != tc.want || ok != (tc.want != "") {
+				t.Errorf("matchLyrics = %q, %v, want %q", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+// Lyrics named after a video, or a song in a format mkv-music doesn't handle,
+// are not leftovers.
+func TestRenameLyrics_OwnedByAnotherFile(t *testing.T) {
+	root := artistDirs(t, "A/X/01 - One.flac", "A/X/01 - One - One-video.mp4", "A/X/01 - One - One-video.lrc",
+		"A/Y/01 - Song.opus", "A/Y/01 - Song.lrc", "A/Y/02 - Song.flac")
+	p, asked, _ := renameRun(t, root, time.Time{}, "r")
+	if l := p.Lyrics(); asked != 0 || l.Renamed+len(l.NotRenamed)+len(l.Unmatched) != 0 {
+		t.Errorf("asked %d, outcome = %+v", asked, l)
 	}
 }
 

@@ -9,7 +9,7 @@ A collection of Go command-line utilities for managing MKV media files, CBZ comi
 | [cbz-fix](#cbz-fix) | Normalise CBZ archives: rename cover, insert blank page, renumber pages |
 | [mkv-audit](#mkv-audit) | Normalize MKV track language codes and default/forced flags |
 | [mkv-movie](#mkv-movie) | Tag movie MKVs with full metadata from TMDB and sync timestamps |
-| [mkv-music](#mkv-music) | Fuzzy-match video files to audio files for renaming; sync audio and lyrics file timestamps |
+| [mkv-music](#mkv-music) | Fuzzy-match video files to audio files for renaming; rename lyrics to follow their songs; sync audio and lyrics file timestamps |
 | [mkv-tvshow](#mkv-tvshow) | Tag TV episode MKVs with metadata from TMDB |
 | [sw-update](#sw-update) | Track and install software updates from GitHub releases or web pages |
 
@@ -631,11 +631,11 @@ date header has no timestamps to sync; one already up to date isn't counted),
 and lists each one whose tag copy or timestamp sync failed, naming the step
 (`tags`, `date` when the header can't be read, `ctime`, `mtime`).
 
-An `.lrc` file with no song of its own name, as after the song was renamed, is
-matched to a song in the same directory that has no lyrics yet: by track
-number, else by title. The tool asks before renaming it and never overwrites a
-file. Lyrics with no match, or that you skip, are listed in the summary and
-come up again on the next run.
+An `.lrc` file that shares its name with no other file, as after its song was
+renamed, is matched to a song in the same directory that has no lyrics yet: by
+track number (`01 - …`), else by a similar title. The tool asks before renaming
+it and never overwrites a file. Lyrics with no match, or not renamed, are listed
+in the summary and come up again on the next run.
 
 Ctrl+C stops before the next video or lyrics file, and at a prompt without acting on the answer, then lists the artists it didn't refresh, skips or stops the audio and lyrics timestamp syncs, prints the summary headed `INTERRUPTED` and exits 130. A video already past its prompt is finished, as is the Plex refresh of the artist in progress. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge`, `mkvextract` or `exiftool` in progress and abandons the Plex request; a tag copy or timestamp sync it stops is skipped and listed under `TAGGING INTERRUPTED` with the step it stopped (rerun with a `--cutoff-date` that covers it). `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. With input ended (stdin closed), each prompt skips its file.
 

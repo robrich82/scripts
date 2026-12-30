@@ -65,8 +65,8 @@ func (p *Processor) Lyrics() LyricsOutcome {
 	return p.lyrics
 }
 
-// renameLyrics finds each lyrics file in dir that has no song of its own name,
-// as after the song was renamed, and offers to rename it to a song that has no
+// renameLyrics finds each lyrics file in dir that no other file shares a name
+// with, as after its song was renamed, and offers to rename it to a song that has no
 // lyrics yet. It takes no cutoff: renaming a song doesn't change its
 // modification date. Once ctx is cancelled it starts no more files.
 func (p *Processor) renameLyrics(ctx context.Context, dir string, dirFiles []string) {
@@ -78,12 +78,11 @@ func (p *Processor) renameLyrics(ctx context.Context, dir string, dirFiles []str
 		if !isLyrics(f) {
 			continue
 		}
-		if _, ok := songFor(f, files); ok {
+		if hasOwner(f, files) {
 			continue
 		}
 		path := filepath.Join(dir, f)
-		base := strings.TrimSuffix(f, filepath.Ext(f))
-		songBase, ok := findMatch(base, buildAudioData(songsWithoutLyrics(files)))
+		songBase, ok := matchLyrics(f, files)
 		if !ok {
 			fmt.Printf("[WARN] No song found for lyrics: %s\n", f)
 			p.lyrics.Unmatched = append(p.lyrics.Unmatched, path)
@@ -101,23 +100,80 @@ func (p *Processor) renameLyrics(ctx context.Context, dir string, dirFiles []str
 	}
 }
 
-// songsWithoutLyrics returns the audio files in dirFiles that no lyrics file
-// shares a name with.
-func songsWithoutLyrics(dirFiles []string) []string {
-	hasLyrics := map[string]bool{}
+// baseName returns name without its extension.
+func baseName(name string) string {
+	return strings.TrimSuffix(name, filepath.Ext(name))
+}
+
+// hasOwner reports whether a file in dirFiles that isn't lyrics shares
+// lyricsFile's name: a song, a music video, or a format not in audioExts.
+func hasOwner(lyricsFile string, dirFiles []string) bool {
+	return slices.ContainsFunc(dirFiles, func(f string) bool {
+		return !isLyrics(f) && strings.EqualFold(baseName(f), baseName(lyricsFile))
+	})
+}
+
+// lyricsTitleCutoff is how alike two titles must be to suggest a match. It is
+// stricter than for videos: lyrics are checked on every run, and the songs
+// left without any are often unrelated instrumentals.
+const lyricsTitleCutoff = 0.5
+
+// matchLyrics returns the name, without extension, of the song in dirFiles
+// that lyricsFile most likely belongs to, among those with no lyrics yet. As
+// for videos, a song with the same track number wins unless every song has
+// that number; otherwise the closest title does.
+func matchLyrics(lyricsFile string, dirFiles []string) (string, bool) {
+	var songs, free []string
 	for _, f := range dirFiles {
-		if isLyrics(f) {
-			hasLyrics[strings.ToLower(strings.TrimSuffix(f, filepath.Ext(f)))] = true
+		base := baseName(f)
+		if !containsStr(audioExts, strings.ToLower(filepath.Ext(f))) || slices.Contains(songs, base) {
+			continue
+		}
+		songs = append(songs, base)
+		if !slices.ContainsFunc(dirFiles, func(l string) bool { return isLyrics(l) && strings.EqualFold(baseName(l), base) }) {
+			free = append(free, base)
 		}
 	}
-	var songs []string
-	for _, f := range dirFiles {
-		ext := filepath.Ext(f)
-		if containsStr(audioExts, strings.ToLower(ext)) && !hasLyrics[strings.ToLower(strings.TrimSuffix(f, ext))] {
-			songs = append(songs, f)
+	slices.Sort(free) // the same song wins a tie on every run
+
+	track, title := splitTrack(baseName(lyricsFile))
+	hasTrack := func(song string) bool {
+		t, _ := splitTrack(song)
+		return t == track
+	}
+	otherTrack := slices.ContainsFunc(songs, func(song string) bool { return !hasTrack(song) })
+	if track != "" && (otherTrack || len(songs) == 1) {
+		numbered := slices.DeleteFunc(slices.Clone(free), func(song string) bool { return !hasTrack(song) })
+		if song, ok := closestTitle(title, numbered, 0); ok {
+			return song, true
 		}
 	}
-	return songs
+	return closestTitle(title, free, lyricsTitleCutoff)
+}
+
+// splitTrack splits "01 - Title" into its track number and title. A name with
+// no track number is all title.
+func splitTrack(name string) (track, title string) {
+	if t := trackNumber(name); isTrackNumber(t) {
+		return t, name[len(t)+len(" - "):]
+	}
+	return "", name
+}
+
+// closestTitle returns the song whose title is most like title, ignoring case,
+// if it is at least cutoff alike.
+func closestTitle(title string, songs []string, cutoff float64) (string, bool) {
+	best, bestRatio := "", -1.0
+	for _, song := range songs {
+		_, songTitle := splitTrack(song)
+		if r := sequenceRatio(strings.ToLower(title), strings.ToLower(songTitle)); r > bestRatio {
+			best, bestRatio = song, r
+		}
+	}
+	if bestRatio < cutoff {
+		return "", false
+	}
+	return best, true
 }
 
 // renameLyricsFile asks whether to rename dir's lyrics file to target, and
