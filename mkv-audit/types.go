@@ -34,6 +34,7 @@ type TrackProperties struct {
 	DefaultTrack     bool   `json:"default_track"`
 	ForcedTrack      bool   `json:"forced_track"`
 	HearingImpaired  bool   `json:"flag_hearing_impaired"`
+	VisualImpaired   bool   `json:"flag_visual_impaired"`
 	Commentary       bool   `json:"flag_commentary"`
 	OriginalLanguage bool   `json:"flag_original"`
 	TrackName        string `json:"track_name"`

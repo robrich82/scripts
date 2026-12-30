@@ -66,13 +66,16 @@ func normalizeLanguage(code string) string {
 // undLangTag returns the IETF tag to write for an und_lang that says more than
 // its ISO 639-2/B code does: one with a region, or "cmn" or "yue". Otherwise "".
 func undLangTag(undLang string) string {
-	tag := strings.ReplaceAll(strings.TrimSpace(undLang), "_", "-")
-	if strings.Contains(tag, "-") || tag == "cmn" || tag == "yue" {
-		if t, err := language.Raw.Parse(tag); err == nil {
-			return t.String()
-		}
+	tag := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(undLang), "_", "-"))
+	if !strings.Contains(tag, "-") && tag != "cmn" && tag != "yue" {
+		return ""
 	}
-	return ""
+	// A typo such as "pt-BRA" can parse as another language; write no tag then.
+	t, err := language.Raw.Parse(tag)
+	if err != nil || normalizeLanguage(t.String()) != normalizeLanguage(tag) {
+		return ""
+	}
+	return t.String()
 }
 
 // getIETFLanguage converts an ISO 639-2 code to its IETF/BCP-47 tag using
@@ -90,7 +93,8 @@ type AnalyzeOptions struct {
 	IETFMap map[string]string
 	// OriginLang is the ISO 639-2/B code of the content's original language
 	// as reported by TMDB (e.g. "eng", "jpn"). When set, flag-original is
-	// normalised on all tracks: 1 for tracks in that language, 0 for others.
+	// normalised on all tracks: 1 for tracks in that language, or in a related
+	// one when no main audio track is in it, and 0 for others.
 	// "" disables flag-original processing.
 	OriginLang string
 	// UndLang is the language code or tag to use as a last-resort fallback for
@@ -395,10 +399,11 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 	// two-pass loop where run 1 inherits the language and run 2 then sets the flag.
 	// Skipped when OriginLang is empty or "und".
 	if opts.OriginLang != "" && opts.OriginLang != "und" {
-		// A related language counts only when no audio is in the exact one, so a
+		// A related language counts only when no main audio is in the exact one, so a
 		// Croatian dub isn't marked as the original of a Serbian title.
 		hasExact := slices.ContainsFunc(audioTracks, func(i int) bool {
-			return normalizeLanguage(tracks[i].Properties.Language) == opts.OriginLang
+			p := tracks[i].Properties
+			return normalizeLanguage(p.Language) == opts.OriginLang && !isSupplementary(p)
 		})
 		for i := range tracks {
 			props := &tracks[i].Properties
@@ -436,7 +441,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 			var cleanAudio []int
 			for _, i := range langAudios {
 				p := tracks[i].Properties
-				if !containsAny(p.TrackName, forbiddenKeywords) && !p.HearingImpaired && !p.Commentary {
+				if !isSupplementary(p) {
 					cleanAudio = append(cleanAudio, i)
 				}
 			}
@@ -492,7 +497,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 			p := tracks[i].Properties
 			if isForcedSubName(p.TrackName) {
 				forcedCands = append(forcedCands, i)
-			} else if !containsAny(p.TrackName, forbiddenKeywords) && !p.HearingImpaired && !p.Commentary {
+			} else if !isSupplementary(p) {
 				mainCands = append(mainCands, i)
 			}
 		}

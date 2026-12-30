@@ -298,7 +298,7 @@ environment, mkv-audit looks up each show/movie on TMDB to determine its
    (e.g. a Canadian show with `original_language: "en"` and `origin_country: ["CA"]`
    gets `eng → en-CA`).
 2. `flag-original=1` is set on all tracks whose language matches the original language,
-   or a related one (see Keep rules) when no audio track matches it exactly.
+   or a related one (see Keep rules) when no main audio track matches it exactly.
 
 It reuses the TMDB IDs that mkv-tvshow or mkv-movie has cached for the library's type (a
 movie by the ID mkv-movie recorded for its files, or by title and year), and otherwise
@@ -326,8 +326,9 @@ warning, and the IDs confirmed that run are not saved to it.
 
 **`und_lang`** (optional, on library or override) — last-resort fallback language for
 tracks tagged `und` (undefined). Accepts an ISO 639-2/B code (`"eng"`) or IETF tag
-(`"en-US"`). Both `language` and `language-ietf` are updated. This is strictly a
-fallback: per-file inference (all other subtitle tracks share one language) always wins.
+(`"en-US"`). A region is used only for a language with no IETF tag of its own here
+(`"pt-BR"`); English, Japanese, Korean, French and Russian take theirs from `ietf` or
+TMDB. This is strictly a fallback: per-file inference (all other subtitle tracks share one language) always wins.
 Useful when a subtitle is the only track in the file — e.g. an anime movie with a
 single English subtitle mislabelled as `und`.
 

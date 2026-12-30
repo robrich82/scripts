@@ -24,6 +24,12 @@ func TestPlanTrim_LanguageForms(t *testing.T) {
 		{"de", "no", []string{"ger", "nno"}, nil},
 		{"sh", "en", []string{"srp", "eng"}, nil},
 		{"tl", "en", []string{"fil", "eng"}, nil},
+		{"hr", "en", []string{"hrv", "eng", "ger"}, []int{3}},
+		{"de", "nb", []string{"ger", "nor", "eng"}, []int{3}},
+		{"sh", "", []string{"srp", "ger"}, []int{2}},
+		{"sh", "", []string{"hrv", "ger"}, []int{2}},
+		{"sh", "", []string{"bos", "ger"}, []int{2}},
+		{"tl", "", []string{"fil", "ger"}, []int{2}},
 		// TMDB lists these under the broader language.
 		{"de", "", []string{"gsw", "ger", "eng"}, []int{3}},
 		{"it", "", []string{"nap", "ita", "eng"}, []int{3}},
@@ -88,15 +94,15 @@ func TestRunAll_RomanianIsNotRussian(t *testing.T) {
 }
 
 // Commentary in the original language doesn't show that the film's own audio is
-// tagged right, so nothing is removed.
+// tagged right, so nothing is removed and the commentary doesn't come first.
 func TestPlanTrim_CommentaryIsNotTheOriginal(t *testing.T) {
 	for _, lang := range []string{"spa", "und"} {
-		for _, name := range []string{"Director's Commentary", "Audio Description"} {
+		for _, name := range []string{"Director's Commentary", "Audio Description", "Descriptive Audio", ""} {
 			extra := audioTrack(2, lang, "A_AC3", 2, false)
-			extra.Properties.TrackName = name
+			extra.Properties.TrackName, extra.Properties.VisualImpaired = name, name == ""
 			plan := PlanTrim(MKVInfo{Tracks: []Track{audioTrack(1, "eng", "A_AC3", 6, true), extra}}, "spa", nil)
-			if len(plan.RemoveAudio) != 0 {
-				t.Errorf("%s %q: RemoveAudio = %v, want none", lang, name, trackIDs(plan.RemoveAudio))
+			if got := trackIDs(plan.KeepAudio); !intsEqual(got, []int{1, 2}) {
+				t.Errorf("%s %q: KeepAudio = %v, want [1 2]", lang, name, got)
 			}
 		}
 	}
@@ -137,6 +143,17 @@ func TestRelatedLanguage_ExactOriginalWins(t *testing.T) {
 	}
 }
 
+// The main track of a related language is the original when the exact one has
+// only commentary.
+func TestAnalyzeFile_CommentaryDoesNotUnflagRelatedOriginal(t *testing.T) {
+	extra := audioTrack(2, "srp", "A_AC3", 2, false)
+	extra.Properties.TrackName = "Commentary"
+	got := AnalyzeFile(MKVInfo{Tracks: []Track{audioTrack(1, "hrv", "A_AC3", 6, true), extra}}, AnalyzeOptions{OriginLang: "srp"}).Edits
+	if want := strings.Join(trackEdit(1, "flag-original", "1"), " "); !strings.Contains(strings.Join(got, " "), want) {
+		t.Errorf("edits = %v, want %s", got, want)
+	}
+}
+
 func countEdits(edits []string, needle string) int {
 	n := 0
 	for _, e := range edits {
@@ -153,7 +170,8 @@ func TestRunAll_UndLangKeepsRegion(t *testing.T) {
 	for _, tc := range []struct{ undLang, wantLang, wantTag string }{
 		{"pt-BR", "por", "pt-BR"},
 		{"zh_TW", "chi", "zh-TW"},
-		{"yue", "chi", "yue"},
+		{"YUE", "chi", "yue"},
+		{"pt-BRA", "por", ""},     // "bra" is Braj, not a region
 		{"en-GB", "eng", "en-US"}, // the IETF map wins
 		{"de", "ger", ""},
 	} {

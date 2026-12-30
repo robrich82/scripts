@@ -57,7 +57,7 @@ func sameLanguage(a, b string) bool { return languageGroup(a) == languageGroup(b
 // isSupplementary reports whether a track is commentary, audio description or
 // the like rather than the main dialogue.
 func isSupplementary(p TrackProperties) bool {
-	return containsAny(p.TrackName, forbiddenKeywords) || p.HearingImpaired || p.Commentary
+	return containsAny(p.TrackName, forbiddenKeywords) || p.HearingImpaired || p.VisualImpaired || p.Commentary
 }
 
 // PlanTrim decides which tracks to keep/remove and how to order audio and subtitles.
@@ -265,8 +265,7 @@ func subGroupWinnerFirst(lang string, group []Track) []Track {
 	for _, t := range group {
 		if isForcedSubName(t.Properties.TrackName) {
 			forced = append(forced, t)
-		} else if !containsAny(t.Properties.TrackName, forbiddenKeywords) &&
-			!t.Properties.HearingImpaired && !t.Properties.Commentary {
+		} else if !isSupplementary(t.Properties) {
 			mainCands = append(mainCands, t)
 		}
 	}
@@ -368,13 +367,19 @@ func orderedAudio(tracks []Track, originLang string) []Track {
 
 	// When original language is known and non-English, reorder groups:
 	// original language first, then ones related to it, then English, then others.
+	// One with only commentary or the like isn't put ahead of the main audio.
 	if originLang != "" && originLang != "und" && originLang != "eng" {
+		isOriginal := func(lang string) bool {
+			return sameLanguage(lang, originLang) && slices.ContainsFunc(groups[lang], func(t Track) bool {
+				return !isSupplementary(t.Properties)
+			})
+		}
 		var newOrder []string
-		if seenGroup[originLang] {
+		if isOriginal(originLang) {
 			newOrder = append(newOrder, originLang)
 		}
 		for _, lang := range groupOrder {
-			if lang != originLang && sameLanguage(lang, originLang) {
+			if lang != originLang && isOriginal(lang) {
 				newOrder = append(newOrder, lang)
 			}
 		}
@@ -382,7 +387,7 @@ func orderedAudio(tracks []Track, originLang string) []Track {
 			newOrder = append(newOrder, "eng")
 		}
 		for _, lang := range groupOrder {
-			if !sameLanguage(lang, originLang) && lang != "eng" {
+			if !isOriginal(lang) && lang != "eng" {
 				newOrder = append(newOrder, lang)
 			}
 		}

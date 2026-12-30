@@ -232,8 +232,9 @@ func resolveOriginLang(filePath, root string, lib *Library, origin OriginInfo) s
 }
 
 // resolveUndLang returns the configured language code or tag to use as a
-// last-resort fallback for "und" tracks. Per-directory overrides (most specific wins) take priority
-// over the library-level default. Returns "" when no fallback is configured.
+// last-resort fallback for "und" tracks. Per-directory overrides (most specific
+// wins) take priority over the library-level default. Returns "" when no
+// fallback is configured.
 func resolveUndLang(filePath, root string, lib *Library) string {
 	if lib == nil {
 		return ""

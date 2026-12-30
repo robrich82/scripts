@@ -27,6 +27,7 @@ func TestNormalizeLanguage(t *testing.T) {
 		{"cn", "chi"}, // TMDB's Cantonese
 		{"kr", "kor"},
 		{"jp", "jpn"},
+		{"japn", "jpn"},
 		{"ro", "rum"}, // not Russian
 		{"rum", "rum"},
 		{"jav", "jav"}, // Javanese, not Japanese
