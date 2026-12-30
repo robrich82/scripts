@@ -506,7 +506,7 @@ type trimCandidate struct {
 // interrupt at the prompt retags nothing.
 func retagOnlyAudio(ctx context.Context, tc trimCandidate, track Track, editor MKVEditor, prompter Prompter, all *bool, stats *Stats) {
 	basename := filepath.Base(tc.path)
-	ietf, hasIETF := lookupIETF(tc.ietfMap, tc.originLang)
+	ietf, hasIETF := tc.ietfMap[tc.originLang]
 	if !*all {
 		target := tc.originLang
 		if hasIETF {

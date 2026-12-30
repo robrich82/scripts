@@ -33,27 +33,30 @@ type LocalFixes struct {
 	Names int
 }
 
-// normalizeLanguage aggressively maps regional codes (en-US, ja_JP) to
-// ISO 639-2 three-letter codes.
+// languageAliases maps codes that toISO639B rejects, or reads as another
+// language, to the one they stand for in tags and in TMDB.
+var languageAliases = map[string]string{
+	"jp": "jpn", "jap": "jpn", "japn": "jpn",
+	"kr":  "kor",
+	"cn":  "chi", // TMDB's code for Cantonese
+	"enm": "eng", // Middle English
+}
+
+// normalizeLanguage converts a language code or tag (en-US, ja_JP, es) to its
+// ISO 639-2/B code. An empty code is "und"; an unknown one is only lowercased.
 func normalizeLanguage(code string) string {
 	if code == "" {
 		return "und"
 	}
 	c := strings.ToLower(strings.ReplaceAll(code, "_", "-"))
-	switch {
-	case strings.HasPrefix(c, "en") || c == "eng": // includes enm (Middle English)
-		return "eng"
-	case strings.HasPrefix(c, "ja") || strings.HasPrefix(c, "jp") || c == "jap" || c == "japn":
-		return "jpn"
-	case strings.HasPrefix(c, "ko") || strings.HasPrefix(c, "kr") || c == "kor":
-		return "kor"
-	case strings.HasPrefix(c, "fr"):
-		return "fre"
-	case strings.HasPrefix(c, "ru") || c == "rus":
-		return "rus"
-	default:
-		return c
+	primary, _, _ := strings.Cut(c, "-")
+	if iso, ok := languageAliases[primary]; ok {
+		return iso
 	}
+	if iso, ok := toISO639B(c); ok {
+		return iso
+	}
+	return c
 }
 
 // getIETFLanguage converts an ISO 639-2 code to its IETF/BCP-47 tag using
@@ -88,7 +91,7 @@ func effectiveIETFTag(norm string, opts AnalyzeOptions) string {
 	if opts.IETFMap != nil {
 		m = opts.IETFMap
 	}
-	if tag, ok := lookupIETF(m, norm); ok {
+	if tag, ok := m[norm]; ok {
 		return tag
 	}
 	return norm
@@ -210,7 +213,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 		if opts.IETFMap != nil {
 			effMap = opts.IETFMap
 		}
-		_, hasIETFMapping := lookupIETF(effMap, norm)
+		_, hasIETFMapping := effMap[norm]
 		needsLang := props.Language != norm
 		// Only update language-ietf for languages we have an explicit mapping
 		// for. Languages outside ietfMap (e.g. "ara", "ger", "chi") already
@@ -264,7 +267,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 				}
 				normIETF := effectiveIETFTag(inferredLang, opts)
 				normIETF = applyRegionKeyword(normIETF, props.TrackName)
-				_, hasIETFMapping := lookupIETF(effMap, inferredLang)
+				_, hasIETFMapping := effMap[inferredLang]
 				pairs := []string{"language", inferredLang}
 				if hasIETFMapping {
 					pairs = append(pairs, "language-ietf", normIETF)
@@ -295,7 +298,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 			}
 			normIETF := effectiveIETFTag(promoted, opts)
 			normIETF = applyRegionKeyword(normIETF, props.TrackName)
-			_, hasIETFMapping := lookupIETF(effMap, promoted)
+			_, hasIETFMapping := effMap[promoted]
 			pairs := []string{"language", promoted}
 			if hasIETFMapping {
 				pairs = append(pairs, "language-ietf", normIETF)
@@ -375,7 +378,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 		for i := range tracks {
 			props := &tracks[i].Properties
 			trackLang := normalizeLanguage(props.Language)
-			wantOriginal := trackLang == opts.OriginLang
+			wantOriginal := sameLanguage(trackLang, opts.OriginLang)
 			if wantOriginal && !props.OriginalLanguage {
 				res.Edits = append(res.Edits, trackEdit(tracks[i].ID, "flag-original", "1")...)
 				props.OriginalLanguage = true

@@ -30,6 +30,26 @@ type TrimPlan struct {
 	NeedsChange bool
 }
 
+// languageGroups maps a language to the broader one its audio may be tagged as,
+// or TMDB may list it under: Norwegian, Serbo-Croatian and Tagalog/Filipino.
+var languageGroups = map[string]string{
+	"nob": "nor", "nno": "nor",
+	"srp": "hbs", "hrv": "hbs", "bos": "hbs",
+	"fil": "tgl",
+}
+
+// languageGroup returns lang's group, or lang itself when it has none.
+func languageGroup(lang string) string {
+	if g, ok := languageGroups[lang]; ok {
+		return g
+	}
+	return lang
+}
+
+// sameLanguage reports whether two ISO 639-2/B codes are the same language or
+// in the same group.
+func sameLanguage(a, b string) bool { return languageGroup(a) == languageGroup(b) }
+
 // PlanTrim decides which tracks to keep/remove and how to order audio and subtitles.
 //
 // accountLangs lists the ISO 639-2/B audio languages configured for the Plex
@@ -42,7 +62,10 @@ type TrimPlan struct {
 //   - Keep if lang is one of accountLangs (someone watches in that language)
 //   - Keep if lang == "und" (language unknown; keep to be safe)
 //   - If originLang is empty or "und", all audio tracks are kept.
-//   - If no audio track would be kept, all are kept and listed in MismatchedAudio.
+//   - Languages in the same group (see languageGroups) count as one.
+//   - If no audio track is in originLang or "und", all are kept: one of them may
+//     be the original with a wrong tag.
+//   - If no audio track matches any of these, they are also listed in MismatchedAudio.
 //
 // Subtitle keep rules (always applied):
 //   - Keep if lang == "und"
@@ -80,7 +103,7 @@ func PlanTrim(info MKVInfo, originLang string, accountLangs []string) *TrimPlan 
 	unknownOrigin := originLang == "" || originLang == "und"
 	keepLang := map[string]bool{"und": true}
 	if !unknownOrigin {
-		keepLang[originLang] = true
+		keepLang[languageGroup(originLang)] = true
 	} else {
 		// Nothing is known about what is watched, so keep English as before
 		// rather than guessing.
@@ -88,7 +111,7 @@ func PlanTrim(info MKVInfo, originLang string, accountLangs []string) *TrimPlan 
 	}
 	for _, lang := range accountLangs {
 		if lang != "" {
-			keepLang[lang] = true
+			keepLang[languageGroup(lang)] = true
 		}
 	}
 
@@ -97,17 +120,23 @@ func PlanTrim(info MKVInfo, originLang string, accountLangs []string) *TrimPlan 
 	if unknownOrigin {
 		keptAudio = audioTracks
 	} else {
+		hasOriginal := false
 		for _, t := range audioTracks {
-			if keepLang[normalizeLanguage(t.Properties.Language)] {
+			lang := normalizeLanguage(t.Properties.Language)
+			if lang == "und" || sameLanguage(lang, originLang) {
+				hasOriginal = true
+			}
+			if keepLang[languageGroup(lang)] {
 				keptAudio = append(keptAudio, t)
 			} else {
 				plan.RemoveAudio = append(plan.RemoveAudio, t)
 			}
 		}
-		// Never trim away the last audio track.
-		if len(keptAudio) == 0 && len(audioTracks) > 0 {
+		if !hasOriginal {
+			if len(keptAudio) == 0 {
+				plan.MismatchedAudio = audioTracks
+			}
 			keptAudio = audioTracks
-			plan.MismatchedAudio = audioTracks
 			plan.RemoveAudio = nil
 		}
 	}
@@ -330,14 +359,16 @@ func orderedAudio(tracks []Track, originLang string) []Track {
 	// original-language first, then English, then others.
 	if originLang != "" && originLang != "und" && originLang != "eng" {
 		var newOrder []string
-		if seenGroup[originLang] {
-			newOrder = append(newOrder, originLang)
+		for _, lang := range groupOrder {
+			if sameLanguage(lang, originLang) {
+				newOrder = append(newOrder, lang)
+			}
 		}
 		if seenGroup["eng"] {
 			newOrder = append(newOrder, "eng")
 		}
 		for _, lang := range groupOrder {
-			if lang != originLang && lang != "eng" {
+			if !sameLanguage(lang, originLang) && lang != "eng" {
 				newOrder = append(newOrder, lang)
 			}
 		}

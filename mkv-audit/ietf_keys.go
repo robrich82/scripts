@@ -23,8 +23,7 @@ var iso639B = map[string]string{
 
 // toISO639B converts a language code or tag to its ISO 639-2/B code, so "en",
 // "en-US" and "ENG" all give "eng". It reports false for anything that isn't a
-// known language code. Unlike normalizeLanguage it doesn't match by prefix,
-// which would turn "rum" (Romanian) into "rus".
+// known language code.
 func toISO639B(lang string) (string, bool) {
 	code := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(lang), "_", "-"))
 	code, _, _ = strings.Cut(code, "-")
@@ -39,20 +38,6 @@ func toISO639B(lang string) (string, bool) {
 		code = b
 	}
 	return code, true
-}
-
-// lookupIETF returns the tag m has for lang. m's keys are ISO 639-2/B, but lang
-// may come from und_lang or TMDB as "de" or "deu", so those forms match too.
-func lookupIETF(m map[string]string, lang string) (string, bool) {
-	if tag, ok := m[lang]; ok {
-		return tag, true
-	}
-	code, ok := toISO639B(lang)
-	if !ok {
-		return "", false
-	}
-	tag, ok := m[code]
-	return tag, ok
 }
 
 // normalizeIETFKeys returns a copy of lib whose "ietf" override keys are ISO
