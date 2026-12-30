@@ -71,7 +71,7 @@ func SetLyricsTimestamps(ctx context.Context, root string, timer FileTimer) (Lyr
 		}
 		dir := filepath.Dir(path)
 		dirFiles[dir] = append(dirFiles[dir], d.Name())
-		if isLyrics(d.Name()) {
+		if isLyrics(d.Name()) && d.Type().IsRegular() { // a link would date its target
 			lyrics = append(lyrics, path)
 		}
 		return nil

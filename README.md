@@ -9,7 +9,7 @@ A collection of Go command-line utilities for managing MKV media files, CBZ comi
 | [cbz-fix](#cbz-fix) | Normalise CBZ archives: rename cover, insert blank page, renumber pages |
 | [mkv-audit](#mkv-audit) | Normalize MKV track language codes and default/forced flags |
 | [mkv-movie](#mkv-movie) | Tag movie MKVs with full metadata from TMDB and sync timestamps |
-| [mkv-music](#mkv-music) | Fuzzy-match video files to audio files for renaming; sync audio file timestamps |
+| [mkv-music](#mkv-music) | Fuzzy-match video files to audio files for renaming; sync audio and lyrics file timestamps |
 | [mkv-tvshow](#mkv-tvshow) | Tag TV episode MKVs with metadata from TMDB |
 | [sw-update](#sw-update) | Track and install software updates from GitHub releases or web pages |
 

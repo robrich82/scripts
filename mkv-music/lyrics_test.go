@@ -67,17 +67,20 @@ func TestSongFor(t *testing.T) {
 }
 
 func TestSyncLyrics_CopiesSongDates(t *testing.T) {
-	root := artistDirs(t, "A/X/01 - One.flac", "A/X/01 - One.lrc", "A/Y/01 - One.lrc")
+	root := artistDirs(t, "A/X/01 - One.flac", "A/X/01 - One.lrc", "A/Y/01 - One.lrc", "A/Z/01 - One.flac", "A/Z/01 - One.LRC")
 	setDate(t, root, "A/X/01 - One.flac", songDate)
 	setDate(t, root, "A/X/01 - One.lrc", lyricsDate)
 	setDate(t, root, "A/Y/01 - One.lrc", lyricsDate)
+	setDate(t, root, "A/Z/01 - One.flac", songDate)
+	setDate(t, root, "A/Z/01 - One.LRC", lyricsDate)
 
 	out := captureStdout(t, func() { syncLyrics(t.Context(), root, &win32FileTimer{}) })
-	if !strings.Contains(out, "Lyrics timestamps: 1 updated, 0 failed") {
+	if !strings.Contains(out, "Lyrics timestamps: 2 updated, 0 failed") {
 		t.Errorf("output = %q", out)
 	}
 	assertDate(t, root, "A/X/01 - One.lrc", songDate)
 	assertDate(t, root, "A/X/01 - One.flac", songDate)
+	assertDate(t, root, "A/Z/01 - One.LRC", songDate)
 	assertDate(t, root, "A/Y/01 - One.lrc", lyricsDate) // its song is not in this directory
 
 	if out := captureStdout(t, func() { syncLyrics(t.Context(), root, &win32FileTimer{}) }); out != "" {
@@ -110,6 +113,46 @@ func TestSyncLyrics_FailureIsCounted(t *testing.T) {
 	if !strings.Contains(out, "[LYRICS] Error: 01 - One.lrc: denied") || !strings.Contains(out, "0 updated, 1 failed") {
 		t.Errorf("output = %q", out)
 	}
+}
+
+// createdTimer has a creation time to copy, and fails as told.
+type createdTimer struct {
+	fakeFileTimer
+	createdErr error
+}
+
+func (c *createdTimer) CreationTime(string) (time.Time, bool, error) {
+	return songDate, c.createdErr == nil, c.createdErr
+}
+
+func TestSyncLyrics_CreationTimeFailuresAreCounted(t *testing.T) {
+	denied := errors.New("denied")
+	for name, timer := range map[string]*createdTimer{
+		"read": {createdErr: denied},
+		"set":  {fakeFileTimer: fakeFileTimer{setCreationTimeErr: denied}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := artistDirs(t, "A/01 - One.flac", "A/01 - One.lrc")
+			var stats LyricsStats
+			captureStdout(t, func() { stats, _ = SetLyricsTimestamps(t.Context(), root, timer) })
+			if stats != (LyricsStats{Failed: 1}) {
+				t.Errorf("stats = %+v, want 1 failed", stats)
+			}
+		})
+	}
+}
+
+func TestSyncLyrics_LinkIsLeftAlone(t *testing.T) {
+	root := artistDirs(t, "A/01 - One.flac", "A/target.txt")
+	setDate(t, root, "A/01 - One.flac", songDate)
+	setDate(t, root, "A/target.txt", lyricsDate)
+	if err := os.Symlink("target.txt", filepath.Join(root, "A", "01 - One.lrc")); err != nil {
+		t.Skipf("can't create symlinks: %v", err)
+	}
+	if stats, err := SetLyricsTimestamps(t.Context(), root, &win32FileTimer{}); err != nil || stats != (LyricsStats{}) {
+		t.Errorf("stats = %+v, err %v", stats, err)
+	}
+	assertDate(t, root, "A/target.txt", lyricsDate)
 }
 
 func TestSyncLyrics_Interrupted(t *testing.T) {
