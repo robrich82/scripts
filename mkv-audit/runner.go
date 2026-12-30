@@ -1018,8 +1018,9 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 					basename, tc.originLang, strings.Join(langs, ", "))
 			}
 			// With one audio track the tag is the likely mistake, so offer to
-			// fix it. With several it isn't clear which one to retag.
-			if len(plan.MismatchedAudio) == 1 {
+			// fix it. With several it isn't clear which one to retag. mkvmerge
+			// reads a Serbo-Croatian ("hbs") tag back as "und", so never write it.
+			if len(plan.MismatchedAudio) == 1 && tc.originLang != "hbs" {
 				retagOnlyAudio(ctx, tc, plan.MismatchedAudio[0], editor, prompter, &retagAll, &stats)
 			}
 			if ctx.Err() != nil {

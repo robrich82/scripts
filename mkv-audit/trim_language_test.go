@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -23,6 +24,13 @@ func TestPlanTrim_LanguageForms(t *testing.T) {
 		{"de", "no", []string{"ger", "nno"}, nil},
 		{"sh", "en", []string{"srp", "eng"}, nil},
 		{"tl", "en", []string{"fil", "eng"}, nil},
+		// TMDB lists these under the broader language.
+		{"de", "", []string{"gsw", "ger", "eng"}, []int{3}},
+		{"it", "", []string{"nap", "ita", "eng"}, []int{3}},
+		{"sr", "", []string{"cnr", "srp", "eng"}, []int{3}},
+		{"ak", "", []string{"twi", "aka", "eng"}, []int{3}},
+		{"fr", "", []string{"frm", "fre", "eng"}, []int{3}},
+		{"es", "", []string{"spa", "mul", "eng"}, []int{3}},
 		// The original isn't there, so any track may be it with a wrong tag.
 		{"ja", "en", []string{"eng", "ger"}, nil},
 		{"xx", "en", []string{"eng", "ger"}, nil},
@@ -76,5 +84,121 @@ func TestRunAll_RomanianIsNotRussian(t *testing.T) {
 	}
 	if len(rem.plans) != 1 || !intsEqual(trackIDs(rem.plans[0].RemoveAudio), []int{2}) {
 		t.Errorf("plans = %+v, want one removing track 2", rem.plans)
+	}
+}
+
+// Commentary in the original language doesn't show that the film's own audio is
+// tagged right, so nothing is removed.
+func TestPlanTrim_CommentaryIsNotTheOriginal(t *testing.T) {
+	for _, lang := range []string{"spa", "und"} {
+		for _, name := range []string{"Director's Commentary", "Audio Description"} {
+			extra := audioTrack(2, lang, "A_AC3", 2, false)
+			extra.Properties.TrackName = name
+			plan := PlanTrim(MKVInfo{Tracks: []Track{audioTrack(1, "eng", "A_AC3", 6, true), extra}}, "spa", nil)
+			if len(plan.RemoveAudio) != 0 {
+				t.Errorf("%s %q: RemoveAudio = %v, want none", lang, name, trackIDs(plan.RemoveAudio))
+			}
+		}
+	}
+}
+
+// English audio kept only because the original is missing keeps its signs track.
+func TestPlanTrim_KeptEnglishAudioKeepsForcedSubs(t *testing.T) {
+	for _, tc := range []struct {
+		first   string
+		removed []int
+	}{{"ger", nil}, {"jpn", []int{4}}} {
+		plan := PlanTrim(MKVInfo{Tracks: []Track{
+			audioTrack(1, tc.first, "A_AC3", 6, true), audioTrack(2, "eng", "A_AC3", 6, false),
+			subTrack(3, "eng", "S_TEXT/ASS", "Full", true, false), subTrack(4, "eng", "S_TEXT/ASS", "Signs", false, true),
+		}}, "jpn", nil)
+		if got := trackIDs(plan.RemoveSubs); !intsEqual(got, tc.removed) {
+			t.Errorf("%s: RemoveSubs = %v, want %v", tc.first, got, tc.removed)
+		}
+	}
+}
+
+// With the exact original there, a related language is kept but comes second and
+// isn't flagged. Without it, the related one is taken as the original.
+func TestRelatedLanguage_ExactOriginalWins(t *testing.T) {
+	both := MKVInfo{Tracks: []Track{audioTrack(1, "hrv", "A_AC3", 6, true), audioTrack(2, "srp", "A_AC3", 6, false)}}
+	if got := trackIDs(PlanTrim(both, "srp", nil).KeepAudio); !intsEqual(got, []int{2, 1}) {
+		t.Errorf("KeepAudio = %v, want [2 1]", got)
+	}
+	for _, tc := range []struct {
+		tracks []Track
+		want   int
+	}{{both.Tracks, 2}, {both.Tracks[:1], 1}} {
+		got := AnalyzeFile(MKVInfo{Tracks: tc.tracks}, AnalyzeOptions{OriginLang: "srp"}).Edits
+		want := strings.Join(trackEdit(tc.want, "flag-original", "1"), " ")
+		if countEdits(got, "flag-original=1") != 1 || !strings.Contains(strings.Join(got, " "), want) {
+			t.Errorf("edits = %v, want only %s", got, want)
+		}
+	}
+}
+
+func countEdits(edits []string, needle string) int {
+	n := 0
+	for _, e := range edits {
+		if strings.Contains(e, needle) {
+			n++
+		}
+	}
+	return n
+}
+
+// und_lang's region is written for a language without an IETF mapping, and a
+// second run finds nothing to change.
+func TestRunAll_UndLangKeepsRegion(t *testing.T) {
+	for _, tc := range []struct{ undLang, wantLang, wantTag string }{
+		{"pt-BR", "por", "pt-BR"},
+		{"zh_TW", "chi", "zh-TW"},
+		{"yue", "chi", "yue"},
+		{"en-GB", "eng", "en-US"}, // the IETF map wins
+		{"de", "ger", ""},
+	} {
+		dir := t.TempDir()
+		makeMKVFile(t, dir, "film.mkv")
+		lib := &Library{Path: dir, UndLang: tc.undLang}
+		run := func(lang, tag string) *editRecorder {
+			track := subTrack(1, lang, "S_TEXT/UTF8", "", true, false)
+			track.Properties.LanguageIETF = tag
+			ed := &editRecorder{}
+			captureStdout(t, func() {
+				_, _ = RunAll(t.Context(), dir, t.TempDir(), lib, &fakeIdentifier{info: &MKVInfo{Tracks: []Track{track}}},
+					ed, &prefixPrompter{}, nil, &recordingRemuxer{}, nil, time.Time{})
+			})
+			return ed
+		}
+		ed := run("und", "und")
+		if len(ed.edits) != 1 || !hasEdit(ed.edits[0], "language="+tc.wantLang) ||
+			hasEdit(ed.edits[0], "language-ietf=") != (tc.wantTag != "") ||
+			!hasEdit(ed.edits[0], tc.wantTag) {
+			t.Errorf("%s: edits = %v, want %s %s", tc.undLang, ed.edits, tc.wantLang, tc.wantTag)
+		}
+		if again := run(tc.wantLang, tc.wantTag); len(again.edits) != 0 {
+			t.Errorf("%s: second run edits = %v, want none", tc.undLang, again.edits)
+		}
+	}
+}
+
+// mkvmerge reads "hbs" back as "und", so a wrong tag isn't replaced with it.
+func TestRunAll_NoRetagToSerboCroatian(t *testing.T) {
+	for origin, want := range map[string]int{"sh": 0, "sr": 1} {
+		dir := t.TempDir()
+		makeMKVFile(t, dir, "film.mkv")
+		lib := &Library{Path: dir, Overrides: []DirOverride{{Path: ".", OriginLang: origin}}}
+		info := &MKVInfo{Tracks: []Track{audioTrack(1, "spa", "A_AC3", 6, true)}}
+		ed, pr := &editRecorder{}, &prefixPrompter{answers: map[string]string{"[RETAG]": "y"}}
+		captureStdout(t, func() {
+			_, _ = RunAll(t.Context(), dir, t.TempDir(), lib, &fakeIdentifier{info: info}, ed, pr, nil, &recordingRemuxer{}, nil, time.Time{})
+		})
+		got := 0
+		for _, e := range ed.edits {
+			got += countEdits(e, "language=")
+		}
+		if got != want {
+			t.Errorf("origin %s: %d language edits (%v), want %d", origin, got, ed.edits, want)
+		}
 	}
 }

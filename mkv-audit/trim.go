@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -31,11 +32,14 @@ type TrimPlan struct {
 }
 
 // languageGroups maps a language to the broader one its audio may be tagged as,
-// or TMDB may list it under: Norwegian, Serbo-Croatian and Tagalog/Filipino.
+// or TMDB may list it under, having only two-letter codes.
 var languageGroups = map[string]string{
-	"nob": "nor", "nno": "nor",
-	"srp": "hbs", "hrv": "hbs", "bos": "hbs",
-	"fil": "tgl",
+	"nob": "nor", "nno": "nor", // Norwegian
+	"srp": "hbs", "hrv": "hbs", "bos": "hbs", "cnr": "hbs", // Serbo-Croatian
+	"fil": "tgl",               // Filipino, Tagalog
+	"gsw": "ger",               // Swiss German
+	"nap": "ita", "scn": "ita", // Neapolitan, Sicilian
+	"twi": "aka", "fat": "aka", // Akan
 }
 
 // languageGroup returns lang's group, or lang itself when it has none.
@@ -46,9 +50,15 @@ func languageGroup(lang string) string {
 	return lang
 }
 
-// sameLanguage reports whether two ISO 639-2/B codes are the same language or
-// in the same group.
+// sameLanguage reports whether two normalizeLanguage codes are the same language
+// or in the same group.
 func sameLanguage(a, b string) bool { return languageGroup(a) == languageGroup(b) }
+
+// isSupplementary reports whether a track is commentary, audio description or
+// the like rather than the main dialogue.
+func isSupplementary(p TrackProperties) bool {
+	return containsAny(p.TrackName, forbiddenKeywords) || p.HearingImpaired || p.Commentary
+}
 
 // PlanTrim decides which tracks to keep/remove and how to order audio and subtitles.
 //
@@ -60,27 +70,26 @@ func sameLanguage(a, b string) bool { return languageGroup(a) == languageGroup(b
 // Audio keep rules (applied when originLang is non-empty and not "und"):
 //   - Keep if lang == originLang (the content's original language)
 //   - Keep if lang is one of accountLangs (someone watches in that language)
-//   - Keep if lang == "und" (language unknown; keep to be safe)
+//   - Keep if lang is "und" or "mul" (may include the original; keep to be safe)
 //   - If originLang is empty or "und", all audio tracks are kept.
 //   - Languages in the same group (see languageGroups) count as one.
-//   - If no audio track is in originLang or "und", all are kept: one of them may
-//     be the original with a wrong tag.
+//   - If no main audio track (see isSupplementary) is in originLang or "und",
+//     all are kept: one of them may be the original with a wrong tag.
 //   - If no audio track matches any of these, they are also listed in MismatchedAudio.
 //
 // Subtitle keep rules (always applied):
 //   - Keep if lang == "und"
 //   - Keep non-forced "eng" subtitles
-//   - Keep forced/signs "eng" subtitles only when English audio is also kept,
-//     i.e. English is the original language or an account watches the English
-//     dub and so needs the signs/songs track. With nobody watching in English
-//     they are dead weight, so they are removed.
+//   - Keep forced/signs "eng" subtitles only when English audio is also kept, or
+//     English is the original or an account language. With nobody watching in
+//     English they are dead weight, so they are removed.
 //   - All other subtitle tracks are removed.
 //
 // Audio ordering:
 //   - Within each language group the best-quality track (most channels, then
 //     codec priority) is placed first, with commentary/SDH tracks last.
 //   - When originLang is known and non-English, the original-language group
-//     appears before English.
+//     appears before English, and languages related to it follow it.
 //
 // Subtitle ordering:
 //   - Within each language group the best main subtitle (by region score and
@@ -101,7 +110,7 @@ func PlanTrim(info MKVInfo, originLang string, accountLangs []string) *TrimPlan 
 	// Languages whose audio someone actually watches: the content's original
 	// language plus every Plex account's configured preference.
 	unknownOrigin := originLang == "" || originLang == "und"
-	keepLang := map[string]bool{"und": true}
+	keepLang := map[string]bool{"und": true, "mul": true}
 	if !unknownOrigin {
 		keepLang[languageGroup(originLang)] = true
 	} else {
@@ -123,7 +132,7 @@ func PlanTrim(info MKVInfo, originLang string, accountLangs []string) *TrimPlan 
 		hasOriginal := false
 		for _, t := range audioTracks {
 			lang := normalizeLanguage(t.Properties.Language)
-			if lang == "und" || sameLanguage(lang, originLang) {
+			if (lang == "und" || sameLanguage(lang, originLang)) && !isSupplementary(t.Properties) {
 				hasOriginal = true
 			}
 			if keepLang[languageGroup(lang)] {
@@ -155,13 +164,16 @@ func PlanTrim(info MKVInfo, originLang string, accountLangs []string) *TrimPlan 
 	// --- Subtitles: English + und only, with within-lang winner-first reordering.
 	// Forced/signs English subtitles are kept only when English audio is kept,
 	// since they exist to caption on-screen text for someone watching in English.
+	keepEngForced := keepLang["eng"] || slices.ContainsFunc(keptAudio, func(t Track) bool {
+		return normalizeLanguage(t.Properties.Language) == "eng"
+	})
 	var keptSubs []Track
 	for _, t := range subTracks {
 		lang := normalizeLanguage(t.Properties.Language)
 		forced := isForcedSubName(t.Properties.TrackName)
 		switch {
 		case lang == "und",
-			lang == "eng" && (!forced || keepLang["eng"]):
+			lang == "eng" && (!forced || keepEngForced):
 			keptSubs = append(keptSubs, t)
 		default:
 			plan.RemoveSubs = append(plan.RemoveSubs, t)
@@ -209,8 +221,7 @@ func audioGroupWinnerFirst(group []Track) []Track {
 	}
 	var clean, flagged []Track
 	for _, t := range group {
-		p := t.Properties
-		if !containsAny(p.TrackName, forbiddenKeywords) && !p.HearingImpaired && !p.Commentary {
+		if !isSupplementary(t.Properties) {
 			clean = append(clean, t)
 		} else {
 			flagged = append(flagged, t)
@@ -356,11 +367,14 @@ func orderedAudio(tracks []Track, originLang string) []Track {
 	}
 
 	// When original language is known and non-English, reorder groups:
-	// original-language first, then English, then others.
+	// original language first, then ones related to it, then English, then others.
 	if originLang != "" && originLang != "und" && originLang != "eng" {
 		var newOrder []string
+		if seenGroup[originLang] {
+			newOrder = append(newOrder, originLang)
+		}
 		for _, lang := range groupOrder {
-			if sameLanguage(lang, originLang) {
+			if lang != originLang && sameLanguage(lang, originLang) {
 				newOrder = append(newOrder, lang)
 			}
 		}
