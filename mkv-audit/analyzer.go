@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"golang.org/x/text/language"
 )
 
 // AnalysisResult is the output of analyzing a single MKV file.
@@ -33,27 +35,48 @@ type LocalFixes struct {
 	Names int
 }
 
-// normalizeLanguage aggressively maps regional codes (en-US, ja_JP) to
-// ISO 639-2 three-letter codes.
+// languageAliases maps codes that toISO639B rejects, or reads as another
+// language, to the one they stand for in tags and in TMDB.
+var languageAliases = map[string]string{
+	"jp": "jpn", "jap": "jpn", "japn": "jpn",
+	"kr":  "kor",
+	"cn":  "chi",               // TMDB's code for Cantonese
+	"cmn": "chi", "yue": "chi", // as mkvmerge reports them
+	"enm": "eng",               // Middle English
+	"frm": "fre", "fro": "fre", // Middle and Old French
+}
+
+// normalizeLanguage converts a language code or tag (en-US, ja_JP, es) to its
+// ISO 639-2/B code. An empty code is "und"; an unknown one is only lowercased.
 func normalizeLanguage(code string) string {
 	if code == "" {
 		return "und"
 	}
 	c := strings.ToLower(strings.ReplaceAll(code, "_", "-"))
-	switch {
-	case strings.HasPrefix(c, "en") || c == "eng": // includes enm (Middle English)
-		return "eng"
-	case strings.HasPrefix(c, "ja") || strings.HasPrefix(c, "jp") || c == "jap" || c == "japn":
-		return "jpn"
-	case strings.HasPrefix(c, "ko") || strings.HasPrefix(c, "kr") || c == "kor":
-		return "kor"
-	case strings.HasPrefix(c, "fr"):
-		return "fre"
-	case strings.HasPrefix(c, "ru") || c == "rus":
-		return "rus"
-	default:
-		return c
+	primary, _, _ := strings.Cut(c, "-")
+	if iso, ok := languageAliases[primary]; ok {
+		return iso
 	}
+	if iso, ok := toISO639B(c); ok {
+		return iso
+	}
+	return c
+}
+
+// undLangTag returns the IETF tag to write for an und_lang that says more than
+// its ISO 639-2/B code does: one with a region, or "cmn" or "yue". Otherwise "".
+func undLangTag(undLang string) string {
+	tag := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(undLang), "_", "-"))
+	if !strings.Contains(tag, "-") && tag != "cmn" && tag != "yue" {
+		return ""
+	}
+	// mkvpropedit refuses deprecated codes such as "UK" and "in", so replace them.
+	// A typo such as "pt-BRA" can parse as another language; write no tag then.
+	t, err := (language.DeprecatedBase | language.DeprecatedRegion).Parse(tag)
+	if err != nil || normalizeLanguage(t.String()) != normalizeLanguage(tag) {
+		return ""
+	}
+	return t.String()
 }
 
 // getIETFLanguage converts an ISO 639-2 code to its IETF/BCP-47 tag using
@@ -71,11 +94,13 @@ type AnalyzeOptions struct {
 	IETFMap map[string]string
 	// OriginLang is the ISO 639-2/B code of the content's original language
 	// as reported by TMDB (e.g. "eng", "jpn"). When set, flag-original is
-	// normalised on all tracks: 1 for tracks in that language, 0 for others.
+	// normalised on all tracks: 1 for tracks in that language, or in a related
+	// one when no main audio track is in it, and 0 for others.
 	// "" disables flag-original processing.
 	OriginLang string
-	// UndLang is the ISO 639-2/B code to use as a last-resort fallback for
+	// UndLang is the language code or tag to use as a last-resort fallback for
 	// tracks whose language is "und" and cannot be inferred from context.
+	// Its region is written only for a language the IETF map doesn't cover.
 	// Derived from Library.UndLang / DirOverride.UndLang in config.json.
 	// "" disables the fallback.
 	UndLang string
@@ -88,7 +113,7 @@ func effectiveIETFTag(norm string, opts AnalyzeOptions) string {
 	if opts.IETFMap != nil {
 		m = opts.IETFMap
 	}
-	if tag, ok := lookupIETF(m, norm); ok {
+	if tag, ok := m[norm]; ok {
 		return tag
 	}
 	return norm
@@ -210,7 +235,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 		if opts.IETFMap != nil {
 			effMap = opts.IETFMap
 		}
-		_, hasIETFMapping := lookupIETF(effMap, norm)
+		_, hasIETFMapping := effMap[norm]
 		needsLang := props.Language != norm
 		// Only update language-ietf for languages we have an explicit mapping
 		// for. Languages outside ietfMap (e.g. "ara", "ger", "chi") already
@@ -264,7 +289,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 				}
 				normIETF := effectiveIETFTag(inferredLang, opts)
 				normIETF = applyRegionKeyword(normIETF, props.TrackName)
-				_, hasIETFMapping := lookupIETF(effMap, inferredLang)
+				_, hasIETFMapping := effMap[inferredLang]
 				pairs := []string{"language", inferredLang}
 				if hasIETFMapping {
 					pairs = append(pairs, "language-ietf", normIETF)
@@ -283,7 +308,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 	// Runs after 1b so that per-file inference (other subtitle tracks) always
 	// takes priority over the library/directory fallback.
 	if opts.UndLang != "" {
-		promoted := opts.UndLang
+		promoted, configuredTag := normalizeLanguage(opts.UndLang), undLangTag(opts.UndLang)
 		effMap := ietfMap
 		if opts.IETFMap != nil {
 			effMap = opts.IETFMap
@@ -295,7 +320,10 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 			}
 			normIETF := effectiveIETFTag(promoted, opts)
 			normIETF = applyRegionKeyword(normIETF, props.TrackName)
-			_, hasIETFMapping := lookupIETF(effMap, promoted)
+			_, hasIETFMapping := effMap[promoted]
+			if !hasIETFMapping && configuredTag != "" {
+				normIETF, hasIETFMapping = configuredTag, true
+			}
 			pairs := []string{"language", promoted}
 			if hasIETFMapping {
 				pairs = append(pairs, "language-ietf", normIETF)
@@ -372,10 +400,16 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 	// two-pass loop where run 1 inherits the language and run 2 then sets the flag.
 	// Skipped when OriginLang is empty or "und".
 	if opts.OriginLang != "" && opts.OriginLang != "und" {
+		// A related language counts only when no main audio is in the exact one, so a
+		// Croatian dub isn't marked as the original of a Serbian title.
+		hasExact := slices.ContainsFunc(audioTracks, func(i int) bool {
+			p := tracks[i].Properties
+			return normalizeLanguage(p.Language) == opts.OriginLang && !isSupplementary(p)
+		})
 		for i := range tracks {
 			props := &tracks[i].Properties
 			trackLang := normalizeLanguage(props.Language)
-			wantOriginal := trackLang == opts.OriginLang
+			wantOriginal := trackLang == opts.OriginLang || (!hasExact && sameLanguage(trackLang, opts.OriginLang))
 			if wantOriginal && !props.OriginalLanguage {
 				res.Edits = append(res.Edits, trackEdit(tracks[i].ID, "flag-original", "1")...)
 				props.OriginalLanguage = true
@@ -408,7 +442,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 			var cleanAudio []int
 			for _, i := range langAudios {
 				p := tracks[i].Properties
-				if !containsAny(p.TrackName, forbiddenKeywords) && !p.HearingImpaired && !p.Commentary {
+				if !isSupplementary(p) {
 					cleanAudio = append(cleanAudio, i)
 				}
 			}
@@ -464,7 +498,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 			p := tracks[i].Properties
 			if isForcedSubName(p.TrackName) {
 				forcedCands = append(forcedCands, i)
-			} else if !containsAny(p.TrackName, forbiddenKeywords) && !p.HearingImpaired && !p.Commentary {
+			} else if !isSupplementary(p) {
 				mainCands = append(mainCands, i)
 			}
 		}

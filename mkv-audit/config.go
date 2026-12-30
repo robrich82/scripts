@@ -8,7 +8,8 @@ var targetLangs = []string{"eng", "jpn", "kor"}
 // such as "British" or "Australian" are intentionally excluded from this list
 // and are handled via engSubRegionPriority instead.
 var forbiddenKeywords = []string{
-	"commentary", "sdh", "description", "cc", "regional",
+	"commentary", "sdh", "cc", "regional",
+	"description", "descriptive", "described", "visually impaired", // audio description
 }
 
 // sdhKeywords identify tracks intended for viewers with hearing impairments

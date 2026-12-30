@@ -21,6 +21,20 @@ func TestNormalizeLanguage(t *testing.T) {
 		{"fre", "fre"},
 		{"ru", "rus"},
 		{"rus", "rus"},
+		{"es", "spa"},
+		{"es-MX", "spa"},
+		{"de", "ger"},
+		{"cn", "chi"}, // TMDB's Cantonese
+		{"kr", "kor"},
+		{"jp", "jpn"},
+		{"japn", "jpn"},
+		{"fro", "fre"},
+		{"ro", "rum"}, // not Russian
+		{"rum", "rum"},
+		{"jav", "jav"}, // Javanese, not Japanese
+		{"fry", "fry"}, // Frisian, not French
+		{"kok", "kok"}, // Konkani, not Korean
+		{"xx", "xx"},
 		{"und", "und"},
 		{"", "und"},
 	}

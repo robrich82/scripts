@@ -231,9 +231,10 @@ func resolveOriginLang(filePath, root string, lib *Library, origin OriginInfo) s
 	return origin.OrigLangISO()
 }
 
-// resolveUndLang returns the ISO 639-2/B code to use as a last-resort fallback
-// for "und" tracks. Per-directory overrides (most specific wins) take priority
-// over the library-level default. Returns "" when no fallback is configured.
+// resolveUndLang returns the configured language code or tag to use as a
+// last-resort fallback for "und" tracks. Per-directory overrides (most specific
+// wins) take priority over the library-level default. Returns "" when no
+// fallback is configured.
 func resolveUndLang(filePath, root string, lib *Library) string {
 	if lib == nil {
 		return ""
@@ -253,13 +254,10 @@ func resolveUndLang(filePath, root string, lib *Library) string {
 			}
 		}
 		if found != "" {
-			return normalizeLanguage(found)
+			return found
 		}
 	}
-	if lib.UndLang != "" {
-		return normalizeLanguage(lib.UndLang)
-	}
-	return ""
+	return lib.UndLang
 }
 
 // contentRootDir returns the first path component of filePath relative to

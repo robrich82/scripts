@@ -167,7 +167,7 @@ Normalizes MKV/MKA track metadata in bulk:
 - `flag-original` on tracks whose language matches the content's original language (requires TMDB)
 - Track ordering by codec quality (e.g. TrueHD before AC3)
 - **Container conversion**: other video files (`.mp4`, `.m4v`, `.avi`, `.mpg`/`.mpeg`, `.mov`, `.ts`, `.tts`, `.m2ts`, `.webm`, `.flv`) are remuxed to `<name>.mkv`, which keeps the original's modification and creation times. The original is deleted once the MKV has every source track. A file is skipped with a warning when `<name>.mkv` already exists or `mkvmerge` can't read it (e.g. `.wmv`)
-- **Track trimming** (with prompt): removes audio tracks not in the original or English language, removes non-English subtitles, and reorders tracks so that the best-quality track for each language is physically first (for Plex compatibility)
+- **Track trimming** (with prompt): removes audio tracks in neither the original language nor one a Plex account watches in, removes non-English subtitles, and reorders tracks so that the best-quality track for each language is physically first (for Plex compatibility)
 
 ### Usage
 
@@ -218,7 +218,7 @@ removed or reordered. For each such file it prints what will change and prompts:
 - **`a`** — remux this and all remaining files without further prompting
 
 Keep rules:
-- **Audio**: retain tracks in the original language and in any language a Plex account is configured to watch in (see below); all others are removed. If the original language is unknown (no TMDB lookup), all audio is kept. Trim never removes the last audio track: when no track is in a kept language, all audio is kept with a warning to check the language tags. When that is the file's only audio track, it also offers to retag it as the original language (`y/n/a`).
+- **Audio**: retain tracks in the original language and in any language a Plex account is configured to watch in (see below); all others are removed. If the original language is unknown (no TMDB lookup), all audio is kept. If no track is in the original language or `und`, commentary and audio description aside, all audio is kept, since one of them may be the original with a wrong tag. When no track is in a kept language at all, it also warns to check the language tags, and when that is the file's only audio track, it offers to retag it as the original language (`y/n/a`). Related languages count as one here: Norwegian (`nor`, `nob`, `nno`), Serbo-Croatian (`srp`, `hrv`, `bos`, `cnr`), Tagalog and Filipino, German and Swiss German, Italian with Neapolitan and Sicilian, and Akan (`aka`, `twi`, `fat`).
 - **Subtitles**: retain English and undetermined (`und`) tracks only. Forced/signs English subtitles are kept only when English audio is also kept — they exist to caption on-screen text for someone watching in English, so with nobody watching in English they are removed. A track named "Dialogue & Signs" is a full track, not a forced one, unless its name also says "forced".
 
 #### Per-account audio languages
@@ -242,10 +242,10 @@ content that means English audio is removed. Set `language`/`alt-language`/
 `alt2-language` to `"en"` for any title whose English dub you want to keep.
 
 Ordering rules (Plex uses the first track for a language, ignoring the default flag):
-- **Audio order**: within each language group, the best-quality track (most channels, then codec priority) is placed first, with commentary/SDH tracks last. When the original language is non-English, the original-language group precedes English.
+- **Audio order**: within each language group, the best-quality track (most channels, then codec priority) is placed first, with commentary/SDH tracks last. When the original language is non-English, the original-language group precedes English unless it holds only commentary or audio description, and languages related to it come next to it.
 - **Subtitle order**: within each language group, the best main subtitle (by region score and codec priority) is placed first, with forced/signs tracks last.
 
-Tracks with undetermined (`und`) language are always kept.
+Tracks with undetermined (`und`) language, and audio tagged as multiple languages (`mul`), are always kept.
 
 ### Configuration
 
@@ -297,7 +297,8 @@ environment, mkv-audit looks up each show/movie on TMDB to determine its
 1. The IETF tag for the original language is set to the country-specific variant
    (e.g. a Canadian show with `original_language: "en"` and `origin_country: ["CA"]`
    gets `eng → en-CA`).
-2. `flag-original=1` is set on all tracks whose language matches the original language.
+2. `flag-original=1` is set on all tracks whose language matches the original language,
+   or a related one (see Keep rules) when no main audio track matches it exactly.
 
 It reuses the TMDB IDs that mkv-tvshow or mkv-movie has cached for the library's type (a
 movie by the ID mkv-movie recorded for its files, or by title and year), and otherwise
@@ -325,8 +326,9 @@ warning, and the IDs confirmed that run are not saved to it.
 
 **`und_lang`** (optional, on library or override) — last-resort fallback language for
 tracks tagged `und` (undefined). Accepts an ISO 639-2/B code (`"eng"`) or IETF tag
-(`"en-US"`). Both `language` and `language-ietf` are updated. This is strictly a
-fallback: per-file inference (all other subtitle tracks share one language) always wins.
+(`"en-US"`). A region is used only for a language with no IETF tag of its own here
+(`"pt-BR"`); English, Japanese, Korean, French and Russian take theirs from `ietf` or
+TMDB. This is strictly a fallback: per-file inference (all other subtitle tracks share one language) always wins.
 Useful when a subtitle is the only track in the file — e.g. an anime movie with a
 single English subtitle mislabelled as `und`.
 
@@ -349,8 +351,8 @@ with another key for the same language, is ignored with a warning.
 
 **`overrides[].origin_lang`** (optional) — overrides the TMDB-reported original language
 for a specific subdirectory. Use this when TMDB has the wrong original language for a
-show (e.g. a Japanese anime incorrectly listed as English). Accepts any ISO 639-2/B code
-(`"jpn"`, `"kor"`, `"fre"`, etc.). This affects `flag-original` and track trimming but
+show (e.g. a Japanese anime incorrectly listed as English). Accepts a language code
+(`"jpn"`, `"ja"`, `"fre"`, etc.). This affects `flag-original` and track trimming but
 does not alter IETF tag mappings.
 
 Track names containing region keywords (e.g. `British`, `Australian`) also
