@@ -104,7 +104,7 @@ func main() {
 	syncAudio(ctx, root, cutoff, &win32FileTimer{}, exiftoolPath, exiftoolErr)
 	syncLyrics(ctx, root, &win32FileTimer{})
 
-	os.Exit(finish(ctx, stats, skippedVideos, unmatchedVideos, processor.Tags()))
+	os.Exit(finish(ctx, stats, skippedVideos, unmatchedVideos, processor.Tags(), processor.Lyrics()))
 }
 
 // syncAudio runs the audio timestamp pass, which sets OS file timestamps from
@@ -130,9 +130,9 @@ func syncAudio(ctx context.Context, root string, cutoff time.Time, timer FileTim
 
 // finish prints the run summary and returns the exit code: 130 once ctx is
 // cancelled.
-func finish(ctx context.Context, stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome) int {
+func finish(ctx context.Context, stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome, lyrics LyricsOutcome) int {
 	interrupted := ctx.Err() != nil
-	printRunSummary(interrupted, stats, skippedVideos, unmatchedVideos, tags)
+	printRunSummary(interrupted, stats, skippedVideos, unmatchedVideos, tags, lyrics)
 	if interrupted {
 		return 130
 	}
@@ -140,9 +140,9 @@ func finish(ctx context.Context, stats Stats, skippedVideos, unmatchedVideos []s
 }
 
 // printRunSummary prints the end-of-run report: unmatched and skipped videos,
-// old files skipped, and the tagging outcome. An interrupted run is headed
+// old files skipped, and the tagging and lyrics outcomes. An interrupted run is headed
 // INTERRUPTED, and never claims that nothing was skipped.
-func printRunSummary(interrupted bool, stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome) {
+func printRunSummary(interrupted bool, stats Stats, skippedVideos, unmatchedVideos []string, tags TagOutcome, lyrics LyricsOutcome) {
 	if interrupted {
 		fmt.Println("\n--- INTERRUPTED ---")
 	} else {
@@ -167,4 +167,5 @@ func printRunSummary(interrupted bool, stats Stats, skippedVideos, unmatchedVide
 		fmt.Printf("\nSkipped (old): %d\n", stats.SkippedOld)
 	}
 	printTagSummary(tags)
+	printLyricsSummary(lyrics)
 }

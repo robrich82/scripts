@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -49,6 +51,130 @@ func songFor(lyricsFile string, dirFiles []string) (string, bool) {
 		}
 	}
 	return best, best != ""
+}
+
+// LyricsOutcome is a run's lyrics-renaming result.
+type LyricsOutcome struct {
+	Renamed    int
+	NotRenamed []string // paths whose rename was skipped, refused or failed
+	Unmatched  []string // paths of lyrics with no song to go to
+}
+
+// Lyrics returns the lyrics-renaming outcome of the runs so far.
+func (p *Processor) Lyrics() LyricsOutcome {
+	return p.lyrics
+}
+
+// renameLyrics finds each lyrics file in dir that has no song of its own name,
+// as after the song was renamed, and offers to rename it to a song that has no
+// lyrics yet. It takes no cutoff: renaming a song doesn't change its
+// modification date. Once ctx is cancelled it starts no more files.
+func (p *Processor) renameLyrics(ctx context.Context, dir string, dirFiles []string) {
+	files := slices.Clone(dirFiles)
+	for i, f := range files {
+		if ctx.Err() != nil {
+			return
+		}
+		if !isLyrics(f) {
+			continue
+		}
+		if _, ok := songFor(f, files); ok {
+			continue
+		}
+		path := filepath.Join(dir, f)
+		base := strings.TrimSuffix(f, filepath.Ext(f))
+		songBase, ok := findMatch(base, buildAudioData(songsWithoutLyrics(files)))
+		if !ok {
+			fmt.Printf("[WARN] No song found for lyrics: %s\n", f)
+			p.lyrics.Unmatched = append(p.lyrics.Unmatched, path)
+			continue
+		}
+		target := songBase + filepath.Ext(f)
+		switch p.renameLyricsFile(ctx, dir, f, target) {
+		case "renamed":
+			files[i] = target // that song now has lyrics
+			p.lyrics.Renamed++
+			p.markArtistTouched(dir)
+		case "skipped":
+			p.lyrics.NotRenamed = append(p.lyrics.NotRenamed, path)
+		}
+	}
+}
+
+// songsWithoutLyrics returns the audio files in dirFiles that no lyrics file
+// shares a name with.
+func songsWithoutLyrics(dirFiles []string) []string {
+	hasLyrics := map[string]bool{}
+	for _, f := range dirFiles {
+		if isLyrics(f) {
+			hasLyrics[strings.ToLower(strings.TrimSuffix(f, filepath.Ext(f)))] = true
+		}
+	}
+	var songs []string
+	for _, f := range dirFiles {
+		ext := filepath.Ext(f)
+		if containsStr(audioExts, strings.ToLower(ext)) && !hasLyrics[strings.ToLower(strings.TrimSuffix(f, ext))] {
+			songs = append(songs, f)
+		}
+	}
+	return songs
+}
+
+// renameLyricsFile asks whether to rename dir's lyrics file to target, and
+// does so. Returns "renamed", "skipped" (also when refused or failed) or
+// "stopped" (interrupted at the prompt).
+func (p *Processor) renameLyricsFile(ctx context.Context, dir, file, target string) string {
+	fmt.Printf("\n[?] LYRICS WITHOUT A SONG: %s\n", file)
+	fmt.Printf("    SUGGESTED MATCH: %s\n", target)
+	choice, err := p.prompter.Ask("    (r)ename, (s)kip: ")
+	if ctx.Err() != nil { // the Ctrl+C may land just after an answer
+		return promptStopped()
+	}
+	if err != nil {
+		return noAnswer(err)
+	}
+	if strings.ToLower(strings.TrimSpace(choice)) != "r" {
+		fmt.Println("    [SKIP] Kept original name.")
+		return "skipped"
+	}
+	newPath := filepath.Join(dir, target)
+	// os.Rename would silently replace an existing file.
+	if _, err := os.Lstat(newPath); err == nil {
+		fmt.Printf("    [SKIP] Target already exists, not overwriting: %s\n", target)
+		return "skipped"
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		fmt.Printf("    [ERROR] Could not check target: %v\n", err)
+		return "skipped"
+	}
+	if err := p.renamer(filepath.Join(dir, file), newPath); err != nil {
+		fmt.Printf("    [ERROR] Could not rename: %v\n", err)
+		return "skipped"
+	}
+	fmt.Printf("    [OK] Renamed to: %s\n", target)
+	return "renamed"
+}
+
+// printLyricsSummary prints a run's lyrics-renaming outcome, or nothing when
+// every lyrics file already had its song.
+func printLyricsSummary(lyrics LyricsOutcome) {
+	for _, list := range []struct {
+		heading string
+		paths   []string
+	}{
+		{"LYRICS WITHOUT A SONG", lyrics.Unmatched},
+		{"LYRICS NOT RENAMED", lyrics.NotRenamed},
+	} {
+		if len(list.paths) == 0 {
+			continue
+		}
+		fmt.Printf("\n--- %s (%d) ---\n", list.heading, len(list.paths))
+		for _, path := range list.paths {
+			fmt.Println(path)
+		}
+	}
+	if lyrics.Renamed > 0 {
+		fmt.Printf("\nLyrics renamed: %d\n", lyrics.Renamed)
+	}
 }
 
 // SetLyricsTimestamps walks root and gives each lyrics file its song's modified

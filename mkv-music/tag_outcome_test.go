@@ -263,11 +263,13 @@ func TestRun_TagOutcome_NonMKV_NotTagged(t *testing.T) {
 func TestPrintRunSummary_IncludesTagOutcome(t *testing.T) {
 	out := captureStdout(t, func() {
 		printRunSummary(false, Stats{SkippedOld: 2}, []string{`C:\m\skipped.mkv`}, nil,
-			TagOutcome{Copied: 1, Failed: []string{`C:\m\b.mkv (failed: tags)`}})
+			TagOutcome{Copied: 1, Failed: []string{`C:\m\b.mkv (failed: tags)`}},
+			LyricsOutcome{Renamed: 3, NotRenamed: []string{`C:\m\kept.lrc`}, Unmatched: []string{`C:\m\lost.lrc`}})
 	})
 	want := []string{
 		"--- Scan Complete ---", "--- SKIPPED MUSIC VIDEOS (1) ---", `C:\m\skipped.mkv`,
 		"Skipped (old): 2", "--- TAGGING FAILURES (1) ---", `C:\m\b.mkv (failed: tags)`, "Tags: 1 copied, 1 failed",
+		"--- LYRICS WITHOUT A SONG (1) ---", `C:\m\lost.lrc`, "--- LYRICS NOT RENAMED (1) ---", `C:\m\kept.lrc`, "Lyrics renamed: 3",
 	}
 	for _, w := range want {
 		if !strings.Contains(out, w) {
