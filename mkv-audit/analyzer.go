@@ -88,7 +88,7 @@ func effectiveIETFTag(norm string, opts AnalyzeOptions) string {
 	if opts.IETFMap != nil {
 		m = opts.IETFMap
 	}
-	if tag, ok := m[norm]; ok {
+	if tag, ok := lookupIETF(m, norm); ok {
 		return tag
 	}
 	return norm
@@ -210,7 +210,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 		if opts.IETFMap != nil {
 			effMap = opts.IETFMap
 		}
-		_, hasIETFMapping := effMap[norm]
+		_, hasIETFMapping := lookupIETF(effMap, norm)
 		needsLang := props.Language != norm
 		// Only update language-ietf for languages we have an explicit mapping
 		// for. Languages outside ietfMap (e.g. "ara", "ger", "chi") already
@@ -264,7 +264,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 				}
 				normIETF := effectiveIETFTag(inferredLang, opts)
 				normIETF = applyRegionKeyword(normIETF, props.TrackName)
-				_, hasIETFMapping := effMap[inferredLang]
+				_, hasIETFMapping := lookupIETF(effMap, inferredLang)
 				pairs := []string{"language", inferredLang}
 				if hasIETFMapping {
 					pairs = append(pairs, "language-ietf", normIETF)
@@ -295,7 +295,7 @@ func AnalyzeFile(info MKVInfo, opts AnalyzeOptions) AnalysisResult {
 			}
 			normIETF := effectiveIETFTag(promoted, opts)
 			normIETF = applyRegionKeyword(normIETF, props.TrackName)
-			_, hasIETFMapping := effMap[promoted]
+			_, hasIETFMapping := lookupIETF(effMap, promoted)
 			pairs := []string{"language", promoted}
 			if hasIETFMapping {
 				pairs = append(pairs, "language-ietf", normIETF)

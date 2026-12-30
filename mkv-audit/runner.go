@@ -506,7 +506,7 @@ type trimCandidate struct {
 // interrupt at the prompt retags nothing.
 func retagOnlyAudio(ctx context.Context, tc trimCandidate, track Track, editor MKVEditor, prompter Prompter, all *bool, stats *Stats) {
 	basename := filepath.Base(tc.path)
-	ietf, hasIETF := tc.ietfMap[tc.originLang]
+	ietf, hasIETF := lookupIETF(tc.ietfMap, tc.originLang)
 	if !*all {
 		target := tc.originLang
 		if hasIETF {
@@ -579,6 +579,14 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 	var langMismatches []langMismatchCandidate
 	var undCandidates []undAudioCandidate
 	unknownCodecs := map[string]bool{}
+
+	// Done here, not when config.json is loaded: --clean saves what it loaded,
+	// so an ignored key would be deleted from the file.
+	configLib := lib
+	lib, keyWarnings := normalizeIETFKeys(lib)
+	for _, w := range keyWarnings {
+		fmt.Printf("[WARN]   %s\n", w)
+	}
 
 	// Check for a previous failure cache.
 	var filesToScan []string
@@ -804,9 +812,12 @@ func RunAll(ctx context.Context, root, stateDir string, lib *Library, ident MKVI
 						}
 						sort.Strings(overrideKeys)
 						keysStr := "[" + strings.Join(overrideKeys, ", ") + "]"
-						// Unambiguous fix target: only when merged override has exactly one key.
+						// Unambiguous fix target: only when merged override has exactly one key,
+						// counted as config.json has it, before keys were merged or ignored.
+						configKeys := matchedOverrideIETF(p, libRoot, configLib)
+						delete(configKeys, "und")
 						var fixLang, fixIETF string
-						if len(overrideIETF) == 1 {
+						if len(overrideIETF) == 1 && len(configKeys) == 1 {
 							fixLang, fixIETF = overrideKeys[0], overrideIETF[overrideKeys[0]]
 						}
 						var candidate langMismatchCandidate
