@@ -242,7 +242,7 @@ content that means English audio is removed. Set `language`/`alt-language`/
 `alt2-language` to `"en"` for any title whose English dub you want to keep.
 
 Ordering rules (Plex uses the first track for a language, ignoring the default flag):
-- **Audio order**: within each language group, the best-quality track (most channels, then codec priority) is placed first, with commentary/SDH tracks last. When the original language is non-English, the original-language group precedes English, and languages related to it come next to it.
+- **Audio order**: within each language group, the best-quality track (most channels, then codec priority) is placed first, with commentary/SDH tracks last. When the original language is non-English, the original-language group precedes English unless it holds only commentary or audio description, and languages related to it come next to it.
 - **Subtitle order**: within each language group, the best main subtitle (by region score and codec priority) is placed first, with forced/signs tracks last.
 
 Tracks with undetermined (`und`) language, and audio tagged as multiple languages (`mul`), are always kept.

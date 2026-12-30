@@ -171,6 +171,8 @@ func TestRunAll_UndLangKeepsRegion(t *testing.T) {
 		{"pt-BR", "por", "pt-BR"},
 		{"zh_TW", "chi", "zh-TW"},
 		{"YUE", "chi", "yue"},
+		{"cy-UK", "wel", "cy-GB"}, // mkvpropedit refuses "UK" and "in"
+		{"in-ID", "ind", "id-ID"},
 		{"pt-BRA", "por", ""},     // "bra" is Braj, not a region
 		{"en-GB", "eng", "en-US"}, // the IETF map wins
 		{"de", "ger", ""},

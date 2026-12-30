@@ -70,8 +70,9 @@ func undLangTag(undLang string) string {
 	if !strings.Contains(tag, "-") && tag != "cmn" && tag != "yue" {
 		return ""
 	}
+	// mkvpropedit refuses deprecated codes such as "UK" and "in", so replace them.
 	// A typo such as "pt-BRA" can parse as another language; write no tag then.
-	t, err := language.Raw.Parse(tag)
+	t, err := (language.DeprecatedBase | language.DeprecatedRegion).Parse(tag)
 	if err != nil || normalizeLanguage(t.String()) != normalizeLanguage(tag) {
 		return ""
 	}

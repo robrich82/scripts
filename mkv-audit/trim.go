@@ -89,7 +89,8 @@ func isSupplementary(p TrackProperties) bool {
 //   - Within each language group the best-quality track (most channels, then
 //     codec priority) is placed first, with commentary/SDH tracks last.
 //   - When originLang is known and non-English, the original-language group
-//     appears before English, and languages related to it follow it.
+//     appears before English, and languages related to it follow it. A group
+//     with no main track (see isSupplementary) isn't moved.
 //
 // Subtitle ordering:
 //   - Within each language group the best main subtitle (by region score and
@@ -339,7 +340,8 @@ func subGroupWinnerFirst(lang string, group []Track) []Track {
 //   - Within each language group the best-quality track (by audioGroupWinnerFirst)
 //     is placed first.
 //   - When originLang is known and non-English, the original-language group
-//     appears before English, which appears before other languages.
+//     appears before English, which appears before other languages, unless it
+//     has no main track.
 //   - When originLang is empty, "und", or "eng", groups retain their original
 //     appearance order from the source file.
 func orderedAudio(tracks []Track, originLang string) []Track {
