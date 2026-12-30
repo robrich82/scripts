@@ -17,6 +17,10 @@ type fakeFileTimer struct {
 
 func (f *fakeFileTimer) CreationTimeNeedsUpdate(string, int64) bool { return true }
 
+func (f *fakeFileTimer) CreationTime(string) (time.Time, bool, error) {
+	return time.Time{}, false, nil
+}
+
 func (f *fakeFileTimer) SetTimes(path string, _ time.Time) error {
 	f.setTimes = append(f.setTimes, path)
 	return f.setTimesErr
@@ -221,6 +225,10 @@ type failOnTimer struct{ fail string }
 
 func (f *failOnTimer) CreationTimeNeedsUpdate(string, int64) bool { return false }
 func (f *failOnTimer) SetCreationTime(string, time.Time) error    { return nil }
+func (f *failOnTimer) CreationTime(string) (time.Time, bool, error) {
+	return time.Time{}, false, nil
+}
+
 func (f *failOnTimer) SetTimes(path string, _ time.Time) error {
 	if filepath.Base(path) == f.fail {
 		return errors.New("denied")

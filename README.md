@@ -596,7 +596,8 @@ run.
 Matches video files to their corresponding audio files using fuzzy filename
 similarity (LCS-based), then renames them to a consistent scheme. Also sets
 OS file timestamps on audio files (flac, mp3, m4a, mka, wma, dsf) from their
-embedded date tags.
+embedded date tags, and gives each `.lrc` lyrics file the timestamps of the
+song with the same name.
 
 Supported video extensions: `.mkv`, `.mp4`, `.avi`, `.mov`, `.vob`
 Supported audio extensions: `.flac`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.wma`, `.mka`, `.dsf`
@@ -630,13 +631,13 @@ date header has no timestamps to sync; one already up to date isn't counted),
 and lists each one whose tag copy or timestamp sync failed, naming the step
 (`tags`, `date` when the header can't be read, `ctime`, `mtime`).
 
-Ctrl+C stops before the next video, and at a prompt without acting on the answer, then lists the artists it didn't refresh, skips or stops the audio timestamp sync, prints the summary headed `INTERRUPTED` and exits 130. A video already past its prompt is finished, as is the Plex refresh of the artist in progress. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge`, `mkvextract` or `exiftool` in progress and abandons the Plex request; a tag copy or timestamp sync it stops is skipped and listed under `TAGGING INTERRUPTED` with the step it stopped (rerun with a `--cutoff-date` that covers it). `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. With input ended (stdin closed), each prompt skips its video.
+Ctrl+C stops before the next video, and at a prompt without acting on the answer, then lists the artists it didn't refresh, skips or stops the audio and lyrics timestamp syncs, prints the summary headed `INTERRUPTED` and exits 130. A video already past its prompt is finished, as is the Plex refresh of the artist in progress. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge`, `mkvextract` or `exiftool` in progress and abandons the Plex request; a tag copy or timestamp sync it stops is skipped and listed under `TAGGING INTERRUPTED` with the step it stopped (rerun with a `--cutoff-date` that covers it). `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. With input ended (stdin closed), each prompt skips its video.
 
 ### Flags
 
 | Flag | Description |
 |------|-------------|
-| `--cutoff-date YYYY-MM-DD` | Only process files modified on or after this date (defaults to today) |
+| `--cutoff-date YYYY-MM-DD` | Only process files modified on or after this date (defaults to today). `.lrc` files are always checked |
 | `--all` | Process all files regardless of modification date |
 | `--clean` | Remove file-specific pattern entries from `ignore_patterns.json` for video files that no longer exist under the current directory, then exit. Entries on an offline drive, or that it can't check because a folder is unreadable, are kept |
 
@@ -644,6 +645,7 @@ Ctrl+C stops before the next video, and at a prompt without acting on the answer
 
 - `exiftool` on PATH — reads the embedded date from `.mka` files. If it is
   missing, the audio timestamp sync is skipped for every format, with a warning.
+  Lyrics still get their song's current timestamps.
 
 ### Configuration
 

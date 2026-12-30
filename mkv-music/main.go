@@ -102,6 +102,7 @@ func main() {
 
 	exiftoolPath, exiftoolErr := exec.LookPath("exiftool")
 	syncAudio(ctx, root, cutoff, &win32FileTimer{}, exiftoolPath, exiftoolErr)
+	syncLyrics(ctx, root, &win32FileTimer{})
 
 	os.Exit(finish(ctx, stats, skippedVideos, unmatchedVideos, processor.Tags()))
 }
