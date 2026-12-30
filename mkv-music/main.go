@@ -19,7 +19,7 @@ func configDir() (string, error) {
 }
 
 func main() {
-	cutoffDateStr := flag.String("cutoff-date", "", "Only process files modified on or after this date (YYYY-MM-DD). Defaults to today.")
+	cutoffDateStr := flag.String("cutoff-date", "", "Only process files modified on or after this date (YYYY-MM-DD). Defaults to today. Lyrics (.lrc) are always checked.")
 	allFlag := flag.Bool("all", false, "Process all files regardless of modification date.")
 	cleanFlag := flag.Bool("clean", false, "Remove stale file-pattern entries for video files that no longer exist, then exit.")
 	flag.Parse()
@@ -102,6 +102,7 @@ func main() {
 
 	exiftoolPath, exiftoolErr := exec.LookPath("exiftool")
 	syncAudio(ctx, root, cutoff, &win32FileTimer{}, exiftoolPath, exiftoolErr)
+	syncLyrics(ctx, root, &win32FileTimer{})
 
 	os.Exit(finish(ctx, stats, skippedVideos, unmatchedVideos, processor.Tags()))
 }

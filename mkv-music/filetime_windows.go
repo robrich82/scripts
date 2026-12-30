@@ -27,6 +27,18 @@ func (w *win32FileTimer) CreationTimeNeedsUpdate(path string, targetUnix int64) 
 	return math.Abs(float64(ctUnix-targetUnix)) > 1
 }
 
+func (w *win32FileTimer) CreationTime(path string) (time.Time, bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	data, ok := info.Sys().(*syscall.Win32FileAttributeData)
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	return time.Unix(0, data.CreationTime.Nanoseconds()), true, nil
+}
+
 func (w *win32FileTimer) SetTimes(path string, t time.Time) error {
 	return os.Chtimes(path, t, t)
 }
