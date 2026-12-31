@@ -2,7 +2,7 @@ module sw-update
 
 go 1.27.5
 
-require github.com/bodgit/sevenzip v1.6.7
+require github.com/bodgit/sevenzip v1.6.8
 
 require (
 	github.com/andybalholm/brotli v1.3.0 // indirect
