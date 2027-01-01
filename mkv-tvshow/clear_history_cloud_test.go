@@ -1304,3 +1304,34 @@ func TestPlanCloud_GivenYearBeatsParsedInAnyOrder(t *testing.T) {
 		}
 	}
 }
+
+// A show whose first item has no year takes one from a later item's title.
+func TestPlanCloud_ParsedYearFillsMissing(t *testing.T) {
+	entries := []cloudEntry{
+		cloudEpisode("a", "Foo", 0, 1, 1, "Ep", ""),
+		cloudEpisode("b", "Foo (2003)", 0, 1, 2, "Ep", ""),
+	}
+	for i := range entries {
+		entries[i].ShowID = "sh-foo"
+	}
+	plan := planCloudFor(t, entries, "Foo (1990)")
+	if got := matchedIDs(plan); len(got) != 0 || !slices.Equal(plan.otherYears, []string{"Foo (2003)"}) {
+		t.Errorf("matched %v, other years %v; want Foo (2003) kept", got, plan.otherYears)
+	}
+}
+
+// The first year plex.tv gives a show stays when a later item gives another.
+func TestPlanCloud_FirstGivenYearStays(t *testing.T) {
+	entries := []cloudEntry{
+		cloudEpisode("a", "Foo (2003)", 0, 1, 1, "Ep", ""),
+		cloudEpisode("b", "Foo", 2006, 1, 2, "Ep", ""),
+		cloudEpisode("c", "Foo", 2009, 1, 3, "Ep", ""),
+	}
+	for i := range entries {
+		entries[i].ShowID = "sh-foo"
+	}
+	plan := planCloudFor(t, entries, "Foo (2006)")
+	if got := matchedIDs(plan); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("matched %v, other years %v; want all three taken", got, plan.otherYears)
+	}
+}
