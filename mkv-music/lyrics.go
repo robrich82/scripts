@@ -81,40 +81,51 @@ func (p *Processor) renameLyrics(ctx context.Context, dir string) {
 			files = append(files, e.Name())
 		}
 	}
-	// Lyrics whose exact title is there go first, before others can take the song.
-	var titled, rest []string
-	_, free := songNames(files)
-	for _, f := range files {
-		if !isLyrics(f) || hasOwner(f, files) {
+	leftovers := slices.DeleteFunc(slices.Clone(files), func(f string) bool {
+		return !isLyrics(f) || hasOwner(f, files)
+	})
+	// Lyrics whose exact title is free go first, so that others can't take the song.
+	var rest []string
+	for _, f := range leftovers {
+		_, free := songNames(files)
+		if _, ok := sameTitle(f, free); !ok {
+			rest = append(rest, f)
 			continue
 		}
-		if _, ok := sameTitle(f, free); ok {
-			titled = append(titled, f)
-		} else {
-			rest = append(rest, f)
-		}
-	}
-	for _, f := range slices.Concat(titled, rest) {
 		if ctx.Err() != nil {
 			return
 		}
-		path := filepath.Join(dir, f)
-		songBase, ok := matchLyrics(f, files)
-		if !ok {
-			fmt.Printf("[WARN] No song found for lyrics: %s\n", f)
-			p.lyrics.Unmatched = append(p.lyrics.Unmatched, path)
-			continue
-		}
-		target := songBase + filepath.Ext(f)
-		switch p.renameLyricsFile(ctx, dir, f, target) {
-		case "renamed":
-			files[slices.Index(files, f)] = target // that song now has lyrics
-			p.lyrics.Renamed++
-			p.markArtistTouched(dir)
-		case "skipped":
-			p.lyrics.NotRenamed = append(p.lyrics.NotRenamed, path)
-		}
+		files = p.renameLeftover(ctx, dir, f, files)
 	}
+	for _, f := range rest {
+		if ctx.Err() != nil {
+			return
+		}
+		files = p.renameLeftover(ctx, dir, f, files)
+	}
+}
+
+// renameLeftover offers to rename dir's lyrics file f to its best match, and
+// records the outcome. It returns files, dir's file names, with any rename
+// made, so that the song now counts as having lyrics.
+func (p *Processor) renameLeftover(ctx context.Context, dir, f string, files []string) []string {
+	path := filepath.Join(dir, f)
+	songBase, ok := matchLyrics(f, files)
+	if !ok {
+		fmt.Printf("[WARN] No song found for lyrics: %s\n", f)
+		p.lyrics.Unmatched = append(p.lyrics.Unmatched, path)
+		return files
+	}
+	target := songBase + filepath.Ext(f)
+	switch p.renameLyricsFile(ctx, dir, f, target) {
+	case "renamed":
+		files[slices.Index(files, f)] = target
+		p.lyrics.Renamed++
+		p.markArtistTouched(dir)
+	case "skipped":
+		p.lyrics.NotRenamed = append(p.lyrics.NotRenamed, path)
+	}
+	return files
 }
 
 // baseName returns name without its extension.

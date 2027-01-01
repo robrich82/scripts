@@ -194,6 +194,18 @@ func TestRenameLyrics_RenumberedAlbum(t *testing.T) {
 			[]string{"01 - Old", "02 - Beta"},
 			map[string]string{"01 - Beta": "02 - Beta"},
 		},
+		{
+			"two lyrics with one title",
+			[]string{"02 - Gamma", "03 - Interlude"},
+			[]string{"01 - Interlude", "02 - Interlude", "03 - Gamma"},
+			map[string]string{"02 - Gamma": "03 - Gamma", "03 - Interlude": "01 - Interlude"},
+		},
+		{
+			"title whose song has lyrics",
+			[]string{"01 - Gamma", "02 - Beta"},
+			[]string{"01 - Beta", "02 - Beta", "03 - Gamma"},
+			map[string]string{"01 - Gamma": "03 - Gamma", "02 - Beta": "02 - Beta"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var names []string
@@ -206,7 +218,7 @@ func TestRenameLyrics_RenumberedAlbum(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			renameRun(t, root, time.Time{}, "r", "r")
+			renameRun(t, root, time.Time{}, "r", "r", "r")
 			for name, want := range tc.want {
 				if got, err := os.ReadFile(filepath.Join(root, "A", name+".lrc")); err != nil || string(got) != want {
 					t.Errorf("%s.lrc holds %q (err %v), want %q", name, got, err, want)
