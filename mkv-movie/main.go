@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,7 +37,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if names := conflictingModes([]oneShotMode{
+	modes := []oneShotMode{
 		{"--clean", *cleanFlag},
 		{"--reset-rating", *resetRatingQuery != ""},
 		{"--set-rating", *setRating != ""},
@@ -44,8 +45,18 @@ func main() {
 		{"--ratings-only", *ratingsOnly},
 		{"--language-only", *languageOnly},
 		{"--clear-history", len(clearHistoryMovies) > 0},
-	}); names != nil {
+	}
+	if names := conflictingModes(modes); names != nil {
 		fmt.Fprintf(os.Stderr, "Error: %s can't be combined; run them one at a time.\n", joinNames(names))
+		os.Exit(1)
+	}
+	if mode, names := ignoredOptions(modes, []optionFlag{
+		{"--cutoff-date", *cutoffDateStr != "", nil},
+		{"--all", *allFlag, nil},
+		{"--overwrite-ratings", *overwriteRatings, []string{"--ratings-only"}},
+		{"--overwrite-streams", *overwriteStreams, []string{"--language-only"}},
+	}); names != nil {
+		fmt.Fprintf(os.Stderr, "Error: %s can't be used with %s.\n", joinNames(names), mode)
 		os.Exit(1)
 	}
 	if *historyAccount != "" && len(clearHistoryMovies) == 0 {
@@ -83,7 +94,7 @@ func main() {
 	}
 
 	var cutoff time.Time
-	if !*allFlag && !*languageOnly {
+	if !*allFlag {
 		if *cutoffDateStr != "" {
 			var err error
 			cutoff, err = time.Parse("2006-01-02", *cutoffDateStr)
@@ -268,6 +279,31 @@ func conflictingModes(modes []oneShotMode) []string {
 		return nil
 	}
 	return set
+}
+
+// optionFlag is a flag that only tunes a run, and the one-shot modes that use
+// it. The main pass uses them all.
+type optionFlag struct {
+	name  string
+	set   bool
+	modes []string
+}
+
+// ignoredOptions returns the set mode and the names of the set options it
+// doesn't use, in the order given; nil names when there are none or no mode
+// is set.
+func ignoredOptions(modes []oneShotMode, options []optionFlag) (mode string, names []string) {
+	i := slices.IndexFunc(modes, func(m oneShotMode) bool { return m.set })
+	if i < 0 {
+		return "", nil
+	}
+	mode = modes[i].name
+	for _, o := range options {
+		if o.set && !slices.Contains(o.modes, mode) {
+			names = append(names, o.name)
+		}
+	}
+	return mode, names
 }
 
 // joinNames joins names as "a and b" or "a, b and c".

@@ -164,5 +164,5 @@ func runSetRating(ctx context.Context, ratingStr, mediaDir string, prompter Prom
 
 	fmt.Printf("%s %d show(s) set to %s, %d episode override(s) cleared, %d file(s) reset.\n",
 		outcome(ctx), len(plans), rating, episodesCleared, filesReset)
-	fmt.Println("Run 'mkv-tvshow --ratings-only --all' to write the tags and push to Plex.")
+	fmt.Println("Run 'mkv-tvshow --ratings-only' to write the tags and push to Plex.")
 }

@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,5 +106,65 @@ func TestMain_ConflictingModes_Exit(t *testing.T) {
 				t.Errorf("cache changed:\nbefore %s\nafter  %s", before, after)
 			}
 		})
+	}
+}
+
+// #257: a flag the mode doesn't use stops the run, where it used to be
+// silently ignored. One it does use gets as far as the missing TMDB_API_KEY.
+func TestMain_IgnoredOptions_Exit(t *testing.T) {
+	modes := [][]string{
+		{"--clean"},
+		{"--reset-rating", "x"},
+		{"--set-rating", "M"},
+		{"--deband-only"},
+		{"--ratings-only"},
+		{"--language-only"},
+		{"--clear-history", "x"},
+	}
+	options := [][]string{
+		{"--cutoff-date", "2026-01-01"},
+		{"--all"},
+		{"--overwrite-ratings"},
+		{"--overwrite-streams"},
+	}
+	used := map[string]bool{
+		"--ratings-only --overwrite-ratings":  true,
+		"--language-only --overwrite-streams": true,
+	}
+	for _, mode := range modes {
+		for _, option := range options {
+			args := slices.Concat(mode, option)
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				want := fmt.Sprintf("Error: %s can't be used with %s.", option[0], mode[0])
+				if used[mode[0]+" "+option[0]] {
+					want = "Error: TMDB_API_KEY environment variable is not set."
+				}
+				out, err := runMainStdin(t, t.TempDir(), t.TempDir(), nil, "", args...)
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+					t.Fatalf("err = %v; want exit status 1:\n%s", err, out)
+				}
+				if got := strings.TrimSpace(out); got != want {
+					t.Errorf("output %q; want only %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestIgnoredOptions(t *testing.T) {
+	options := []optionFlag{{"--all", true, nil}, {"--prompt-each", false, nil}, {"--overwrite-ratings", true, []string{"--ratings-only"}}}
+	for _, tc := range []struct {
+		mode string
+		want []string
+	}{
+		{"", nil},
+		{"--clean", []string{"--all", "--overwrite-ratings"}},
+		{"--ratings-only", []string{"--all"}},
+	} {
+		mode, got := ignoredOptions([]oneShotMode{{"--clean", tc.mode == "--clean"}, {"--ratings-only", tc.mode == "--ratings-only"}}, options)
+		if mode != tc.mode || !slices.Equal(got, tc.want) {
+			t.Errorf("ignoredOptions with %q set = %q, %v; want %v", tc.mode, mode, got, tc.want)
+		}
 	}
 }

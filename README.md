@@ -410,15 +410,15 @@ Flags:
 | `--overwrite-ratings` | Re-fetch all NZ ratings, ignoring cached values. A source rating that differs from the cached one is shown for confirmation; a movie no source rates keeps its cached rating |
 | `--overwrite-streams` | Re-select Plex audio/subtitle streams even if already applied for a movie |
 | `--clean` | Remove cache entries for movie files that no longer exist on disk, and the ratings, TMDB IDs and Plex state of movies no remaining file maps to (and lists them), then exit. Entries on an offline drive are kept |
-| `--ratings-only` | Only write the NZ rating (`COUNTRY`/`LAW_RATING`) into each file's existing tags, restoring its timestamps, and push it to Plex. Every file is processed whatever its age; `--cutoff-date`/`--all` are ignored. A file the cache records as already holding the rating is left alone, as is Plex when it was the last rating pushed; `--overwrite-ratings` re-fetches the rating and rewrites the tags. TMDB is called only to look a rating up, or for the title and year Plex is searched by when one is pushed. Without MKVToolNix only Plex is updated; without Plex too it exits with an error. Prints `Done. Updated: N  Skipped: N  Errors: N` |
-| `--language-only` | Only set Plex audio/subtitle streams, for every movie the cache maps a file to (run `--clean` first to drop deleted files), from any folder; `--cutoff-date`/`--all` are ignored. The files aren't read, so an offline drive doesn't matter. Streams are set only on accounts not yet recorded as having them; `--overwrite-streams` sets every account again. A movie with several files takes each of `language`, `alt-language` and `alt2-language` from the first file name, in name order, whose `manual_data.json` entry sets it. TMDB is called for the original language when no entry sets `language`, and for the title and year Plex is searched by when the streams are due. Needs `PLEX_URL`/`PLEX_TOKEN`, but not MKVToolNix. Prints `Done. Updated: N  Skipped: N  Errors: N` |
+| `--ratings-only` | Only write the NZ rating (`COUNTRY`/`LAW_RATING`) into each file's existing tags, restoring its timestamps, and push it to Plex. Every file is processed whatever its age. A file the cache records as already holding the rating is left alone, as is Plex when it was the last rating pushed; `--overwrite-ratings` re-fetches the rating and rewrites the tags. TMDB is called only to look a rating up, or for the title and year Plex is searched by when one is pushed. Without MKVToolNix only Plex is updated; without Plex too it exits with an error. Prints `Done. Updated: N  Skipped: N  Errors: N` |
+| `--language-only` | Only set Plex audio/subtitle streams, for every movie the cache maps a file to (run `--clean` first to drop deleted files), from any folder. The files aren't read, so an offline drive doesn't matter. Streams are set only on accounts not yet recorded as having them; `--overwrite-streams` sets every account again. A movie with several files takes each of `language`, `alt-language` and `alt2-language` from the first file name, in name order, whose `manual_data.json` entry sets it. TMDB is called for the original language when no entry sets `language`, and for the title and year Plex is searched by when the streams are due. Needs `PLEX_URL`/`PLEX_TOKEN`, but not MKVToolNix. Prints `Done. Updated: N  Skipped: N  Errors: N` |
 | `--reset-rating <query>` | Clear the cached NZ rating and the rating last pushed to Plex for a movie, then exit. Run `mkv-movie --ratings-only` in its folder to fetch the rating again, retag it and push it. `query` is a title substring or TMDB ID |
 | `--set-rating <RATING>` | Set `RATING` as the NZ rating for **every** movie in the current directory, overriding any cached value, then exit (see below) |
 | `--clear-history <movie>` | Delete a movie's Plex watch history, and on plex.tv too when the account is the token owner's, then exit (see below). Repeat for more movies |
 | `--account <name>` | With `--clear-history`, the Plex server account whose history to clear (default: the token owner) |
 | `--deband-only` | Update only the `DEBAND` MKV tag for movies configured in `manual_data.json`; preserves all other tags and timestamps |
 
-`--clean`, `--ratings-only`, `--language-only`, `--reset-rating`, `--set-rating`, `--clear-history` and `--deband-only` each run on their own: setting two of them exits with an error before anything runs.
+`--clean`, `--ratings-only`, `--language-only`, `--reset-rating`, `--set-rating`, `--clear-history` and `--deband-only` each run on their own: setting two of them exits with an error before anything runs. So does giving one `--cutoff-date`, `--all`, `--overwrite-ratings` or `--overwrite-streams`, except `--ratings-only --overwrite-ratings` and `--language-only --overwrite-streams`.
 
 Output:
 
@@ -426,7 +426,7 @@ Output:
 Done. Updated: 8  Skipped: 3  Skipped (old): 412  Errors: 0
 ```
 
-In a normal, `--ratings-only` or `--deband-only` run, Ctrl+C stops before the next file, and at a prompt without acting on the answer. A file still at its TMDB and rating lookups is left too. The run then prints its summary headed `INTERRUPTED`, with the files `Not reached`, and exits 130. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvextract` in progress and abandons the web request; a file it stops before its tags are written isn't tagged and counts as not reached. `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. Files left aren't queued: once they are older than the cutoff, run with `--all` or an older `--cutoff-date`. A rating or stream choice the second Ctrl+C kept from Plex is sent by `--ratings-only` or `--language-only` (with `--overwrite-streams` again if the run used it).
+In a normal, `--ratings-only` or `--deband-only` run, Ctrl+C stops before the next file, and at a prompt without acting on the answer. A file still at its TMDB and rating lookups is left too. The run then prints its summary headed `INTERRUPTED`, with the files `Not reached`, and exits 130. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvextract` in progress and abandons the web request; a file it stops before its tags are written isn't tagged and counts as not reached. `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. Files a normal run left aren't queued: once they are older than the cutoff, run with `--all` or an older `--cutoff-date`. A rating or stream choice the second Ctrl+C kept from Plex is sent by `--ratings-only` or `--language-only` (with `--overwrite-streams` again if the run used it).
 
 `--language-only`, `--set-rating` and `--clear-history` stop on Ctrl+C the same way and exit 130: before the next movie or request, and at a prompt without acting on the answer. `--language-only` finishes the movie in progress and counts the movies it left as `Not reached`. `--clean` and `--reset-rating` just quit.
 
@@ -713,7 +713,7 @@ the match. The confirmed ID is saved to `show_cache.json` for future runs.
 | `--cutoff-date YYYY-MM-DD` | today | Only process files modified on or after this date |
 | `--all` | false | Process all files regardless of modification date |
 | `--prompt-each` | false | Prompt before processing each cached show (default: process all) |
-| `--ratings-only` | false | Only update NZ content ratings; skip all other metadata |
+| `--ratings-only` | false | Only update NZ content ratings; skip all other metadata. Every file is processed whatever its age |
 | `--deband-only` | false | Update only the `DEBAND` tag for files configured in `manual_data.json`; preserves all other tags and timestamps |
 | `--overwrite-ratings` | false | Re-fetch all ratings (prompting once per show), ignoring cached values; a cached rating is kept when no source has one |
 | `--overwrite-language` | false | Re-apply Plex audio language preference even if already set for a show |
@@ -727,7 +727,7 @@ the match. The confirmed ID is saved to `show_cache.json` for future runs.
 | `--clear-history <show>` | — | Delete a show's Plex watch history, and on plex.tv too when the account is the token owner's, then exit (see below). Repeat for more shows |
 | `--account <name>` | token owner | With `--clear-history`, the Plex server account whose history to clear |
 
-`--clean`, `--reset-rating`, `--set-rating`, `--clear-history`, `--deband-only`, `--missing`, `--language-only`, `--title-check` and `--ratings-only` each run on their own: setting two of them exits with an error before anything runs.
+`--clean`, `--reset-rating`, `--set-rating`, `--clear-history`, `--deband-only`, `--missing`, `--language-only`, `--title-check` and `--ratings-only` each run on their own: setting two of them exits with an error before anything runs. So does giving one `--cutoff-date`, `--all`, `--prompt-each`, `--overwrite-ratings` or `--overwrite-language`, except `--ratings-only` with `--prompt-each` or `--overwrite-ratings`, and `--language-only` with `--overwrite-language`.
 
 #### Output
 
@@ -775,7 +775,7 @@ listed as skipped — run `mkv-tvshow` normally on them first.
 Confirming replaces the cached show rating, clears any episode-level rating
 overrides for those shows (they would otherwise take priority), and clears the
 applied state on their files. No TMDB, Plex, or network calls are made: the next
-`mkv-tvshow --ratings-only --all` writes the new `LAW_RATING` tags and pushes the
+`mkv-tvshow --ratings-only` writes the new `LAW_RATING` tags and pushes the
 rating to Plex.
 
 ### Clearing watch history (`--clear-history`)
