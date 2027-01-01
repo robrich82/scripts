@@ -62,6 +62,7 @@ type Processor struct {
 	plex            PlexClient          // nil = Plex refresh disabled
 	touchedArtists  map[string]struct{} // artist dir names touched this run
 	tags            TagOutcome          // tag copying so far this run
+	lyrics          LyricsOutcome       // lyrics renaming so far this run
 }
 
 // NewProcessor creates a Processor for the given root directory.
@@ -913,7 +914,7 @@ func (p *Processor) processVideo(ctx context.Context, videoDir, videoFile string
 }
 
 // noAnswer reports a prompt that got no answer, such as at the end of input,
-// and skips the video.
+// and skips the file.
 func noAnswer(err error) string {
 	fmt.Printf("    [SKIP] No answer (%v); kept original name.\n", err)
 	return "skipped"
@@ -925,7 +926,8 @@ func promptStopped() string {
 	return "stopped"
 }
 
-// Run walks root, groups files by directory, and processes each video file.
+// Run walks root, groups files by directory, and processes each video file and
+// then each lyrics file.
 // Once ctx is cancelled it starts no more files (a walk cut short processes
 // none), and refreshPlexArtists lists the artists it didn't refresh.
 func (p *Processor) Run(ctx context.Context) (Stats, []string, []string) {
@@ -992,6 +994,9 @@ scan:
 				stats.Unmatched++
 				unmatchedVideos = append(unmatchedVideos, filepath.Join(dir, f))
 			}
+		}
+		if slices.ContainsFunc(files, isLyrics) {
+			p.renameLyrics(ctx, dir)
 		}
 	}
 	p.refreshPlexArtists(ctx)

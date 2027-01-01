@@ -484,11 +484,11 @@ func TestFinish(t *testing.T) {
 		{cancelled, 130, "--- INTERRUPTED ---"},
 	} {
 		var code int
-		out := captureStdout(t, func() { code = finish(tc.ctx, Stats{}, []string{"x.mkv"}, nil, TagOutcome{}) })
+		out := captureStdout(t, func() { code = finish(tc.ctx, Stats{}, []string{"x.mkv"}, nil, TagOutcome{}, LyricsOutcome{}) })
 		if code != tc.code || !strings.Contains(out, tc.heading) || !strings.Contains(out, "x.mkv") {
 			t.Errorf("exit %d, output %q; want %d under %q", code, out, tc.code, tc.heading)
 		}
-		out = captureStdout(t, func() { finish(tc.ctx, Stats{}, nil, nil, TagOutcome{Stopped: []string{"s.mkv"}}) })
+		out = captureStdout(t, func() { finish(tc.ctx, Stats{}, nil, nil, TagOutcome{Stopped: []string{"s.mkv"}}, LyricsOutcome{}) })
 		if claims := strings.Contains(out, "No music videos were skipped or unmatched."); claims == (tc.code == 130) {
 			t.Errorf("exit %d: output %q; want the all-clear only when not interrupted", tc.code, out)
 		}
