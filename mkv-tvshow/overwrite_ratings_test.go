@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // runOverwrite runs a full pass over two episodes of one show with a cached
@@ -231,6 +232,35 @@ func TestRun_RecordsAppliedRating(t *testing.T) {
 				t.Errorf("saved applied = %q (present %v); want %q", got, ok, tc.want)
 			}
 		})
+	}
+}
+
+// --ratings-only takes files the cutoff would skip, since it can't be given
+// --all (#257).
+func TestRun_RatingsOnlyIgnoresCutoff(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Rated Show", "Rated Show - S01E01.mkv")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	rc := emptyRatingCache(t)
+	rc.SetShowRating("999", RatingR16)
+	p := NewProcessor(Config{MediaDir: dir, ProcessAll: true, RatingsOnly: true, CutoffDate: time.Now()},
+		cacheWith(t, map[string]string{"Rated Show": "999"}), map[string]ManualEntry{}, &fakeTMDB{},
+		&fakeMKVRunner{avail: true, applyResult: "Done.", tagsPath: "t.xml"},
+		&scriptedPrompter{}, &captureFileTimer{}, emptyRetryList(t), rc, nil, nil, nil)
+	var stats Stats
+	out := captureStdout(t, func() { stats = p.Run(t.Context()) })
+
+	if stats.Success != 1 || stats.SkippedOld != 0 || !rc.IsApplied(path, RatingR16) {
+		t.Errorf("stats = %+v; want the old file rated:\n%s", stats, out)
 	}
 }
 

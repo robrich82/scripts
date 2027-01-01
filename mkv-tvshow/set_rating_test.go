@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -143,7 +144,12 @@ func TestRunSetRating_Confirm(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			runSetRating(t.Context(), "R16", mediaDir, &scriptedPrompter{answers: []string{ans}})
+			out := captureStdout(t, func() {
+				runSetRating(t.Context(), "R16", mediaDir, &scriptedPrompter{answers: []string{ans}})
+			})
+			if got := strings.Contains(out, "Run 'mkv-tvshow --ratings-only' to"); got != (want == RatingR16) {
+				t.Errorf("answer %q: next-step hint printed = %v:\n%s", ans, got, out)
+			}
 
 			saved, err := LoadRatingCache(ratingPath)
 			if err != nil {

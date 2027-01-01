@@ -15,7 +15,7 @@ func main() {
 	cutoffDateStr := flag.String("cutoff-date", "", "Only process files modified on or after this date (YYYY-MM-DD). Defaults to today.")
 	allFlag := flag.Bool("all", false, "Process all files regardless of modification date.")
 	promptEach := flag.Bool("prompt-each", false, "Prompt before processing each cached show.")
-	ratingsOnly := flag.Bool("ratings-only", false, "Only update NZ content ratings, on every file whatever its age; skip all other metadata processing.")
+	ratingsOnly := flag.Bool("ratings-only", false, "Only update NZ content ratings, on every episode whatever its age; skip all other metadata processing.")
 	overwriteRatings := flag.Bool("overwrite-ratings", false, "Re-fetch all ratings, ignoring cached values.")
 	overwriteLanguage := flag.Bool("overwrite-language", false, "Re-apply Plex audio language preference even if already set for a show.")
 	languageOnly := flag.Bool("language-only", false, "Apply Plex audio language preference for all cached shows without scanning files.")
@@ -372,7 +372,7 @@ func conflictingModes(modes []oneShotMode) []string {
 }
 
 // optionFlag is a flag that only tunes a run, and the one-shot modes that use
-// it. The main pass uses them all.
+// it. The main pass takes them all.
 type optionFlag struct {
 	name  string
 	set   bool

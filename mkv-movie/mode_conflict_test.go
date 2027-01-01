@@ -153,7 +153,7 @@ func TestMain_IgnoredOptions_Exit(t *testing.T) {
 }
 
 func TestIgnoredOptions(t *testing.T) {
-	options := []optionFlag{{"--all", true, nil}, {"--prompt-each", false, nil}, {"--overwrite-ratings", true, []string{"--ratings-only"}}}
+	options := []optionFlag{{"--all", true, nil}, {"--overwrite-streams", false, nil}, {"--overwrite-ratings", true, []string{"--ratings-only"}}}
 	for _, tc := range []struct {
 		mode string
 		want []string

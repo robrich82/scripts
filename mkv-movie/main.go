@@ -282,7 +282,7 @@ func conflictingModes(modes []oneShotMode) []string {
 }
 
 // optionFlag is a flag that only tunes a run, and the one-shot modes that use
-// it. The main pass uses them all.
+// it. The main pass takes them all.
 type optionFlag struct {
 	name  string
 	set   bool

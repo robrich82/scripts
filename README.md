@@ -713,7 +713,7 @@ the match. The confirmed ID is saved to `show_cache.json` for future runs.
 | `--cutoff-date YYYY-MM-DD` | today | Only process files modified on or after this date |
 | `--all` | false | Process all files regardless of modification date |
 | `--prompt-each` | false | Prompt before processing each cached show (default: process all) |
-| `--ratings-only` | false | Only update NZ content ratings; skip all other metadata. Every file is processed whatever its age |
+| `--ratings-only` | false | Only update NZ content ratings; skip all other metadata. Every episode is processed whatever its age |
 | `--deband-only` | false | Update only the `DEBAND` tag for files configured in `manual_data.json`; preserves all other tags and timestamps |
 | `--overwrite-ratings` | false | Re-fetch all ratings (prompting once per show), ignoring cached values; a cached rating is kept when no source has one |
 | `--overwrite-language` | false | Re-apply Plex audio language preference even if already set for a show |
