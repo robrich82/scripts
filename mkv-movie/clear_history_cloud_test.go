@@ -1315,3 +1315,20 @@ func TestCloudMovieOf_YearPrecedence(t *testing.T) {
 		t.Errorf("movie %+v; want Heat, 1986", m)
 	}
 }
+
+// plex.tv's year on any play of a movie wins over a "(Year)" in another's
+// title, whichever plex.tv lists first.
+func TestPlanCloud_GivenYearBeatsParsedInAnyOrder(t *testing.T) {
+	parsed := cloudEntry{ID: "a", Type: cloudTypeMovie, MovieID: "mv-foo", Title: "Foo (2003)"}
+	given := cloudEntry{ID: "b", Type: cloudTypeMovie, MovieID: "mv-foo", Title: "Foo (2003)", Year: 2005}
+	for _, entries := range [][]cloudEntry{{parsed, given}, {given, parsed}} {
+		plan := planCloudFor(t, entries, "Foo (2005)")
+		if got := matchedIDs(plan); len(got) != 2 || len(plan.otherYears) != 0 {
+			t.Errorf("%s first: matched %v, other years %v; want both taken", entries[0].ID, got, plan.otherYears)
+		}
+		plan = planCloudFor(t, entries, "Foo (2003)")
+		if got := matchedIDs(plan); len(got) != 0 || !slices.Equal(plan.otherYears, []string{"Foo (2005)"}) {
+			t.Errorf("%s first: matched %v, other years %v; want Foo (2005) kept", entries[0].ID, got, plan.otherYears)
+		}
+	}
+}

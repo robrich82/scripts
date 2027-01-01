@@ -242,6 +242,8 @@ type cloudMovie struct {
 	title  string // without a "(Year)"; "" when no item gave one
 	year   int
 	key    string // historyTitleKey of title
+	// yearGiven is whether plex.tv gave year, not a "(Year)" in a title.
+	yearGiven bool
 }
 
 func (m cloudMovie) String() string {
@@ -255,7 +257,7 @@ func (m cloudMovie) String() string {
 // its title when plex.tv gives none.
 func cloudMovieOf(e cloudEntry) cloudMovie {
 	title, year := splitTitleYear(e.Title)
-	return cloudMovie{plexID: e.MovieID, title: title, year: cmp.Or(e.Year, year), key: historyTitleKey(title)}
+	return cloudMovie{plexID: e.MovieID, title: title, year: cmp.Or(e.Year, year), key: historyTitleKey(title), yearGiven: e.Year != 0}
 }
 
 // cloudMovieID is what groups e with its movie's other plays: plex.tv's id,
@@ -277,7 +279,8 @@ func cloudMovieID(e cloudEntry) string {
 }
 
 // cloudMoviesOf gathers the movies of entries by cloudMovieID. A movie's
-// title and year are the first its items give.
+// title and year are the first its items give, but a year plex.tv gives
+// replaces one from a title.
 func cloudMoviesOf(entries []cloudEntry) map[string]*cloudMovie {
 	movies := make(map[string]*cloudMovie)
 	for _, e := range entries {
@@ -294,8 +297,8 @@ func cloudMoviesOf(entries []cloudEntry) map[string]*cloudMovie {
 		if m.title == "" {
 			m.title, m.key = item.title, item.key
 		}
-		if m.year == 0 {
-			m.year = item.year
+		if !m.yearGiven && (item.yearGiven || m.year == 0) {
+			m.year, m.yearGiven = item.year, item.yearGiven
 		}
 	}
 	return movies

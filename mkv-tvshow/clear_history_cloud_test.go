@@ -1286,3 +1286,21 @@ func TestClearHistory_PlexTV_OnlyPlexTVRecordsEmptyServer(t *testing.T) {
 		t.Errorf(`"server" is %s; want []`, got)
 	}
 }
+
+// plex.tv's year on any item of a show wins over a "(Year)" in another's
+// title, whichever plex.tv lists first.
+func TestPlanCloud_GivenYearBeatsParsedInAnyOrder(t *testing.T) {
+	parsed := cloudEpisode("a", "Foo (2003)", 0, 1, 1, "Ep", "")
+	given := cloudEpisode("b", "Foo (2003)", 2004, 1, 2, "Ep", "")
+	parsed.ShowID, given.ShowID = "sh-foo", "sh-foo"
+	for _, entries := range [][]cloudEntry{{parsed, given}, {given, parsed}} {
+		plan := planCloudFor(t, entries, "Foo (2004)")
+		if got := matchedIDs(plan); len(got) != 2 || len(plan.otherYears) != 0 {
+			t.Errorf("%s first: matched %v, other years %v; want both taken", entries[0].ID, got, plan.otherYears)
+		}
+		plan = planCloudFor(t, entries, "Foo (2003)")
+		if got := matchedIDs(plan); len(got) != 0 || !slices.Equal(plan.otherYears, []string{"Foo (2004)"}) {
+			t.Errorf("%s first: matched %v, other years %v; want Foo (2004) kept", entries[0].ID, got, plan.otherYears)
+		}
+	}
+}
