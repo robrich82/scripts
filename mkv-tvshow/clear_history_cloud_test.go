@@ -1286,3 +1286,52 @@ func TestClearHistory_PlexTV_OnlyPlexTVRecordsEmptyServer(t *testing.T) {
 		t.Errorf(`"server" is %s; want []`, got)
 	}
 }
+
+// plex.tv's year on any item of a show wins over a "(Year)" in another's
+// title, whichever plex.tv lists first.
+func TestPlanCloud_GivenYearBeatsParsedInAnyOrder(t *testing.T) {
+	parsed := cloudEpisode("a", "Foo (2003)", 0, 1, 1, "Ep", "")
+	given := cloudEpisode("b", "Foo (2003)", 2004, 1, 2, "Ep", "")
+	parsed.ShowID, given.ShowID = "sh-foo", "sh-foo"
+	for _, entries := range [][]cloudEntry{{parsed, given}, {given, parsed}} {
+		plan := planCloudFor(t, entries, "Foo (2004)")
+		if got := matchedIDs(plan); len(got) != 2 || len(plan.otherYears) != 0 {
+			t.Errorf("%s first: matched %v, other years %v; want both taken", entries[0].ID, got, plan.otherYears)
+		}
+		plan = planCloudFor(t, entries, "Foo (2003)")
+		if got := matchedIDs(plan); len(got) != 0 || !slices.Equal(plan.otherYears, []string{"Foo (2004)"}) {
+			t.Errorf("%s first: matched %v, other years %v; want Foo (2004) kept", entries[0].ID, got, plan.otherYears)
+		}
+	}
+}
+
+// A show whose first item has no year takes one from a later item's title.
+func TestPlanCloud_ParsedYearFillsMissing(t *testing.T) {
+	entries := []cloudEntry{
+		cloudEpisode("a", "Foo", 0, 1, 1, "Ep", ""),
+		cloudEpisode("b", "Foo (2003)", 0, 1, 2, "Ep", ""),
+	}
+	for i := range entries {
+		entries[i].ShowID = "sh-foo"
+	}
+	plan := planCloudFor(t, entries, "Foo (1990)")
+	if got := matchedIDs(plan); len(got) != 0 || !slices.Equal(plan.otherYears, []string{"Foo (2003)"}) {
+		t.Errorf("matched %v, other years %v; want Foo (2003) kept", got, plan.otherYears)
+	}
+}
+
+// The first year plex.tv gives a show stays when a later item gives another.
+func TestPlanCloud_FirstGivenYearStays(t *testing.T) {
+	entries := []cloudEntry{
+		cloudEpisode("a", "Foo (2003)", 0, 1, 1, "Ep", ""),
+		cloudEpisode("b", "Foo", 2006, 1, 2, "Ep", ""),
+		cloudEpisode("c", "Foo", 2009, 1, 3, "Ep", ""),
+	}
+	for i := range entries {
+		entries[i].ShowID = "sh-foo"
+	}
+	plan := planCloudFor(t, entries, "Foo (2006)")
+	if got := matchedIDs(plan); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("matched %v, other years %v; want all three taken", got, plan.otherYears)
+	}
+}

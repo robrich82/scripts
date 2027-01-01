@@ -242,6 +242,8 @@ type cloudShow struct {
 	title  string // without a "(Year)"; "" when no item gave one
 	year   int
 	key    string // historyTitleKey of title
+	// yearGiven is whether plex.tv gave year, not a "(Year)" in a title.
+	yearGiven bool
 }
 
 func (s cloudShow) String() string {
@@ -255,7 +257,7 @@ func (s cloudShow) String() string {
 // its title when plex.tv gives none.
 func cloudShowOf(e cloudEntry) cloudShow {
 	title, year := splitTitleYear(e.Show)
-	return cloudShow{plexID: e.ShowID, title: title, year: cmp.Or(e.Year, year), key: historyTitleKey(title)}
+	return cloudShow{plexID: e.ShowID, title: title, year: cmp.Or(e.Year, year), key: historyTitleKey(title), yearGiven: e.Year != 0}
 }
 
 // cloudShowID is what groups e with its show's other items: plex.tv's id, or
@@ -273,7 +275,8 @@ func cloudShowID(e cloudEntry) string {
 }
 
 // cloudShowsOf gathers the shows of entries by cloudShowID. A show's title and
-// year are the first its items give.
+// year are the first its items give, but a year plex.tv gives replaces one from
+// a title.
 func cloudShowsOf(entries []cloudEntry) map[string]*cloudShow {
 	shows := make(map[string]*cloudShow)
 	for _, e := range entries {
@@ -290,8 +293,8 @@ func cloudShowsOf(entries []cloudEntry) map[string]*cloudShow {
 		if s.title == "" {
 			s.title, s.key = item.title, item.key
 		}
-		if s.year == 0 {
-			s.year = item.year
+		if !s.yearGiven && (item.yearGiven || s.year == 0) {
+			s.year, s.yearGiven = item.year, item.yearGiven
 		}
 	}
 	return shows
