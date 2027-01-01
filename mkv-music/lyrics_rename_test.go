@@ -157,12 +157,60 @@ func TestMatchLyrics(t *testing.T) {
 		{"two songs with the number", "01 - Amber.lrc", []string{"01 - Alpha.flac", "01 - Amber (Live).flac", "02 - X.flac"}, "01 - Amber (Live)"},
 		{"only the artist in common", "Metallica - Enter Sandman.lrc", []string{"Metallica - Orion.flac"}, ""},
 		{"same artist, retitled", "Metallica - Orion.lrc", []string{"Metallica - Blackened.flac", "Metallica - Orion (Live).flac"}, "Metallica - Orion (Live)"},
-		{"number before title", "01 - Beta.lrc", []string{"01 - Alpha.flac", "02 - Beta.flac"}, "01 - Alpha"},
+		{"identical title before number", "01 - beta.lrc", []string{"01 - Alpha.flac", "02 - Beta.flac"}, "02 - Beta"},
+		{"number before similar title", "01 - Beta.lrc", []string{"01 - Alpha.flac", "02 - Beta (Live).flac"}, "01 - Alpha"},
+		{"identical title has lyrics", "01 - Beta.lrc", []string{"01 - Alpha.flac", "02 - Beta.flac", "02 - Beta.lrc"}, "01 - Alpha"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := matchLyrics(tc.lyrics, append(tc.files, tc.lyrics))
 			if got != tc.want || ok != (tc.want != "") {
 				t.Errorf("matchLyrics = %q, %v, want %q", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenameLyrics_RenumberedAlbum(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		songs, lyrics []string
+		want          map[string]string // new name -> the lyrics it must hold
+	}{
+		{
+			"swapped",
+			[]string{"01 - B", "02 - A"},
+			[]string{"01 - A", "02 - B"},
+			map[string]string{"01 - B": "02 - B", "02 - A": "01 - A"},
+		},
+		{
+			"shifted by a new track 1",
+			[]string{"01 - Intro", "02 - Alpha", "03 - Beta"},
+			[]string{"01 - Alpha", "02 - Beta"},
+			map[string]string{"02 - Alpha": "01 - Alpha", "03 - Beta": "02 - Beta"},
+		},
+		{
+			"retitled lyrics don't take another's song",
+			[]string{"01 - Beta", "02 - New"},
+			[]string{"01 - Old", "02 - Beta"},
+			map[string]string{"01 - Beta": "02 - Beta"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var names []string
+			for _, s := range tc.songs {
+				names = append(names, "A/"+s+".flac")
+			}
+			root := artistDirs(t, names...)
+			for _, l := range tc.lyrics {
+				if err := os.WriteFile(filepath.Join(root, "A", l+".lrc"), []byte(l), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			renameRun(t, root, time.Time{}, "r", "r")
+			for name, want := range tc.want {
+				if got, err := os.ReadFile(filepath.Join(root, "A", name+".lrc")); err != nil || string(got) != want {
+					t.Errorf("%s.lrc holds %q (err %v), want %q", name, got, err, want)
+				}
 			}
 		})
 	}

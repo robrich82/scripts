@@ -633,9 +633,9 @@ and lists each one whose tag copy or timestamp sync failed, naming the step
 
 An `.lrc` file that shares its name with no other file, as after its song was
 renamed, is matched to a song in the same directory that has no lyrics yet: by
-track number (`01 - …`), else by a similar title. The tool asks before renaming
-it and never overwrites a file. Lyrics with no match, or not renamed, are listed
-in the summary and come up again on the next run.
+identical title, else by track number (`01 - …`), else by a similar title. The
+tool asks before renaming it and never overwrites a file. Lyrics with no match,
+or not renamed, are listed in the summary and come up again on the next run.
 
 Ctrl+C stops before the next video or lyrics file, and at a prompt without acting on the answer, then lists the artists it didn't refresh, skips or stops the audio and lyrics timestamp syncs, prints the summary headed `INTERRUPTED` and exits 130. A video already past its prompt is finished, as is the Plex refresh of the artist in progress. A second Ctrl+C, closing the terminal or SIGTERM also kills the `mkvmerge`, `mkvextract` or `exiftool` in progress and abandons the Plex request; a tag copy or timestamp sync it stops is skipped and listed under `TAGGING INTERRUPTED` with the step it stopped (rerun with a `--cutoff-date` that covers it). `mkvpropedit` edits in place, so it is never killed. From then on only Ctrl+C quits, at once. With input ended (stdin closed), each prompt skips its file.
 
